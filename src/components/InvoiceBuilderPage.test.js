@@ -1178,42 +1178,25 @@ describe('InvoiceBuilderPage', () => {
       });
     };
 
-    it('saves the current package & services onto the active payer case', async () => {
-      mockInvoiceData({});
+    it('appends all entries from an issued invoice into the current editor without replacing existing items', async () => {
+      mockInvoiceData({ issuedInvoices: [issuedInvoice] });
       const root = mount();
       await flush();
 
-      await act(async () => { findButton('Save for payer').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await flush();
+      // The past-invoice chip for the issued invoice should be visible.
+      const appendChip = Array.from(container.querySelectorAll('button'))
+        .find(btn => btn.textContent.includes(`No. ${issuedInvoice.invoiceNumber}`));
+      expect(appendChip).toBeTruthy();
 
-      const lastCasesCall = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/payerCases').pop();
-      expect(lastCasesCall).toBeTruthy();
-      const savedCase = lastCasesCall[1].find(payerCase => payerCase.id === 'case-a');
-      expect(savedCase.savedServices).toHaveLength(1);
-      expect(savedCase.savedServices[0]).toMatchObject({ kind: 'item', catalogId: '10' });
-      // The other payer's own saved set is untouched.
-      const untouchedCase = lastCasesCall[1].find(payerCase => payerCase.id === 'case-b');
-      expect(untouchedCase.savedServices).toHaveLength(2);
-
-      await act(async () => { root.unmount(); });
-    });
-
-    it('copies another payer\'s saved package & services into the editor with fresh ids', async () => {
-      mockInvoiceData({});
-      const root = mount();
-      await flush();
-
-      const copySelect = container.querySelector('select[aria-label="Copy package & services from another payer"]');
-      expect(copySelect).toBeTruthy();
-      await act(async () => { selectOption(copySelect, 'case-b'); });
+      await act(async () => { appendChip.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
       const lastServicesCall = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/invoiceServices').pop();
-      expect(lastServicesCall[1]).toHaveLength(2);
-      expect(lastServicesCall[1][0]).toMatchObject({ kind: 'item', catalogId: '11' });
-      expect(lastServicesCall[1][1]).toMatchObject({ kind: 'custom', name: 'Saved one-off', price: 500 });
-      // Cloned, never shared: the copies must not reuse the source case's entry ids.
-      expect(lastServicesCall[1].map(entry => entry.id)).not.toContain('saved-1');
+      // Started with 1 existing item (catalogId '10') + appended 1 from issued invoice.
+      expect(lastServicesCall[1].length).toBeGreaterThan(1);
+      // Cloned: appended ids must not collide with the original issued-invoice entry ids.
+      const appendedIds = lastServicesCall[1].map(e => e.id);
+      expect(appendedIds).not.toContain(issuedInvoice.entries[0]?.id);
 
       await act(async () => { root.unmount(); });
     });

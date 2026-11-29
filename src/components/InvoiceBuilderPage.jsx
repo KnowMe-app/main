@@ -6,7 +6,6 @@ import {
   FaBoxOpen,
   FaChevronDown,
   FaChevronUp,
-  FaCopy,
   FaFilePdf,
   FaLayerGroup,
   FaPlus,
@@ -2679,6 +2678,26 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     );
   };
 
+  // Appends all entries from an issued invoice record into the current invoice without replacing
+  // what's already there - the admin can then delete the lines they don't need. Package entries
+  // from the appended invoice that would make a second package visible are added as custom
+  // packages so they don't collide with the Package panel's single-package constraint.
+  const appendFromIssuedInvoice = record => {
+    const incoming = dedupePackageEntries(record.entries).map(cloneEntryWithNewId);
+    const hasExistingPackage = data.invoiceServices.some(e => e.kind === 'package');
+    const processed = incoming.map(entry => {
+      if (entry.kind === 'package' && hasExistingPackage) {
+        return { ...entry, catalogId: undefined };
+      }
+      return entry;
+    });
+    const nextInvoiceServices = [...data.invoiceServices, ...processed];
+    persistInvoiceServices(nextInvoiceServices, `Added ${incoming.length} item(s) from invoice No. ${record.invoiceNumber}.`);
+    if (!data.includePackageInPdf && processed.some(e => e.kind === 'package' && !hasExistingPackage)) {
+      setIncludePackageInPdf(true);
+    }
+  };
+
   // The Reissue flow (design-tasks-3 §7): the issued invoice's contents move back into the active
   // editor, and whatever the editor held drops into "Recent (click to add)" - then the admin edits
   // and hits Generate PDF, which records the reissued version as a new issued invoice below.
@@ -3896,6 +3915,26 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
             </Panel>
 
             <Panel>
+              {/* Case switcher: always visible so switching between payers doesn't require
+                  expanding the full Payer form first. "New case" lives here too so it's
+                  reachable at a glance without scrolling into the form. */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                <PlainSelect
+                  value={activePayerCaseId || ''}
+                  onChange={event => selectPayerCase(event.target.value)}
+                  aria-label="Active case"
+                  style={{ flex: '1 1 0%', fontWeight: 700, fontSize: 13 }}
+                >
+                  {data.payerCaseIds.map(id => {
+                    const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
+                    if (!payerCase) return null;
+                    return (
+                      <option key={id} value={id}>{buildPayerName(payerCase.customers) || `Case ${id}`}</option>
+                    );
+                  })}
+                </PlainSelect>
+                <SmallButton type="button" onClick={startNewPayerCase} style={{ flexShrink: 0 }}><FaPlus /> New case</SmallButton>
+              </div>
               <CompactSection
                 $expanded={payerExpanded}
                 onClick={() => setPayerExpanded(current => !current)}
@@ -3914,23 +3953,10 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                     <H2>Payer (customers)</H2>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <SmallButton type="button" onClick={addCustomer}><FaPlus /> Add customer</SmallButton>
-                      <SmallButton type="button" onClick={startNewPayerCase}><FaPlus /> New case</SmallButton>
                       <DangerButton type="button" onClick={deleteActivePayerCase}><FaTrash /> Delete case</DangerButton>
                     </div>
                   </PanelHeading>
-                  <FieldRow>
-                    <FieldTag>Active case</FieldTag>
-                    <PlainSelect value={activePayerCaseId || ''} onChange={event => selectPayerCase(event.target.value)}>
-                      {data.payerCaseIds.map(id => {
-                        const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
-                        if (!payerCase) return null;
-                        return (
-                          <option key={id} value={id}>{buildPayerName(payerCase.customers) || `Case ${id}`}</option>
-                        );
-                      })}
-                    </PlainSelect>
-                  </FieldRow>
-                  <PanelNote>{`Payer: ${payerName || '—'} · ${caseTitle}`}</PanelNote>
+                  <PanelNote>{`${payerName || '—'} · ${caseTitle}`}</PanelNote>
                   {data.customers.map((customer, index) => (
                     <CustomerBlock key={`customer-${index}`}>
                       <StackedFieldHeader>
@@ -3969,32 +3995,6 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
             <Panel>
               <PanelHeading>
                 <H2>Package & PDF components</H2>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
-                  <SmallButton
-                    type="button"
-                    onClick={saveServicesForPayer}
-                    title="Save the current package & services on the backend, tied to this payer"
-                  >
-                    <FaSave /> Save for payer
-                  </SmallButton>
-                  {copySourcePayerCases.length ? (
-                    <SmallButtonSelect title="Copy the package & services saved for another payer">
-                      <FaCopy /> Copy from payer
-                      <select
-                        aria-label="Copy package & services from another payer"
-                        value=""
-                        onChange={event => { if (event.target.value) copyServicesFromPayer(event.target.value); }}
-                      >
-                        <option value="">Copy from payer…</option>
-                        {copySourcePayerCases.map(payerCase => (
-                          <option key={payerCase.id} value={payerCase.id}>
-                            {buildPayerName(payerCase.customers) || `Case ${payerCase.id}`}
-                          </option>
-                        ))}
-                      </select>
-                    </SmallButtonSelect>
-                  ) : null}
-                </div>
               </PanelHeading>
 
               <FieldRow $align="center">
@@ -4245,6 +4245,52 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                   </ChipRow>
                 </>
               ) : null}
+
+              {/* Past invoices grouped by payer - each entire invoice can be appended to the
+                  current editor with "+", then the admin removes lines they don't need. This
+                  replaces "Copy from payer" (which required a saved snapshot) and covers all
+                  cases including the active payer's own history. */}
+              {data.issuedInvoices.length ? (() => {
+                const groups = [];
+                const seenCaseIds = [];
+                for (const record of data.issuedInvoices) {
+                  const caseIdStr = String(record.payerCaseId);
+                  if (!seenCaseIds.includes(caseIdStr)) seenCaseIds.push(caseIdStr);
+                }
+                for (const caseId of seenCaseIds) {
+                  const payerCase = data.payerCases.find(c => String(c.id) === caseId);
+                  const label = payerCase ? (buildPayerName(payerCase.customers) || `Case ${caseId}`) : `Case ${caseId}`;
+                  const records = data.issuedInvoices.filter(r => String(r.payerCaseId) === caseId);
+                  if (records.length) groups.push({ caseId, label, records });
+                }
+                if (!groups.length) return null;
+                return (
+                  <>
+                    <PanelNote style={{ marginTop: 14, marginBottom: 4 }}>Past invoices (+ to append all items)</PanelNote>
+                    {groups.map(group => (
+                      <div key={group.caseId} style={{ marginBottom: 8 }}>
+                        <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--km-muted)', marginBottom: 4 }}>
+                          {group.label}
+                        </div>
+                        <ChipRow>
+                          {group.records.map(record => (
+                            <ChipContainer key={record.id}>
+                              <ChipButton
+                                type="button"
+                                onClick={() => appendFromIssuedInvoice(record)}
+                                title={`Add all items from invoice No. ${record.invoiceNumber} to the current invoice`}
+                              >
+                                <span><FaPlus style={{ marginRight: 4 }} />No. {record.invoiceNumber} · {formatEuroPreview(record.amountDue)}</span>
+                                <ChipComposition>{record.invoiceDate} · {(record.entries || []).length} item{(record.entries || []).length === 1 ? '' : 's'}</ChipComposition>
+                              </ChipButton>
+                            </ChipContainer>
+                          ))}
+                        </ChipRow>
+                      </div>
+                    ))}
+                  </>
+                );
+              })() : null}
 
               {/* Dates row (batch 15): Invoice/Due date relocated from the now-removed Summary
                   block, right above the totals - together they read as the document's
