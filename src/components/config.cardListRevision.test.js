@@ -13,24 +13,7 @@ jest.mock('firebase/storage', () => ({
 
 const mockGet = jest.fn();
 const mockUpdate = jest.fn(async () => {});
-// Транзакція поводиться як сервер RTDB: перший виклик бачить локальну копію
-// (вузол ніхто не слухає — `null`), і якщо записане не збігається з тим, що
-// лежить на сервері, викликається ще раз уже з серверним значенням.
-const mockServer = {};
-const mockTransactionWrites = [];
 const mockRunTransaction = jest.fn();
-// Реалізація ставиться в `beforeEach`: CRA вмикає `resetMocks`, і задана тут
-// вона зникла б перед першим же тестом.
-const serverTransaction = async (path, updater) => {
-  const key = String(path);
-  const server = Object.prototype.hasOwnProperty.call(mockServer, key) ? mockServer[key] : null;
-  let next = updater(null);
-  if (next !== undefined && server !== null) next = updater(server);
-  if (next === undefined) return { committed: false, snapshot: { val: () => server } };
-  mockServer[key] = next;
-  mockTransactionWrites.push([key, next]);
-  return { committed: true, snapshot: { val: () => next } };
-};
 jest.mock('firebase/database', () => ({
   getDatabase: () => ({}),
   ref: (_db, path) => path,
