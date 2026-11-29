@@ -238,22 +238,6 @@ const DangerButton = styled(SmallButton)`
   }
 `;
 
-// A SmallButton that is really a native <select> (stretched invisibly across it, same trick as
-// PackageSwitchButton) - used for pick-one actions like "Copy from payer" so the option list
-// opens as a normal picker while the control still reads as a button.
-const SmallButtonSelect = styled(SmallButton).attrs({ as: 'span' })`
-  position: relative;
-
-  select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-    cursor: pointer;
-  }
-`;
-
 // $dense shrinks the button footprint (package-card header cluster wants less height, a package
 // child row's footer cluster wants less width) without touching every other IconButton on the page.
 const iconButtonBase = css`
@@ -2356,13 +2340,6 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     [data.issuedInvoices, activePayerCaseId],
   );
 
-  // Other payers whose saved package/services can be copied into this invoice (design-tasks-3 §6).
-  const copySourcePayerCases = useMemo(
-    () => data.payerCases.filter(payerCase => String(payerCase.id) !== String(activePayerCaseId)
-      && Array.isArray(payerCase.savedServices) && payerCase.savedServices.length),
-    [data.payerCases, activePayerCaseId],
-  );
-
   // recentServices is already ordered most-recently-used first (reorderRecentServices) - so
   // deduping here by keeping only the first occurrence of each identity naturally keeps the
   // newest copy of any repeat and drops the older, stale ones from the chip row.
@@ -2626,32 +2603,6 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   const persistInvoiceServices = (nextInvoiceServices, successMessage) => {
     setData(current => ({ ...current, invoiceServices: nextInvoiceServices }));
     persistPath(`${INVOICE_DATA_PATH}/invoiceServices`, nextInvoiceServices, successMessage);
-  };
-
-  // Saves the current package + one-off services onto the active payer case itself
-  // (design-tasks-3 §5) - a deliberate snapshot tied to this payer, not the live editor state.
-  const saveServicesForPayer = async () => {
-    if (!data.invoiceServices.length) {
-      toast.error('Nothing to save - the invoice has no package or services yet.');
-      return;
-    }
-    const nextPayerCases = data.payerCases.map(payerCase => (String(payerCase.id) === String(activePayerCaseId)
-      ? { ...payerCase, savedServices: data.invoiceServices }
-      : payerCase));
-    setData(current => ({ ...current, payerCases: nextPayerCases }));
-    await persistPath(`${INVOICE_DATA_PATH}/payerCases`, nextPayerCases, 'Package & services saved for this payer.');
-  };
-
-  // Copies another payer's saved package/services into this invoice (design-tasks-3 §6), replacing
-  // the editor's current content - entries are cloned with fresh ids so the two payers' saved
-  // sets never share rows.
-  const copyServicesFromPayer = payerCaseId => {
-    const source = data.payerCases.find(payerCase => String(payerCase.id) === String(payerCaseId));
-    if (!source || !Array.isArray(source.savedServices) || !source.savedServices.length) return;
-    const sourceName = buildPayerName(source.customers) || `Case ${source.id}`;
-    if (data.invoiceServices.length && typeof window !== 'undefined'
-      && !window.confirm(`Replace the current package & services with the ones saved for "${sourceName}"?`)) return;
-    persistInvoiceServices(source.savedServices.map(cloneEntryWithNewId), `Copied package & services from ${sourceName}.`);
   };
 
   // Issued invoices (design-tasks-3 §7) ------------------------------------------------------------
