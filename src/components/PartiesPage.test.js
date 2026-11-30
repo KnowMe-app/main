@@ -247,3 +247,27 @@ describe('spec: Parties page read/edit modes (batch 21 §10, Budget page pattern
     await waitFor(() => expect(set).toHaveBeenCalledWith('documentsBuilder/partiesSettings/lastCaseId', 'case-1'));
   });
 });
+
+// Deep links from Documents Builder's case switcher (CaseSwitcher): `?case=<id>` opens that case
+// in the case editor, `?new=case` creates a new case once.
+describe('spec: Parties deep links', () => {
+  it('?case=<id> opens the case editor (edit mode) for that case', async () => {
+    render(<MemoryRouter initialEntries={['/parties?case=case-1']}><PartiesPage isAdmin /></MemoryRouter>);
+
+    expect(await screen.findByText('Огляд')).toBeInTheDocument();
+    expect(screen.getByTitle('Switch to read mode')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(set.mock.calls.some(([path, value]) => path === 'documentsBuilder/partiesSettings/lastCaseId' && value === 'case-1')).toBe(true);
+    });
+  });
+
+  it('?new=case creates exactly one new case', async () => {
+    render(<MemoryRouter initialEntries={['/parties?new=case']}><PartiesPage isAdmin /></MemoryRouter>);
+
+    await screen.findByText('Огляд');
+    await waitFor(() => {
+      const caseWrites = set.mock.calls.filter(([path]) => /^documentsBuilder\/cases\/[^/]+$/.test(path));
+      expect(caseWrites).toHaveLength(1);
+    });
+  });
+});

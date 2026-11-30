@@ -6,7 +6,7 @@
 // of that list for next time.
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 jest.mock('firebase/database', () => ({
@@ -87,8 +87,8 @@ describe('spec: completeness checklist is scoped to the checked documents', () =
   it('shows nothing when no document is checked, even for a wildly incomplete case', async () => {
     mockGet();
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
-    await screen.findByText('Case');
-    expect(screen.queryByText(/Незаповнені обов'язкові поля/)).not.toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
+    expect(screen.queryByRole('group', { name: "Незаповнені обов'язкові поля" })).not.toBeInTheDocument();
   });
 
   // The per-document checkbox has no accessible label of its own (it sits next to an inline-
@@ -105,25 +105,29 @@ describe('spec: completeness checklist is scoped to the checked documents', () =
   it('checking a document that only needs clinic data warns about clinicId, never about childbirth', async () => {
     mockGet();
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
-    await screen.findByText('Case');
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
 
     await checkDocumentByTitle('Договір');
 
-    const warning = await screen.findByText(/Незаповнені обов'язкові поля/);
-    expect(warning.textContent).toContain('case.relations.clinicId');
-    expect(warning.textContent).not.toContain('case.childbirth.children');
-    expect(warning.textContent).not.toContain('case.relations.surrogateMotherId');
+    // Issues are shown as chips with human labels; the raw path stays in each chip's title.
+    const warning = await screen.findByRole('group', { name: "Незаповнені обов'язкові поля" });
+    const issuePaths = within(warning).queryAllByTitle(/^case\./).map(chip => chip.getAttribute('title'));
+    expect(issuePaths).toContain('case.relations.clinicId');
+    expect(issuePaths).not.toContain('case.childbirth.children');
+    expect(issuePaths).not.toContain('case.relations.surrogateMotherId');
+    expect(within(warning).getByTitle('case.relations.clinicId')).toHaveTextContent('Клініка');
+    expect(within(warning).getByRole('link', { name: /Заповнити/ })).toHaveAttribute('href', '/parties?case=case-1');
   });
 
   it('checking the birth-registration document brings the childbirth checklist back', async () => {
     mockGet();
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
-    await screen.findByText('Case');
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
 
     await checkDocumentByTitle('Заява');
 
-    const warning = await screen.findByText(/Незаповнені обов'язкові поля/);
-    expect(warning.textContent).toContain('case.childbirth.children');
+    const warning = await screen.findByRole('group', { name: "Незаповнені обов'язкові поля" });
+    expect(within(warning).getByTitle('case.childbirth.children')).toHaveTextContent('Діти');
   });
 });
 
@@ -142,11 +146,11 @@ describe('spec: opening a case from the dropdown makes it the most-recently-open
     });
 
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
-    await screen.findByText('Case');
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
 
-    // The Case dropdown is the first <select> on the page (layout is a button group, not a select).
-    const [caseSelect] = screen.getAllByRole('combobox');
-    fireEvent.change(caseSelect, { target: { value: 'case-2' } });
+    // The case switcher card opens the case list; picking an option selects that case.
+    fireEvent.click(screen.getByRole('button', { name: /case-1/ }));
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /case-2/ }));
 
     await waitFor(() => {
       expect(set.mock.calls.some(([path]) => path === 'documentsBuilder/settings')).toBe(true);

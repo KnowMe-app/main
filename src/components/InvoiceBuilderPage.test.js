@@ -113,6 +113,12 @@ describe('InvoiceBuilderPage', () => {
     return root;
   };
 
+  // CaseSwitcher: the card opens the case list (aria-haspopup="listbox"); the footer toggle
+  // (aria-expanded, right after the card's chips) expands the payer form.
+  const caseSwitcherCard = () => container.querySelector('button[aria-haspopup="listbox"]');
+  const payerEditToggle = () => Array.from(container.querySelectorAll('button[aria-expanded]'))
+    .find(btn => !btn.hasAttribute('aria-haspopup') && /Редагувати|Сховати/.test(btn.textContent));
+
   const findButton = (text, exact = false) => Array.from(container.querySelectorAll('button'))
     .find(btn => (exact ? btn.textContent.trim() === text : btn.textContent.includes(text)));
 
@@ -517,14 +523,17 @@ describe('InvoiceBuilderPage', () => {
     const root = mount();
     await flush();
 
-    const payerToggle = Array.from(container.querySelectorAll('[role="button"]')).find(el => el.textContent.includes('Payer'));
-    await act(async () => { payerToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { payerEditToggle().dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush();
 
     const activeNameFieldValues = () => Array.from(container.querySelectorAll('textarea[placeholder="Name"]')).map(field => field.value);
     expect(activeNameFieldValues()).toEqual(['Anna Example']);
 
-    await act(async () => { findButton('New case').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // «+ Новий кейс» lives inside the case switcher's list (CaseSwitcher).
+    await act(async () => { caseSwitcherCard().dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const newCaseButton = Array.from(container.querySelectorAll('[role="dialog"] button')).find(btn => btn.textContent.includes('Новий кейс'));
+    expect(newCaseButton).toBeTruthy();
+    await act(async () => { newCaseButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush();
 
     // The previous client's name field must be gone from the active payer, not merged alongside a
@@ -542,16 +551,41 @@ describe('InvoiceBuilderPage', () => {
     expect(activeNameFieldValues()).toEqual(['Testov']);
 
     // Switching back to the previous case must restore it exactly, still with no merging.
-    const caseSelect = Array.from(container.querySelectorAll('select')).find(select => Array.from(select.options).some(option => option.text.includes('Anna Example')));
-    expect(caseSelect).toBeTruthy();
-    const originalCaseOption = Array.from(caseSelect.options).find(option => option.text.includes('Anna Example'));
-    await act(async () => {
-      caseSelect.value = originalCaseOption.value;
-      caseSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await act(async () => { caseSwitcherCard().dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const originalCaseOption = Array.from(container.querySelectorAll('[role="option"]')).find(option => option.textContent.includes('Anna Example'));
+    expect(originalCaseOption).toBeTruthy();
+    expect(originalCaseOption.getAttribute('aria-selected')).toBe('false');
+    await act(async () => { originalCaseOption.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush();
 
     expect(activeNameFieldValues()).toEqual(['Anna Example']);
+
+    await act(async () => { root.unmount(); });
+  });
+
+  // CaseSwitcher: «Видалити кейс…» moved from the expanded payer form into the case switcher's ⋯
+  // menu, always as its last item.
+  it('deletes the active payer case from the case switcher menu', async () => {
+    const root = mount();
+    await flush();
+
+    // A second case first - deleting the only case is refused.
+    await act(async () => { caseSwitcherCard().dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const newCaseButton = Array.from(container.querySelectorAll('[role="dialog"] button')).find(btn => btn.textContent.includes('Новий кейс'));
+    await act(async () => { newCaseButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await flush();
+    expect(caseSwitcherCard().textContent).toContain('Без імені');
+
+    const menuButton = container.querySelector('button[aria-label="Дії з кейсом"]');
+    await act(async () => { menuButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const menuItems = Array.from(container.querySelectorAll('[role="menuitem"]'));
+    expect(menuItems.map(item => item.textContent)).toEqual(['Редагувати платників', 'Видалити кейс…']);
+    await act(async () => { menuItems[1].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await flush();
+
+    expect(window.confirm).toHaveBeenCalled();
+    expect(caseSwitcherCard().textContent).toContain('Anna Example');
+    expect(container.querySelector('[role="menu"]')).toBeNull();
 
     await act(async () => { root.unmount(); });
   });
@@ -563,9 +597,8 @@ describe('InvoiceBuilderPage', () => {
     await flush();
 
     const beneficiaryToggle = Array.from(container.querySelectorAll('[role="button"]')).find(el => el.textContent.includes('Beneficiary'));
-    const payerToggle = Array.from(container.querySelectorAll('[role="button"]')).find(el => el.textContent.includes('Payer'));
     await act(async () => { beneficiaryToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    await act(async () => { payerToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { payerEditToggle().dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush();
 
     const removedLabels = ['Title', 'IBAN', 'Bank name', 'SWIFT code', 'Customer 1'];

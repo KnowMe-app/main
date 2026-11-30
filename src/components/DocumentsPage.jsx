@@ -17,7 +17,9 @@ import designTokens from '../data/designTokens.json';
 import { auth, database, deleteStorageFile, getStorageFileDataUrl, listStorageFolderFileNames, uploadFileToStorageFolder } from './config';
 import { isInvoiceBuilderUid } from 'utils/accessLevel';
 import { reencodePdfImageDataUrl } from 'utils/pdfImageEncoding';
+import { Link } from 'react-router-dom';
 import PageNavMenu from './PageNavMenu';
+import CaseSwitcher, { buildInitials, pluralUk } from './CaseSwitcher';
 import { Header, HeaderActions, HeaderActionsRow } from './AdminPageHeader';
 import VariablePickerModal from './DocumentsVariablePickerModal';
 import DocumentsPdfPreview from './DocumentsPdfPreview';
@@ -34,6 +36,7 @@ import {
   applyResolvedTextEdit,
   beforeTitleScope,
   buildCaseLabel,
+  buildCaseTitleParts,
   buildLegacyPartnerClinicsMigrationPatch,
   buildDocumentsFileName,
   buildGeneratedDocument,
@@ -250,6 +253,127 @@ const SectionTitle = styled.h2`
   font-size: 15px;
   letter-spacing: -0.01em;
 `;
+
+// Блок кейса під CaseSwitcher: плитки «Сурогатна мама / Клініка», вибір дитини, незаповнене.
+const CaseTiles = styled.div`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+`;
+
+const CaseTile = styled.div`
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--km-fill);
+`;
+
+const CaseTileLabel = styled.div`
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--km-muted);
+`;
+
+const CaseTileValue = styled.div`
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+`;
+
+const ChildSegments = styled.div`
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: var(--km-fill);
+`;
+
+const ChildSegment = styled.button`
+  flex: 1 1 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--km-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  &[aria-pressed='true'] { background: var(--km-card, #fff); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+  &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 1px; }
+`;
+
+const ChecklistBox = styled.div`
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--km-danger-bg);
+  border: 1px solid var(--km-danger-border);
+`;
+
+const ChecklistHead = styled.div`
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--km-danger);
+`;
+
+const ChecklistLink = styled(Link)`
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--km-danger);
+`;
+
+const ChecklistChips = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+`;
+
+const ChecklistChip = styled.span`
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--km-card, #fff);
+  border: 1px solid var(--km-danger-border);
+  font-size: 12px;
+`;
+
+// Людські назви шляхів із validateCaseRecord / validateBirthRegistrationCase. Невідомий шлях
+// показується як є (з уточненням у дужках, яке валідатор дописує сам).
+const CHECKLIST_ISSUE_LABELS = {
+  case: 'Кейс',
+  'case.relations.coupleId': 'Пара',
+  'case.relations.clinicId': 'Клініка',
+  'case.relations.surrogateMotherId': 'Сурогатна мама',
+  'case.childbirth.children': 'Діти',
+  'case.childbirth.maternityHospitalId': 'Пологовий будинок',
+  'case.childbirth.children[0].sex': 'Стать дитини',
+  'case.childbirth.children[0].birthDate': 'Дата народження',
+  'case.childbirth.children[0].birthPlace.uk': 'Місце народження',
+  'case.childbirth.children[0].medicalConclusion.number': 'Номер медичного висновку',
+  'case.childbirth.children[0].medicalConclusion.date': 'Дата медичного висновку',
+  'surrogateMother.taxId': 'ІПН сурогатної мами',
+  'surrogateMother.address.uk': 'Адреса сурогатної мами',
+  'case.documents.birthRegistrationConsent.statementDate': 'Дата заяви про реєстрацію',
+  'case.documents.birthRegistrationConsent.notaryId': 'Нотаріус заяви про реєстрацію',
+};
+
+const describeChecklistIssue = issue => {
+  const text = String(issue || '');
+  const match = /^(\S+)\s+\((.+)\)$/.exec(text);
+  const path = match ? match[1] : text;
+  const label = CHECKLIST_ISSUE_LABELS[path];
+  if (!label) return text;
+  return match ? `${label} (${match[2]})` : label;
+};
 
 const SearchInputWrap = styled.div`
   display: flex;
@@ -2287,6 +2411,26 @@ const DocumentsPage = ({ isAdmin }) => {
       ...(referencesBirthDomain ? validateBirthRegistrationCase(catalog, selectedCaseId) : []),
     ])]
     : [];
+  // Рядки перемикача кейсів (CaseSwitcher). issuesCount - лише базова перевірка кейса: звуження
+  // під відмічені документи (isChecklistIssueRelevant) має сенс тільки для активного кейса.
+  const caseSwitcherItems = orderedCases.map(caseRecord => {
+    const { coupleNames, surrogateName, clinicName } = buildCaseTitleParts(catalog, caseRecord);
+    const title = coupleNames || String(caseRecord.id);
+    return {
+      id: String(caseRecord.id),
+      title,
+      subtitle: [`SM ${surrogateName || 'не вибрана'}`, clinicName].filter(Boolean).join(' · '),
+      initials: buildInitials(coupleNames.replace(/&/g, ' ')) || '?',
+      issuesCount: validateCaseRecord(caseRecord).filter(issue => issue !== 'case.id').length,
+    };
+  });
+  const selectedCaseParts = buildCaseTitleParts(catalog, selectedCase);
+  const handleSelectCase = nextCaseId => {
+    setSelectedCaseId(nextCaseId);
+    // Opening a case (not just generating from it) bumps it to the front of this list for next
+    // time (spec: "обирай першим той, який відкривався останнім").
+    if (nextCaseId) persistSettings({ recentCaseIds: upsertRecentCaseId(settings.recentCaseIds, nextCaseId) });
+  };
   // A logo only ever appears where a template declares one - via the dedicated `logo` field, or
   // a legacy leading paragraph (spec §5) - never automatically. `showLogo` is just the global
   // permission gate.
@@ -2599,51 +2743,78 @@ const DocumentsPage = ({ isAdmin }) => {
         {!loading && !error ? (
           <>
             <Section>
-              <SectionHead>
-                <SectionTitle>Case</SectionTitle>
-              </SectionHead>
-              <RowLine style={{ marginTop: 8 }}>
-                <Select
-                  value={selectedCaseId}
-                  onChange={event => {
-                    const nextCaseId = event.target.value;
-                    setSelectedCaseId(nextCaseId);
-                    // Opening a case (not just generating from it) bumps it to the front of this
-                    // list for next time (spec: "обирай першим той, який відкривався останнім").
-                    if (nextCaseId) persistSettings({ recentCaseIds: upsertRecentCaseId(settings.recentCaseIds, nextCaseId) });
-                  }}
-                >
-                  {!orderedCases.length ? <option value="">No cases yet</option> : null}
-                  {orderedCases.map(caseRecord => (
-                    <option key={caseRecord.id} value={String(caseRecord.id)}>
-                      {buildCaseLabel(catalog, caseRecord)}
-                    </option>
-                  ))}
-                </Select>
-                <DangerButton type="button" onClick={handleDeleteCase} disabled={!selectedCase}>
-                  <FaTrash /> Delete case
-                </DangerButton>
-              </RowLine>
-              {caseChecklistIssues.length ? (
-                <DocSubtitle style={{ marginTop: 8, color: 'var(--km-danger)' }}>
-                  Незаповнені обов'язкові поля: {caseChecklistIssues.join(', ')}
-                </DocSubtitle>
-              ) : null}
-              {selectedCaseChildren.length > 1 ? (
-                <RowLine style={{ marginTop: 8 }}>
-                  <Select
-                    aria-label="Дитина для документа"
-                    value={selectedChildId || selectedCaseChildren[0]?.id || ''}
-                    onChange={event => setSelectedChildId(event.target.value)}
-                  >
-                    {selectedCaseChildren.map((child, childIndex) => (
-                      <option key={child.id} value={child.id}>
-                        Дитина {childIndex + 1}{child.sex ? ` (${child.sex === 'female' ? 'дівчинка' : 'хлопчик'})` : ''}
-                      </option>
-                    ))}
-                  </Select>
-                </RowLine>
-              ) : null}
+              <CaseSwitcher
+                label="Кейс"
+                counterText={selectedCase && caseSwitcherItems.length
+                  ? `${caseSwitcherItems.findIndex(item => item.id === selectedCaseId) + 1} з ${caseSwitcherItems.length}`
+                  : undefined}
+                items={caseSwitcherItems}
+                activeId={selectedCaseId}
+                onSelect={handleSelectCase}
+                searchPlaceholder="Пошук кейса…"
+                filters={[
+                  { id: 'all', label: 'Усі' },
+                  { id: 'incomplete', label: 'Неповні', predicate: item => item.issuesCount > 0 },
+                ]}
+                primaryAction={{ label: '+ Новий кейс на сторінці Parties', href: '/parties?new=case' }}
+                menuActions={selectedCase ? [
+                  { id: 'open-parties', label: 'Відкрити в Parties', href: `/parties?case=${encodeURIComponent(selectedCaseId)}` },
+                  { id: 'delete-case', label: 'Видалити кейс…', danger: true, onClick: handleDeleteCase },
+                ] : []}
+              >
+                {selectedCase ? (
+                  <CaseTiles>
+                    <CaseTile>
+                      <CaseTileLabel>Сурогатна мама</CaseTileLabel>
+                      <CaseTileValue>{selectedCaseParts.surrogateName || '—'}</CaseTileValue>
+                    </CaseTile>
+                    <CaseTile>
+                      <CaseTileLabel>Клініка</CaseTileLabel>
+                      <CaseTileValue>{selectedCaseParts.clinicName || '—'}</CaseTileValue>
+                    </CaseTile>
+                  </CaseTiles>
+                ) : null}
+                {selectedCaseChildren.length > 1 ? (
+                  <div>
+                    <CaseTileLabel id="documents-child-picker-label" style={{ marginBottom: 6 }}>Дитина для документа</CaseTileLabel>
+                    <ChildSegments role="group" aria-labelledby="documents-child-picker-label">
+                      {selectedCaseChildren.map((child, childIndex) => {
+                        const activeChildId = selectedChildId || selectedCaseChildren[0]?.id || '';
+                        const sexLabel = child.sex === 'female' ? ' · дівч.' : child.sex === 'male' ? ' · хлоп.' : '';
+                        return (
+                          <ChildSegment
+                            key={child.id}
+                            type="button"
+                            aria-pressed={String(child.id) === String(activeChildId)}
+                            onClick={() => setSelectedChildId(child.id)}
+                          >
+                            {`Дитина ${childIndex + 1}${sexLabel}`}
+                          </ChildSegment>
+                        );
+                      })}
+                    </ChildSegments>
+                  </div>
+                ) : null}
+                {caseChecklistIssues.length ? (
+                  <ChecklistBox role="group" aria-label="Незаповнені обов'язкові поля">
+                    <ChecklistHead>
+                      <span>
+                        {`${caseChecklistIssues.length} ${pluralUk(caseChecklistIssues.length, [
+                          "обов'язкове поле порожнє",
+                          "обов'язкові поля порожні",
+                          "обов'язкових полів порожні",
+                        ])}`}
+                      </span>
+                      <ChecklistLink to={`/parties?case=${encodeURIComponent(selectedCaseId)}`}>Заповнити ›</ChecklistLink>
+                    </ChecklistHead>
+                    <ChecklistChips>
+                      {caseChecklistIssues.map(issue => (
+                        <ChecklistChip key={issue} title={issue}>{describeChecklistIssue(issue)}</ChecklistChip>
+                      ))}
+                    </ChecklistChips>
+                  </ChecklistBox>
+                ) : null}
+              </CaseSwitcher>
             </Section>
 
             <Section>

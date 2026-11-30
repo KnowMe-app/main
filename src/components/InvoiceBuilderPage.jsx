@@ -23,13 +23,13 @@ import { formatEuroSmart, getItemDisplayAmount, getSortedPackages, isFromPricedI
 import { useAutoResize } from '../hooks/useAutoResize';
 import { isInvoiceBuilderUid } from 'utils/accessLevel';
 import PageNavMenu from './PageNavMenu';
+import CaseSwitcher, { buildInitials, pluralUk } from './CaseSwitcher';
 import { Header, HeaderActions, HeaderActionsRow } from './AdminPageHeader';
 import {
   addCatalogChildToPackage,
   addCustomChildToPackage,
   applyPaymentPurposePlaceholders,
   buildCaseTitle,
-  buildPayerLocation,
   buildPayerName,
   buildPayerDocumentFileName,
   buildUkrcomFileName,
@@ -362,6 +362,41 @@ const CompactChevron = styled.span`
   font-weight: 700;
   color: var(--km-accent);
 `;
+
+// Рядок «Платники: … · Редагувати ›» під перемикачем кейсів.
+const PayerFooter = styled.div`
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--km-muted);
+  span { min-width: 0; overflow-wrap: anywhere; }
+`;
+
+const PayerFooterToggle = styled.button`
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--km-accent-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
+`;
+
+// Дата виданого інвойсу буває і `РРРР-ММ-ДД` (так її пише форма), і `ДД.ММ.РРРР` у старих
+// записах: для перемикача кейсів потрібні ключ сортування й підпис «ДД.ММ».
+const parseInvoiceDateParts = value => {
+  const text = String(value || '').trim();
+  let match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+  if (match) return { sortKey: `${match[1]}${match[2]}${match[3]}`, label: `${match[3]}.${match[2]}` };
+  match = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(text);
+  if (match) return { sortKey: `${match[3]}${match[2]}${match[1]}`, label: `${match[1]}.${match[2]}` };
+  return null;
+};
 
 // --- Plain, borderless "editable text" fields ------------------------------------------------------
 //
@@ -2399,9 +2434,36 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   );
 
   const payerName = useMemo(() => buildPayerName(data.customers), [data.customers]);
-  const payerLocation = useMemo(() => buildPayerLocation(data.customers), [data.customers]);
   const caseTitle = useMemo(() => buildCaseTitle(data.customers), [data.customers]);
   const activePayerCaseId = data.payerCaseIds[0];
+
+  // Рядки перемикача кейсів (CaseSwitcher): порядок payerCaseIds уже «останній вибраний першим»
+  // (reorderPayerCaseIds), тож тут лише підписи - адреса, кількість інвойсів і дата останнього.
+  const payerCaseSwitcherItems = useMemo(() => data.payerCaseIds.map(id => {
+    const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
+    if (!payerCase) return null;
+    const name = buildPayerName(payerCase.customers);
+    const records = data.issuedInvoices.filter(record => String(record.payerCaseId) === String(id));
+    const latestDate = records
+      .map(record => parseInvoiceDateParts(record.invoiceDate))
+      .filter(Boolean)
+      .sort((left, right) => right.sortKey.localeCompare(left.sortKey))[0];
+    const address = String(payerCase.customers?.[0]?.address || '').trim();
+    const subtitle = [
+      address,
+      records.length ? `${records.length} ${pluralUk(records.length, ['інвойс', 'інвойси', 'інвойсів'])}` : '',
+      latestDate ? `ост. ${latestDate.label}` : '',
+    ].filter(Boolean).join(' · ');
+    return {
+      id: String(id),
+      title: name || 'Без імені',
+      isDraft: !name,
+      subtitle,
+      initials: name ? buildInitials(name) : '?',
+    };
+  }).filter(Boolean), [data.payerCaseIds, data.payerCases, data.issuedInvoices]);
+  const activePayerCaseIndex = payerCaseSwitcherItems.findIndex(item => item.id === String(activePayerCaseId));
+  const payerCustomerNames = data.customers.map(customer => String(customer?.name || '').trim()).filter(Boolean);
 
   // Issued invoices are stored once, flat, newest first - the section only ever shows the active
   // payer's own history (design-tasks-3 §7).
@@ -3940,45 +4002,40 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
             </Panel>
 
             <Panel>
-              {/* Case switcher: always visible so switching between payers doesn't require
-                  expanding the full Payer form first. "New case" lives here too so it's
-                  reachable at a glance without scrolling into the form. */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                <PlainSelect
-                  value={activePayerCaseId || ''}
-                  onChange={event => selectPayerCase(event.target.value)}
-                  aria-label="Active case"
-                  style={{ flex: '1 1 0%', fontWeight: 700, fontSize: 13 }}
-                >
-                  {data.payerCaseIds.map(id => {
-                    const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
-                    if (!payerCase) return null;
-                    return (
-                      <option key={id} value={id}>{buildPayerName(payerCase.customers) || `Case ${id}`}</option>
-                    );
-                  })}
-                </PlainSelect>
-                <SmallButton type="button" onClick={startNewPayerCase} style={{ flexShrink: 0 }}><FaPlus /> New case</SmallButton>
-              </div>
-              <CompactSection
-                $expanded={payerExpanded}
-                onClick={() => setPayerExpanded(current => !current)}
-                role="button"
-                aria-expanded={payerExpanded}
-              >
-                <CompactInfo>
-                  <CompactLabel>Payer</CompactLabel>
-                  <CompactValue>{[payerName, payerLocation].filter(Boolean).join(' · ') || 'No payer yet'}</CompactValue>
-                </CompactInfo>
-                <CompactChevron>{payerExpanded ? 'Hide ›' : 'Edit ›'}</CompactChevron>
-              </CompactSection>
+              {/* Перемикач кейсів (спільний з Documents Builder): компактна картка активного
+                  платника, список із пошуком на дотик, «+ Новий кейс» і видалення - у ньому ж. */}
+              <CaseSwitcher
+                label="Кейс"
+                counterText={activePayerCaseIndex >= 0 ? `${activePayerCaseIndex + 1} з ${payerCaseSwitcherItems.length}` : undefined}
+                items={payerCaseSwitcherItems}
+                activeId={activePayerCaseId != null ? String(activePayerCaseId) : ''}
+                onSelect={selectPayerCase}
+                searchPlaceholder="Пошук платника…"
+                primaryAction={{ label: '+ Новий кейс', onClick: startNewPayerCase }}
+                quickChips
+                menuActions={[
+                  { id: 'edit-payers', label: 'Редагувати платників', onClick: () => setPayerExpanded(true) },
+                  { id: 'delete-case', label: 'Видалити кейс…', danger: true, onClick: deleteActivePayerCase },
+                ]}
+                footer={(
+                  <PayerFooter>
+                    <span>{`Платники: ${payerCustomerNames.join(', ') || '—'}`}</span>
+                    <PayerFooterToggle
+                      type="button"
+                      aria-expanded={payerExpanded}
+                      onClick={() => setPayerExpanded(current => !current)}
+                    >
+                      {payerExpanded ? 'Сховати ›' : 'Редагувати ›'}
+                    </PayerFooterToggle>
+                  </PayerFooter>
+                )}
+              />
               {payerExpanded ? (
                 <>
                   <PanelHeading>
                     <H2>Payer (customers)</H2>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <SmallButton type="button" onClick={addCustomer}><FaPlus /> Add customer</SmallButton>
-                      <DangerButton type="button" onClick={deleteActivePayerCase}><FaTrash /> Delete case</DangerButton>
                     </div>
                   </PanelHeading>
                   <PanelNote>{`${payerName || '—'} · ${caseTitle}`}</PanelNote>

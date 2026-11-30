@@ -6,7 +6,7 @@
 // against (see PartiesPage.caseEditor.test.js for the actual editing behavior, unchanged there).
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 jest.mock('firebase/database', () => ({
@@ -78,7 +78,7 @@ describe('spec: РАЦС editor is not duplicated on Documents Builder', () => {
     ]);
 
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
-    await screen.findByText('Case');
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
 
     expect(screen.queryByLabelText('Пологовий будинок')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /add child/i })).not.toBeInTheDocument();
@@ -94,10 +94,15 @@ describe('spec: РАЦС editor is not duplicated on Documents Builder', () => {
 
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
 
-    const picker = await screen.findByLabelText('Дитина для документа');
-    expect(picker).toHaveValue('child-1');
-    fireEvent.change(picker, { target: { value: 'child-2' } });
-    expect(picker).toHaveValue('child-2');
+    const picker = await screen.findByRole('group', { name: 'Дитина для документа' });
+    const [first, second] = within(picker).getAllByRole('button');
+    expect(first).toHaveTextContent('Дитина 1 · дівч.');
+    expect(second).toHaveTextContent('Дитина 2 · хлоп.');
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    expect(second).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(second);
+    expect(second).toHaveAttribute('aria-pressed', 'true');
+    expect(first).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('hides the child picker entirely for a single-child case', async () => {
@@ -106,9 +111,9 @@ describe('spec: РАЦС editor is not duplicated on Documents Builder', () => {
     ]);
 
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
-    await screen.findByText('Case');
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
 
-    expect(screen.queryByLabelText('Дитина для документа')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Дитина для документа' })).not.toBeInTheDocument();
   });
 
   // Regression: case.childbirth.children can arrive as a Firebase gap-object instead of a dense
@@ -119,7 +124,7 @@ describe('spec: РАЦС editor is not duplicated on Documents Builder', () => {
 
     render(<MemoryRouter><DocumentsPage isAdmin /></MemoryRouter>);
 
-    await screen.findByText('Case');
-    await waitFor(() => expect(screen.queryByLabelText('Дитина для документа')).not.toBeInTheDocument());
+    await screen.findByRole('button', { name: 'Дії з кейсом' });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Дитина для документа' })).not.toBeInTheDocument());
   });
 });

@@ -3253,8 +3253,10 @@ export const groupJoinedParagraphs = paragraphs => {
 
 // --- Case selector --------------------------------------------------------------------------
 
-export const buildCaseLabel = (catalog, caseRecord) => {
-  if (!caseRecord) return '';
+// Display parts of a case shared by every case picker: the Documents/Invoice case switcher shows
+// them as title + subtitle, buildCaseLabel joins them into the legacy one-line label.
+export const buildCaseTitleParts = (catalog, caseRecord) => {
+  if (!caseRecord) return { coupleNames: '', surrogateName: '', clinicName: '' };
   const relations = normalizeCaseRecord(caseRecord).relations || {};
   const couple = findById(catalog?.parties?.couples, relations.coupleId);
   const partners = toArray(couple?.partners);
@@ -3264,6 +3266,14 @@ export const buildCaseLabel = (catalog, caseRecord) => {
     .join(' & ');
   const surrogate = findById(catalog?.parties?.surrogateMothers, relations.surrogateMotherId);
   const surrogateName = localizedText(surrogate?.name, 'en');
+  const clinic = findById(catalog?.parties?.clinics, relations.clinicId);
+  const clinicName = nameFormOf(clinic?.name);
+  return { coupleNames, surrogateName, clinicName };
+};
+
+export const buildCaseLabel = (catalog, caseRecord) => {
+  if (!caseRecord) return '';
+  const { coupleNames, surrogateName } = buildCaseTitleParts(catalog, caseRecord);
   const parts = [coupleNames, surrogateName ? `SM ${surrogateName}` : ''].filter(Boolean);
   return parts.join(' — ') || String(caseRecord.id);
 };

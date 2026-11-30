@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import toast from 'react-hot-toast';
 import { get, ref, set, update } from 'firebase/database';
+import { useSearchParams } from 'react-router-dom';
 import { FaPen, FaPlus, FaTrash, FaUpload } from 'react-icons/fa';
 import designTokens from '../data/designTokens.json';
 import { auth, database } from './config';
@@ -984,6 +985,11 @@ const PartiesPage = ({ isAdmin }) => {
   // single "last-selected case" above (this is an ordered list of every recently-touched case, not
   // just the one to default back into).
   const [recentCaseIds, setRecentCaseIds] = useState([]);
+  // Глибокі посилання з Documents Builder (CaseSwitcher): `?case=<id>` відкриває CaseEditor цього
+  // кейса, `?new=case` заводить новий. Параметр знімається з адреси після обробки, щоб
+  // перезавантаження сторінки не створювало ще один кейс.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkHandledRef = useRef(false);
 
   const loadPartiesData = useCallback(async () => {
     setLoading(true);
@@ -1107,6 +1113,30 @@ const PartiesPage = ({ isAdmin }) => {
       toast.error('Could not create the case.');
     }
   };
+
+  useEffect(() => {
+    if (loading || error || deepLinkHandledRef.current) return;
+    const linkedCaseId = searchParams.get('case');
+    const wantsNewCase = searchParams.get('new') === 'case';
+    if (!linkedCaseId && !wantsNewCase) return;
+    deepLinkHandledRef.current = true;
+    if (wantsNewCase) {
+      handleCreateCase();
+    } else if (catalog.cases.some(item => String(item.id) === linkedCaseId)) {
+      persistSelectedCase(linkedCaseId);
+      bumpRecentCase(linkedCaseId);
+      setIsEditMode(true);
+      if (typeof window !== 'undefined') window.localStorage.setItem(PARTIES_EDIT_MODE_STORAGE_KEY, '1');
+    } else {
+      toast.error('Case from the link was not found.');
+    }
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('case');
+    nextParams.delete('new');
+    setSearchParams(nextParams, { replace: true });
+    // Лише після завантаження й лише раз: обробники вище - звичайні функції рендера.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, error, searchParams]);
 
   if (!isPartiesAdmin) {
     return (
