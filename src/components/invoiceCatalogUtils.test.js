@@ -807,18 +807,24 @@ describe('buildPayerDocumentFileName', () => {
 
 describe('invoice package inclusion', () => {
   it('excludes an unchecked directly billed package without removing independently added services or payment shares', () => {
+    const packagesById = new Map([['offer', { id: 'offer', name: 'Special Offer - Initial Payment', listedPrice: 8300, children: [] }]]);
     const entries = [
-      { kind: 'package', catalogId: 'offer', billDirectly: true, price: 8300 },
-      { kind: 'custom', price: 2500 },
-      { kind: 'custom', price: 500 },
-      { kind: 'custom', price: 500 },
+      { ...makeCatalogPackageEntry({ id: 'offer', children: [] }), billDirectly: true },
+      makeCustomEntry({ name: 'Additional transfer', price: 2500 }),
+      makeCustomEntry({ name: 'Transportation', price: 500 }),
+      makeCustomEntry({ name: 'Medications', price: 500 }),
     ];
-    const included = getIncludedInvoiceEntries(entries, false);
-    expect(computeInvoiceSubtotal(included)).toBe(3500);
-    expect(computeInvoiceSubtotal(getIncludedInvoiceEntries(entries, true))).toBe(11800);
+    const resolveIncluded = (source, enabled) => resolveInvoiceServiceRows(
+      getIncludedInvoiceEntries(source, enabled), new Map(), { packagesById },
+    );
+    const included = resolveIncluded(entries, false);
+    const subtotal = computeInvoiceSubtotal(included);
+    expect(subtotal).toBe(3500);
+    expect(computeInvoiceTotal(subtotal, 8.5)).toBeCloseTo(3797.5);
+    expect(computeInvoiceSubtotal(resolveIncluded(entries, true))).toBe(11800);
     expect(entries).toHaveLength(4);
-    const share = { kind: 'percent', packageId: 'offer', price: 100 };
-    expect(getIncludedInvoiceEntries([...entries, share], false)).toContain(share);
+    const share = makePercentOfPackageEntry('offer', 20);
+    expect(computeInvoiceSubtotal(resolveIncluded([...entries, share], false))).toBe(5160);
   });
 
   it('excludes a custom package when unchecked, including a package-only draft', () => {
