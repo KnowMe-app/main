@@ -11,6 +11,7 @@ import {
   buildPayerName,
   computeInvoiceAmountDue,
   computeInvoiceSubtotal,
+  getIncludedInvoiceEntries,
   computeInvoiceTotal,
   describeNegativeRowsLabel,
   resolveInvoiceDocType,
@@ -358,7 +359,7 @@ const InvoicePdfDocument = ({
   includeScheduleInPdf = true,
   spacing = {},
 }) => {
-  const rows = resolveInvoiceServiceRows(invoiceServices, catalogItemsById, priceContext);
+  const rows = resolveInvoiceServiceRows(getIncludedInvoiceEntries(invoiceServices, includePackageInPdf), catalogItemsById, priceContext);
   const subtotal = computeInvoiceSubtotal(rows);
   const total = computeInvoiceTotal(subtotal, taxPercent);
   const amountDue = computeInvoiceAmountDue(total, debtOrDeposit);
@@ -391,14 +392,7 @@ const InvoicePdfDocument = ({
   // checkbox (includePackageInPdf), never implicitly by whether one happens to be on the invoice.
   // Any other top-level row is, by definition, a service confirmed for this case that sits outside
   // the standard package.
-  // A custom package (no catalogId) has no catalog "% of package" row to bill alongside it - its
-  // own resolved price is a real, always-billed invoice line (computeInvoiceSubtotal). Unlike a
-  // catalog-backed package (a reference-only block the checkbox may freely hide), hiding it would
-  // leave the Amount due including a charge with no visible line item explaining it, so every
-  // custom package always renders regardless of the checkbox. A catalog-backed package is capped
-  // at one: the Builder itself only ever surfaces/edits the first package row it finds (spec C),
-  // so an invoice saved before that restructure with several catalog packages would otherwise
-  // still render every extra one here with no way for the admin to see, edit, or remove it.
+  // Unchecked packages have already been removed from rows, including custom packages.
   const packageRows = rows.reduce((acc, row) => {
     if (row.kind !== 'package') return acc;
     if (!row.catalogId) return [...acc, row];

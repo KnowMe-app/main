@@ -44,6 +44,7 @@ import {
   generateInvoiceIdentifiers,
   getActiveBeneficiary,
   getEntryIdentityKey,
+  getIncludedInvoiceEntries,
   getTodayYmd,
   isInvoiceDataShape,
   makeCatalogItemEntry,
@@ -2061,6 +2062,69 @@ const ChipComposition = styled.span`
   overflow: hidden;
 `;
 
+const PastInvoiceGroupToggle = styled.button`
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 7px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--km-border);
+  background: transparent;
+  color: var(--km-text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  svg {
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+    transform: rotate(${({ $open }) => ($open ? '180deg' : '0deg')});
+  }
+  @media (prefers-reduced-motion: reduce) {
+    svg { transition: none; }
+  }
+`;
+
+const PastInvoiceGroupBody = styled.div`
+  display: grid;
+  grid-template-rows: ${({ $open }) => ($open ? '1fr' : '0fr')};
+  opacity: ${({ $open }) => ($open ? 1 : 0)};
+  transition: grid-template-rows 220ms ease, opacity 180ms ease;
+  > div { min-height: 0; overflow: hidden; }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+`;
+
+const PastInvoiceCard = styled(ChipButton)`
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px dashed var(--km-border);
+  border-radius: 8px;
+  padding: 8px;
+  margin: 5px 0;
+  background: var(--km-bg);
+  gap: 3px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  &:hover { border-color: var(--km-accent); }
+`;
+
+const PastInvoicePreviewRow = styled.span`
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--km-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  > span:last-child { flex-shrink: 0; text-align: right; }
+`;
+
 const ChipDeleteButton = styled.button`
   display: inline-flex;
   align-items: center;
@@ -2124,6 +2188,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   const [paymentPurposeViewMode, setPaymentPurposeViewMode] = useState('template');
   const [payerExpanded, setPayerExpanded] = useState(false);
   const [issuedInvoicesOpen, setIssuedInvoicesOpen] = useState(false);
+  const [pastInvoiceGroupsOpen, setPastInvoiceGroupsOpen] = useState({});
   // Batch 12 §1: a lighter version of the Documents Builder's Format panel - spacing between
   // document blocks only, nothing else (fonts/margins stay fixed). Session-local, not persisted:
   // an unset field falls back to the document's own tuned default (see InvoicePdfDocument /
@@ -2236,8 +2301,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   }, [catalogItemsById, catalogPackagesById]);
 
   const hasFormulaInvoiceService = useMemo(
-    () => data.invoiceServices.some(entryReferencesFormulaItem),
-    [data.invoiceServices, entryReferencesFormulaItem],
+    () => getIncludedInvoiceEntries(data.invoiceServices, data.includePackageInPdf).some(entryReferencesFormulaItem),
+    [data.invoiceServices, data.includePackageInPdf, entryReferencesFormulaItem],
   );
 
   const isFormulaRatePending = hasFormulaInvoiceService && exchangeRatesLoading;
@@ -2298,11 +2363,16 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     [invoiceServiceRows],
   );
 
-  // A catalog-backed package's schedule only ever renders inside its own PackageBlock in the PDF
-  // (round8 spec B), so it has nothing to attach to once that block is hidden by the Package
-  // checkbox. A custom package's block always stays visible (it's a real billed line, not a
-  // reference block - see computeInvoiceSubtotal), so its schedule checkbox stays enabled.
-  const scheduleCheckboxDisabled = !packageRow || (!data.includePackageInPdf && Boolean(packageRow.catalogId));
+  // Keep the draft package available for rechecking, but use only included entries for billing.
+  const includedInvoiceEntries = useMemo(
+    () => getIncludedInvoiceEntries(data.invoiceServices, data.includePackageInPdf),
+    [data.invoiceServices, data.includePackageInPdf],
+  );
+  const includedInvoiceRows = useMemo(
+    () => resolveInvoiceServiceRows(includedInvoiceEntries, catalogItemsById, priceContext),
+    [includedInvoiceEntries, catalogItemsById, priceContext],
+  );
+  const scheduleCheckboxDisabled = !packageRow || !data.includePackageInPdf;
 
   // "% of package" only makes sense once a catalog-linked package is already part of this invoice -
   // it's a share of that package's price, not a standalone add option (spec item C).
@@ -2315,7 +2385,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     [invoiceServiceRows],
   );
 
-  const subtotal = useMemo(() => computeInvoiceSubtotal(invoiceServiceRows), [invoiceServiceRows]);
+  const subtotal = useMemo(() => computeInvoiceSubtotal(includedInvoiceRows), [includedInvoiceRows]);
   const total = useMemo(() => computeInvoiceTotal(subtotal, data.taxPercent), [subtotal, data.taxPercent]);
   const amountDue = useMemo(() => computeInvoiceAmountDue(total, data.debtOrDeposit), [total, data.debtOrDeposit]);
 
@@ -2629,24 +2699,33 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     );
   };
 
-  // Appends all entries from an issued invoice record into the current invoice without replacing
-  // what's already there - the admin can then delete the lines they don't need. Package entries
-  // from the appended invoice that would make a second package visible are added as custom
-  // packages so they don't collide with the Package panel's single-package constraint.
+  // A second package cannot occupy the single package editor. Keep its billed amount as a
+  // visible custom service instead of creating a hidden, always-billed custom package.
   const appendFromIssuedInvoice = record => {
     const incoming = dedupePackageEntries(record.entries).map(cloneEntryWithNewId);
-    const hasExistingPackage = data.invoiceServices.some(e => e.kind === 'package');
+    const incomingHasPackage = incoming.some(entry => entry.kind === 'package');
+    const existing = incomingHasPackage && !data.includePackageInPdf
+      ? data.invoiceServices.filter(entry => entry.kind !== 'package')
+      : data.invoiceServices;
+    let hasPackage = existing.some(entry => entry.kind === 'package');
     const processed = incoming.map(entry => {
-      if (entry.kind === 'package' && hasExistingPackage) {
-        return { ...entry, catalogId: undefined };
+      if (entry.kind !== 'package') return entry;
+      if (!hasPackage) {
+        hasPackage = true;
+        return entry;
       }
-      return entry;
+      const row = resolveServiceRow(entry, catalogItemsById, priceContext);
+      const isReference = Boolean(row.catalogId) && !row.billDirectly;
+      return makeCustomEntry({
+        name: row.name,
+        price: isReference ? 0 : row.price,
+        description: [isReference ? 'Package reference (not billed)' : row.description,
+          ...(row.children || []).map(child => child.name)].filter(Boolean).join('; '),
+        ...(isReference ? { priceLabel: 'Reference' } : {}),
+      });
     });
-    const nextInvoiceServices = [...data.invoiceServices, ...processed];
-    persistInvoiceServices(nextInvoiceServices, `Added ${incoming.length} item(s) from invoice No. ${record.invoiceNumber}.`);
-    if (!data.includePackageInPdf && processed.some(e => e.kind === 'package' && !hasExistingPackage)) {
-      setIncludePackageInPdf(true);
-    }
+    persistInvoiceServices([...existing, ...processed], `Added ${incoming.length} item(s) from invoice No. ${record.invoiceNumber}.`);
+    if (!data.includePackageInPdf && incomingHasPackage) setIncludePackageInPdf(true);
   };
 
   // The Reissue flow (design-tasks-3 §7): the issued invoice's contents move back into the active
@@ -2871,13 +2950,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   // editing area (spec C.2).
 
   const setIncludePackageInPdf = value => {
-    // The Payment schedule table only ever renders inside a catalog-backed package's own block
-    // (InvoicePdfDocument's PackageBlock) - hiding that block also silently drops its schedule
-    // from the PDF, so clear the schedule checkbox along with it instead of leaving it checked
-    // but with nothing left to render. A custom package's block stays visible regardless of this
-    // checkbox (it's a real billed line, not a reference block - see computeInvoiceSubtotal), so
-    // its schedule is unaffected.
-    const alsoHidesSchedule = !value && Boolean(packageRow?.catalogId) && data.includeScheduleInPdf;
+    // No package block means no payment schedule, regardless of the package type.
+    const alsoHidesSchedule = !value && data.includeScheduleInPdf;
     setData(current => ({
       ...current,
       includePackageInPdf: value,
@@ -3555,7 +3629,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
       toast.error('Add at least one customer first.');
       return;
     }
-    if (!data.invoiceServices.length) {
+    if (!includedInvoiceEntries.length) {
       toast.error('Add at least one service first.');
       return;
     }
@@ -3580,7 +3654,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
       const invoiceDisplayDate = new Date(`${invoiceDateInput || getTodayYmd()}T00:00:00`);
       const documentProps = {
         customers: data.customers,
-        invoiceServices: data.invoiceServices,
+        invoiceServices: includedInvoiceEntries,
         catalogItemsById,
         priceContext,
         notes: data.notes,
@@ -3628,7 +3702,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
         saveAs(paymentDetailsBlob, buildPayerDocumentFileName('Payment details', data.customers));
       }
 
-      const nextRecentServices = reorderRecentServices(data.recentServices, data.invoiceServices);
+      const nextRecentServices = reorderRecentServices(data.recentServices, includedInvoiceEntries);
 
       // Record the generated invoice in the payer's Issued Invoices history (design-tasks-3 §7):
       // display rows/totals are frozen as billed (never re-resolved against the live catalog),
@@ -3637,10 +3711,10 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
         payerCaseId: activePayerCaseId,
         invoiceNumber,
         invoiceDate: invoiceDateInput || getTodayYmd(),
-        rows: invoiceServiceRows.map(row => ({
+        rows: includedInvoiceRows.map(row => ({
           name: row.name, price: row.price, priceLabel: row.priceLabel, kind: row.kind,
         })),
-        entries: data.invoiceServices,
+        entries: includedInvoiceEntries,
         taxPercent: data.taxPercent,
         debtOrDeposit: data.debtOrDeposit,
         amountDue,
@@ -4075,7 +4149,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                 </label>
               </FieldRow>
 
-              {data.includeScheduleInPdf && packageRow ? (
+              {data.includePackageInPdf && data.includeScheduleInPdf && packageRow ? (
                 <div style={{ marginTop: 4 }}>
                   {(catalogTechnical.paymentSchedules || []).length ? (
                     <PlainSelect
@@ -4218,27 +4292,51 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                 return (
                   <>
                     <PanelNote style={{ marginTop: 14, marginBottom: 4 }}>Past invoices (+ to append all items)</PanelNote>
-                    {groups.map(group => (
-                      <div key={group.caseId} style={{ marginBottom: 8 }}>
-                        <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--km-muted)', marginBottom: 4 }}>
-                          {group.label}
+                    {groups.map(group => {
+                      const open = pastInvoiceGroupsOpen[group.caseId] ?? (group.caseId === String(activePayerCaseId));
+                      const contentId = `past-invoices-${group.caseId}`;
+                      return (
+                        <div key={group.caseId} style={{ marginBottom: 5 }}>
+                          <PastInvoiceGroupToggle
+                            type="button"
+                            $open={open}
+                            aria-expanded={open}
+                            aria-controls={contentId}
+                            onClick={() => setPastInvoiceGroupsOpen(current => ({ ...current, [group.caseId]: !open }))}
+                          >
+                            <span>{group.label} · {group.records.length}</span>
+                            <FaChevronDown aria-hidden />
+                          </PastInvoiceGroupToggle>
+                          <PastInvoiceGroupBody id={contentId} $open={open} aria-hidden={!open}>
+                            <div>
+                              {group.records.map(record => (
+                                <PastInvoiceCard
+                                  key={record.id}
+                                  type="button"
+                                  tabIndex={open ? 0 : -1}
+                                  disabled={!open}
+                                  onClick={() => appendFromIssuedInvoice(record)}
+                                  title={`Add all items from invoice No. ${record.invoiceNumber} to the current invoice`}
+                                >
+                                  <span><FaPlus style={{ marginRight: 4 }} />No. {record.invoiceNumber} · {formatEuroPreview(record.amountDue)}</span>
+                                  <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--km-muted)' }}>{record.invoiceDate} · {(record.entries || []).length} item{(record.entries || []).length === 1 ? '' : 's'}</span>
+                                  {(record.rows.length ? record.rows : resolveInvoiceServiceRows(record.entries, catalogItemsById, priceContext)).map((row, index) => {
+                                    const entry = record.entries[index];
+                                    const reference = row.kind === 'package' && entry?.kind === 'package' && entry.catalogId && !entry.billDirectly;
+                                    return (
+                                      <PastInvoicePreviewRow key={index}>
+                                        <span>{row.name}</span>
+                                        <span>{reference ? 'Reference' : (row.priceLabel || formatEuroPreview(row.price))}</span>
+                                      </PastInvoicePreviewRow>
+                                    );
+                                  })}
+                                </PastInvoiceCard>
+                              ))}
+                            </div>
+                          </PastInvoiceGroupBody>
                         </div>
-                        <ChipRow>
-                          {group.records.map(record => (
-                            <ChipContainer key={record.id}>
-                              <ChipButton
-                                type="button"
-                                onClick={() => appendFromIssuedInvoice(record)}
-                                title={`Add all items from invoice No. ${record.invoiceNumber} to the current invoice`}
-                              >
-                                <span><FaPlus style={{ marginRight: 4 }} />No. {record.invoiceNumber} · {formatEuroPreview(record.amountDue)}</span>
-                                <ChipComposition>{record.invoiceDate} · {(record.entries || []).length} item{(record.entries || []).length === 1 ? '' : 's'}</ChipComposition>
-                              </ChipButton>
-                            </ChipContainer>
-                          ))}
-                        </ChipRow>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </>
                 );
               })() : null}

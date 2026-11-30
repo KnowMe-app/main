@@ -9,6 +9,7 @@ import {
   buildPayerName,
   cloneEntryWithNewId,
   computeInvoiceSubtotal,
+  getIncludedInvoiceEntries,
   computeInvoiceTotal,
   generateInvoiceIdentifiers,
   getActiveBeneficiary,
@@ -800,5 +801,35 @@ describe('buildPayerDocumentFileName', () => {
     expect(buildPayerDocumentFileName('Payment details', [{ name: 'John Smith' }, { name: 'Jane Smith' }])).toBe('Payment details - John Smith and Jane Smith.pdf');
     expect(buildPayerDocumentFileName('Invoice', [{ name: 'A/B: "Co"' }])).toBe('Invoice - A B Co.pdf');
     expect(buildPayerDocumentFileName('Invoice', [])).toBe('Invoice - Client.pdf');
+  });
+});
+
+
+describe('invoice package inclusion', () => {
+  it('excludes an unchecked directly billed package without removing independently added services or payment shares', () => {
+    const packagesById = new Map([['offer', { id: 'offer', name: 'Special Offer - Initial Payment', listedPrice: 8300, children: [] }]]);
+    const entries = [
+      { ...makeCatalogPackageEntry({ id: 'offer', children: [] }), billDirectly: true },
+      makeCustomEntry({ name: 'Additional transfer', price: 2500 }),
+      makeCustomEntry({ name: 'Transportation', price: 500 }),
+      makeCustomEntry({ name: 'Medications', price: 500 }),
+    ];
+    const resolveIncluded = (source, enabled) => resolveInvoiceServiceRows(
+      getIncludedInvoiceEntries(source, enabled), new Map(), { packagesById },
+    );
+    const included = resolveIncluded(entries, false);
+    const subtotal = computeInvoiceSubtotal(included);
+    expect(subtotal).toBe(3500);
+    expect(computeInvoiceTotal(subtotal, 8.5)).toBeCloseTo(3797.5);
+    expect(computeInvoiceSubtotal(resolveIncluded(entries, true))).toBe(11800);
+    expect(entries).toHaveLength(4);
+    const share = makePercentOfPackageEntry('offer', 20);
+    expect(computeInvoiceSubtotal(resolveIncluded([...entries, share], false))).toBe(5160);
+  });
+
+  it('excludes a custom package when unchecked, including a package-only draft', () => {
+    const entries = [{ kind: 'package', price: 300 }];
+    expect(getIncludedInvoiceEntries(entries, false)).toEqual([]);
+    expect(getIncludedInvoiceEntries(entries, true)).toEqual(entries);
   });
 });
