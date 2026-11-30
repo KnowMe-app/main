@@ -2301,8 +2301,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   }, [catalogItemsById, catalogPackagesById]);
 
   const hasFormulaInvoiceService = useMemo(
-    () => data.invoiceServices.some(entryReferencesFormulaItem),
-    [data.invoiceServices, entryReferencesFormulaItem],
+    () => getIncludedInvoiceEntries(data.invoiceServices, data.includePackageInPdf).some(entryReferencesFormulaItem),
+    [data.invoiceServices, data.includePackageInPdf, entryReferencesFormulaItem],
   );
 
   const isFormulaRatePending = hasFormulaInvoiceService && exchangeRatesLoading;
