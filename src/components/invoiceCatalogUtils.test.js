@@ -9,6 +9,7 @@ import {
   buildPayerName,
   cloneEntryWithNewId,
   computeInvoiceSubtotal,
+  getIncludedInvoiceEntries,
   computeInvoiceTotal,
   generateInvoiceIdentifiers,
   getActiveBeneficiary,
@@ -800,5 +801,29 @@ describe('buildPayerDocumentFileName', () => {
     expect(buildPayerDocumentFileName('Payment details', [{ name: 'John Smith' }, { name: 'Jane Smith' }])).toBe('Payment details - John Smith and Jane Smith.pdf');
     expect(buildPayerDocumentFileName('Invoice', [{ name: 'A/B: "Co"' }])).toBe('Invoice - A B Co.pdf');
     expect(buildPayerDocumentFileName('Invoice', [])).toBe('Invoice - Client.pdf');
+  });
+});
+
+
+describe('invoice package inclusion', () => {
+  it('excludes an unchecked directly billed package without removing independently added services or payment shares', () => {
+    const entries = [
+      { kind: 'package', catalogId: 'offer', billDirectly: true, price: 8300 },
+      { kind: 'custom', price: 2500 },
+      { kind: 'custom', price: 500 },
+      { kind: 'custom', price: 500 },
+    ];
+    const included = getIncludedInvoiceEntries(entries, false);
+    expect(computeInvoiceSubtotal(included)).toBe(3500);
+    expect(computeInvoiceSubtotal(getIncludedInvoiceEntries(entries, true))).toBe(11800);
+    expect(entries).toHaveLength(4);
+    const share = { kind: 'percent', packageId: 'offer', price: 100 };
+    expect(getIncludedInvoiceEntries([...entries, share], false)).toContain(share);
+  });
+
+  it('excludes a custom package when unchecked, including a package-only draft', () => {
+    const entries = [{ kind: 'package', price: 300 }];
+    expect(getIncludedInvoiceEntries(entries, false)).toEqual([]);
+    expect(getIncludedInvoiceEntries(entries, true)).toEqual(entries);
   });
 });
