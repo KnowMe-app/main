@@ -1296,14 +1296,26 @@ describe('InvoiceBuilderPage', () => {
       await flush();
       await openIssuedInvoices();
 
-      // The package name appears exactly once, as an unnumbered header line.
-      expect(container.innerHTML.split('IVF + ED + SM').length - 1).toBe(1);
-      // The percent row reads "Scheduled payment", never "16000 EUR of ...".
-      expect(container.innerHTML).toContain('Scheduled payment');
-      expect(container.innerHTML).not.toContain('16000 EUR of');
-      expect(container.innerHTML).toContain('Deposit for medical expenses of SM');
-      // The summary counts the billed lines only (scheduled payment + deposit), not the header.
-      expect(container.innerHTML).toContain('2 items');
+      // Scope the existing history contract to the actual issued invoice, not the
+      // separate Past invoices append preview that now shows service names too.
+      const historyCard = Array.from(container.querySelectorAll('details'))
+        .find(node => node.querySelector('summary')?.textContent.includes(`Invoice No. ${issuedInvoice.invoiceNumber}`));
+      expect(historyCard).toBeTruthy();
+      expect(historyCard.textContent.split('IVF + ED + SM').length - 1).toBe(1);
+      expect(historyCard.textContent).toContain('Scheduled payment');
+      expect(historyCard.textContent).not.toContain('16000 EUR of');
+      expect(historyCard.textContent).toContain('Deposit for medical expenses of SM');
+      expect(historyCard.querySelector('summary').textContent).toContain('2 items');
+
+      // Past invoices is independently useful: one package header, actual payment
+      // description and one-off line, without repeated legacy package headers.
+      const preview = Array.from(container.querySelectorAll('button'))
+        .find(node => node.title === `Add all items from invoice No. ${issuedInvoice.invoiceNumber} to the current invoice`);
+      expect(preview).toBeTruthy();
+      expect(Array.from(preview.querySelectorAll('span'))
+        .filter(node => node.textContent === 'IVF + ED + SM')).toHaveLength(1);
+      expect(preview.textContent).toContain('16000 EUR of IVF + ED + SM');
+      expect(preview.textContent).toContain('Deposit for medical expenses of SM');
 
       await act(async () => { root.unmount(); });
     });

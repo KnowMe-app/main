@@ -4320,7 +4320,10 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                                 >
                                   <span><FaPlus style={{ marginRight: 4 }} />No. {record.invoiceNumber} · {formatEuroPreview(record.amountDue)}</span>
                                   <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--km-muted)' }}>{record.invoiceDate} · {(record.entries || []).length} item{(record.entries || []).length === 1 ? '' : 's'}</span>
-                                  {(record.rows.length ? record.rows : resolveInvoiceServiceRows(record.entries, catalogItemsById, priceContext)).map((row, index) => {
+                                  {(record.rows.length ? record.rows : resolveInvoiceServiceRows(record.entries, catalogItemsById, priceContext)).map((row, index, rows) => {
+                                    // Legacy snapshots may repeat the same package header. Do not
+                                    // repeat it in the preview; keep each separate billed service.
+                                    if (row.kind === 'package' && rows.slice(0, index).some(previous => previous.kind === 'package' && previous.name === row.name)) return null;
                                     const entry = record.entries[index];
                                     const reference = row.kind === 'package' && entry?.kind === 'package' && entry.catalogId && !entry.billDirectly;
                                     return (
