@@ -45,6 +45,7 @@ describe('profileCardLink', () => {
       roleLabel: 'Донор ооцитів',
       phones: ['380501234567', '+380501234567', ''],
       emails: ['a@b.c', 'not-mail'],
+      // eslint-disable-next-line no-script-url -- malicious URL fixture; must be rejected by the vCard builder.
       links: ['https://t.me/olena', 'javascript:alert(1)'],
       cardUrl: 'https://knowme.pp.ua/matching?card=AC00001',
     });
