@@ -35,6 +35,9 @@ jobs:
       - name: Tests
         run: CI=true npx react-scripts test --watchAll=false
 
+      - name: Agent context and usage helpers
+        run: node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs
+
       - name: Cloud Functions tests
         run: cd functions && npm ci && npm test
 

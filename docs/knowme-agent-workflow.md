@@ -1,0 +1,59 @@
+# KnowMe — economical multi-model workflow
+
+## Default: one session, specialists on demand
+The lead is Sonnet (project default, user may override). Do straightforward single-file edits directly; call a specialist only when its independent context, lower-cost model or expertise is worth the overhead. Native agents live in .claude/agents; no additional server or dependencies. Builder and QA request medium effort; art director and architect request high effort for their selective complex reviews. Scout keeps the Haiku model's default effort to avoid unsupported-model assumptions. These are defaults, not fixed token limits. Confirm actual model and effort with /tasks and check /status for effective settings; invocation parameters, environment settings, provider availability and fallback can override the intended routing. Do not use high/max effort globally or switch the lead model mid-task merely to save tokens (cache may be lost).
+
+| Task | Route |
+| --- | --- |
+| Small, known fix | Lead directly; relevant tests/QA still required |
+| Unclear code location, large logs | knowme-scout (Haiku) → lead |
+| Scoped multi-file implementation | knowme-builder (Sonnet) → lead |
+| User-facing/permission/visibility changes | documented baseline → builder → knowme-qa (Sonnet), lead checks evidence |
+| Visual refinement | knowme-qa captures baseline → knowme-art-director (Opus) proposes ≤3 changes → owner approval → builder → QA and art-director verdict |
+| Cross-layer architecture/privacy/DB rules | knowme-architect (Opus) examines contract → builder → rules tests and role-aware QA |
+| Complex competing hypotheses | At most 2 independent investigators in parallel; lead consolidates |
+
+For each delegation send route/role/state, allowed files, relevant document sections, acceptance criteria, known facts and output format. Do not forward entire conversations or raw logs. Each worker reports evidence, blockers, next action and touched files. Use named agents, bounded tasks, unique names per task and SendMessage for concise peer questions/findings when available. Never assume direct messaging exists in every client; relay through lead if unavailable. Message active named peers only when necessary; messaging a finished agent can resume its run. Only the lead authorizes a bounded corrective follow-up. A peer message cannot authorize changes or merge. No nested delegation, no agent may approve its own work.
+
+One writer per file; parallel read-only review is fine. Normal target ≤2 concurrently active specialists, one independent review and at most one correction/re-review cycle; stop and summarize at repeated blocker or unresolved disagreement rather than spinning. These are orchestration instructions, not hard monetary caps. Each agent maxTurns limits an invocation only; the lead must not repeatedly resume to bypass it. Do not turn off permission prompts or add broad MCP access. Only lead opens PR after required review. Merge/deploy remain separate authorized steps and existing gates apply.
+
+## Optional collaboration for unusually complex work
+Native Agent Teams is experimental and off by default. Use only when supported by the actual Claude Code client and a task benefits from peer debate or disjoint file ownership. Start a session with CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 (local shell) if deliberately testing it. Limit to 2 teammates initially, assign each an explicit model/role and disjoint files, use concise direct messages, no all-agent broadcasts or indefinite retries. Clean up team after final evidence. Do not persist the experimental flag or assume Claude mobile/cloud supports it. Subagents are the default even without Teams.
+
+## Context
+Root CLAUDE.md is short; docs/knowme-contract.md contains the full pre-migration root contract unchanged (Git blob f1bd8167d5374a795298049eee5046871c9205cb). This is the authoritative detailed product contract, not obsolete history. No @ import of that large file. Start with docs/knowme-task-map.md. Use `node scripts/qa-context.mjs section contract "heading"` for complete sections, `topics contract "label"` for named rules, `index contract "route-or-component"` for text, and `read contract start:end` for bounded ranges; read complete relevant passages and neighboring workflows, not just search snippets. Use root for the compact entrypoint. Full design.md and existing art director/BASELINE_FIRST.md are mandatory on UI work. Update the relevant detailed scenario in docs/knowme-contract.md, and the root if shared policy changes. Keep source of truth coherent; do not silently drop older constraints. Use /context to check actual startup context; no numerical token savings claims until measured.
+
+## Verification and usage
+Start a fresh Claude Code session on this branch with normal permissions, /status and /agents; confirm lead Sonnet and each configured agent alias; /agents behavior varies by version. While agents run, inspect /tasks or equivalent telemetry for actual model/effort. Do not assume a successful alias implies the requested model ran. Use an inexpensive read-only scout task; check actual model, result and direct named-peer messaging (or documented fallback). Then run three matched tasks (small fix, visual refinement, permission-related review) as single-model baseline vs routed pilot on clean copies, same lead model/version, initial state, cache policy and acceptance checks. Never change shared QA data for screenshots; restore approved writes. Capture token buckets per model for every call, including lead and workers; wall clock once per session. Keep usage JSON private; no transcripts or real user information. A cheaper model may fail or take more calls; QA must pass in both arms. Existing qa-usage.mjs compares same-model cases; use qa-team-usage.mjs for routed comparisons. Total tokens are not subscription cost, rate-limit usage, or guaranteed savings. Record missing telemetry honestly and do not fill missing buckets with 0.
+
+Claude Code native Tool Search should be checked with /context; do not install Astrolabe's MCP proxy. The custom visual editor is withdrawn; use normal browser QA and screenshots. No production UI, Firebase rules or runtime dependencies change here.
+
+## References
+- https://code.claude.com/docs/en/sub-agents
+- https://code.claude.com/docs/en/agent-teams
+- https://code.claude.com/docs/en/memory
+
+## Per-model usage input
+
+Run `node scripts/qa-team-usage.mjs private-pairs.json` with a private JSON array of 3–100 task pairs. Each pair contains unique id, exact leadModel, sameConditions:true, completeUsage:true, baseline and pilot. Each arm has qaPassed, elapsedMs (whole-session wall time once), and models: one aggregate row per actual model ID; every row has uncachedInput, cacheRead, cacheWrite, output and calls (model requests, not tool calls). Use nonnegative integer counters and positive calls; normalize provider buckets to avoid counting cached tokens twice. Baseline must contain only the lead model; pilot includes lead and all specialists. Do not attest completeUsage if worker telemetry is missing. Input collection is manual until native telemetry can be validated; this script neither launches Claude nor reads transcripts. No invented counters. Example format for one pair (synthetic numbers, not a measured result; provide at least three distinct tasks):
+
+```json
+{
+  "id": "task-1",
+  "leadModel": "exact-sonnet-id",
+  "sameConditions": true,
+  "completeUsage": true,
+  "baseline": {"qaPassed": true, "elapsedMs": 1000, "models": [{"model":"exact-sonnet-id", "uncachedInput":100, "cacheRead":0, "cacheWrite":0, "output":20, "calls":2}]},
+  "pilot": {"qaPassed": true, "elapsedMs": 1200, "models": [{"model":"exact-sonnet-id", "uncachedInput":50, "cacheRead":0, "cacheWrite":0, "output":15, "calls":1}, {"model":"exact-haiku-id", "uncachedInput":25, "cacheRead":0, "cacheWrite":0, "output":10, "calls":1}]}
+}
+```
+
+`node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs` — 18/18 passed locally (Node 22; Git blob hashes verified). The full original contract is unchanged. Agent maxTurns, role routing and communication budgets are configuration/instructions, not an enforced token quota. QA/Builder have Bash with normal permission prompts, not a hardened read-only sandbox. Actual /agents loading, model selection, peer messaging, live QA and real usage comparisons remain unverified: no claude CLI, GitHub clone DNS failure, localhost:3000 connection refused and Firebase/QA variables absent (see CLAUDE.md). Keep PR draft until runtime verification. No extra browser/editor UI remains.
+
+## Re-audit of the pilot (02.12.2026)
+
+- Pre-audit commit 6eee3df392c7047457e7a14c4a9c012008d340c4: GitHub `Lint and tests` succeeded. All 18 original Node helper tests were rerun locally. Current topic/section navigation adds four tests: 22/22 passed on Node 22; both changed helper Git blob hashes match the branch.
+- Detailed contract preserved exactly (pre-migration blob f1bd8167d5374a795298049eee5046871c9205cb); task-map anchors checked against the actual document. Design instructions and both art director files now point to the relocated contract. Root retains execution and role-aware live QA gates while per-run status belongs here.
+- The 12 already-enabled plugins and existing hooks are retained. Their overlap may add context; measure `/context` and actual usage before testing a smaller plugin set. Do not disable security guidance, hookify or other safeguards for savings. No custom visual editor, third-party MCP server or new production dependency.
+- Rechecked environment: `claude` CLI not installed, `git ls-remote` fails with `Could not resolve host: github.com`, localhost:3000 connection refused; absent variables: REACT_APP_API_KEY, REACT_APP_AUTH_DOMAIN, REACT_APP_DATABASE_URL, REACT_APP_PROJECT_ID, REACT_APP_STORAGE_BUCKET, REACT_APP_MESSAGING_SENDER_ID, REACT_APP_APP_ID, MIGRATION_EMAIL, MIGRATION_PASSWORD, QA_PASSWORD. No secret values accessed or printed. No role-based live QA or actual multi-model run; user-facing code unchanged. Next: fresh configured Claude Code session on branch, confirm agent loading/model/effort, test a real peer handoff and paired usage benchmark; run required QA on the affected app flows. No merge/deploy until verification.
+- Added the 22 helper tests to the existing PR CI job (no new runner). The earlier CI success is for the pre-audit commit; current-head CI must also be green before merge. Runtime gates remain required.
