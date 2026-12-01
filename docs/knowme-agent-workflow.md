@@ -32,3 +32,20 @@ Claude Code native Tool Search should be checked with /context; do not install A
 - https://code.claude.com/docs/en/sub-agents
 - https://code.claude.com/docs/en/agent-teams
 - https://code.claude.com/docs/en/memory
+
+## Per-model usage input
+
+Run `node scripts/qa-team-usage.mjs private-pairs.json` with a private JSON array of 3–100 task pairs. Each pair contains unique id, exact leadModel, sameConditions:true, completeUsage:true, baseline and pilot. Each arm has qaPassed, elapsedMs (whole-session wall time once), and models: one aggregate row per actual model ID; every row has uncachedInput, cacheRead, cacheWrite, output and calls (model requests, not tool calls). Use nonnegative integer counters and positive calls; normalize provider buckets to avoid counting cached tokens twice. Baseline must contain only the lead model; pilot includes lead and all specialists. Do not attest completeUsage if worker telemetry is missing. Input collection is manual until native telemetry can be validated; this script neither launches Claude nor reads transcripts. No invented counters. Example format for one pair (synthetic numbers, not a measured result; provide at least three distinct tasks):
+
+```json
+{
+  "id": "task-1",
+  "leadModel": "exact-sonnet-id",
+  "sameConditions": true,
+  "completeUsage": true,
+  "baseline": {"qaPassed": true, "elapsedMs": 1000, "models": [{"model":"exact-sonnet-id", "uncachedInput":100, "cacheRead":0, "cacheWrite":0, "output":20, "calls":2}]},
+  "pilot": {"qaPassed": true, "elapsedMs": 1200, "models": [{"model":"exact-sonnet-id", "uncachedInput":50, "cacheRead":0, "cacheWrite":0, "output":15, "calls":1}, {"model":"exact-haiku-id", "uncachedInput":25, "cacheRead":0, "cacheWrite":0, "output":10, "calls":1}]}
+}
+```
+
+`node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs` — 18/18 passed locally (Node 22; Git blob hashes verified). The full original contract is unchanged. Agent maxTurns, role routing and communication budgets are configuration/instructions, not an enforced token quota. QA/Builder have Bash with normal permission prompts, not a hardened read-only sandbox. Actual /agents loading, model selection, peer messaging, live QA and real usage comparisons remain unverified: no claude CLI, GitHub clone DNS failure, localhost:3000 connection refused and Firebase/QA variables absent (see CLAUDE.md). Keep PR draft until runtime verification. No extra browser/editor UI remains.
