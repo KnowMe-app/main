@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>KnowMe · приватне рев'ю</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f7;color:#19252d;font:16px/1.5 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:16px}h1{font-size:24px;margin:0}h2{font-size:18px}p{margin:8px 0 16px}label{display:grid;gap:4px;font-weight:600}input,select,textarea,button{font:inherit;min-height:44px;border:1px solid #b8c3c9;border-radius:8px;padding:8px;background:white;color:inherit;max-width:100%;min-width:0}button{cursor:pointer}button.primary{background:#234b42;color:white;border-color:#234b42}button:disabled{opacity:.5;cursor:default}textarea{width:100%;resize:vertical}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.panel{background:#fff;border:1px solid #dbe1e3;padding:14px;border-radius:12px;margin:12px 0}.stage{position:relative;display:none;line-height:0;max-width:100%;touch-action:manipulation}.stage img{display:block;width:100%;height:auto}.pin{position:absolute;transform:translate(-50%,-50%);background:#234b42;color:white;border:2px solid white;border-radius:50%;min-height:30px;width:30px;height:30px;padding:0;font-size:13px;line-height:1;box-shadow:0 0 0 1px #234b42}.note{padding:10px 0;border-bottom:1px solid #dbe1e3;overflow-wrap:anywhere}.note:last-child{border:0}.muted{color:#52616a;font-size:14px}#output{font:12px/1.5 ui-monospace,monospace;min-height:140px}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #287f9e;outline-offset:2px}@media(max-width:540px){main{padding:12px}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>KnowMe · Review</h1>
+<p class="muted">Приватні позначки на QA-скриншоті. Працює без мережі та без завантаження зображень на сервер. Не додавайте реальних анкет або секретів.</p>
+<section class="panel">
+<h2>1. Контекст</h2>
+<div class="grid">
+<label>Сценарій / маршрут<select id="route"><option>/my-profile</option><option>/matching</option><option>/matching/create-profile</option><option>Invoice Builder</option><option>Інший (у коментарі)</option></select></label>
+<label>Роль<select id="role"><option>ed</option><option>ip</option><option>ag</option><option>inspector</option><option>guest</option></select></label>
+<label>Ширина оригіналу CSS px<input id="width" type="number" min="320" max="3840" value="390"></label>
+<label>Стан<select id="state"><option>baseline</option><option>proposal</option><option>after</option></select></label>
+</div>
+<label>QA-скриншот (PNG / JPEG / WebP)<input type="file" id="file" accept="image/png,image/jpeg,image/webp"></label>
+<p class="muted" id="imageStatus" role="status">Виберіть зображення, потім торкніться проблемного місця.</p>
+<div class="stage" id="stage"><img id="shot" alt="QA-скриншот для локального рев'ю"></div>
+</section>
+<section class="panel">
+<h2>2. Зауваження</h2>
+<p id="point" class="muted" role="status">Місце ще не вибране.</p>
+<label>Що змінити (до 280 символів)<textarea id="comment" rows="3" maxlength="280" placeholder="Наприклад: кнопка виходить за межі контейнера"></textarea></label>
+<label>CSS-селектор / test id (необов'язково, без ID анкет)<input id="selector" maxlength="120" placeholder=".profile-actions"></label>
+<div class="actions"><button class="primary" id="add" disabled>Додати позначку</button><button id="clear">Очистити все</button></div>
+<div id="notes" aria-live="polite"></div>
+</section>
+<section class="panel">
+<h2>3. Компактне завдання для агента</h2>
+<p class="muted">Координати у відсотках від зображення. Оригінал PNG додавайте агенту окремо, лише якщо це дозволений QA-скриншот. Експорт не містить зображення, імені файла, DOM, URL-параметрів або даних Firebase.</p>
+<div class="actions"><button class="primary" id="copy" disabled>Копіювати JSON</button><button id="download" disabled>Зберегти JSON</button></div>
+<label>Попередній перегляд<textarea id="output" readonly></textarea></label>
+<p id="status" role="status" class="muted"></p>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const stage=$('stage'), shot=$('shot');
+let url=null, pending=null, notes=[], loading=0;
+function exportText(){
+  const w=Number($('width').value);
+  if(!Number.isInteger(w)||w<320||w>3840||!notes.length) return '';
+  return JSON.stringify({v:1,route:$('route').value,role:$('role').value,width:w,state:$('state').value,notes:notes.map(({x,y,comment,selector})=>({x,y,comment,...(selector?{selector}:{})}))});
+}
+function pin(x,y,label,click){
+  const b=document.createElement('button');b.className='pin';b.type='button';b.style.left=x+'%';b.style.top=y+'%';b.textContent=label;b.setAttribute('aria-label','Позначка '+label);
+  b.addEventListener('click',e=>{e.stopPropagation();click();});stage.append(b);
+}
+function render(){
+  stage.querySelectorAll('.pin').forEach(el=>el.remove());
+  $('notes').replaceChildren();
+  notes.forEach((n,i)=>{
+    const row=document.createElement('div');row.className='note';
+    const text=document.createElement('p');text.textContent=(i+1)+'. '+n.comment+(n.selector?' · '+n.selector:'');
+    const remove=document.createElement('button');remove.textContent='Видалити '+(i+1);remove.addEventListener('click',()=>{notes.splice(i,1);render();});
+    row.append(text,remove);$('notes').append(row);
+    pin(n.x,n.y,String(i+1),()=>{row.scrollIntoView({block:'nearest'});remove.focus();});
+  });
+  if(pending) pin(pending.x,pending.y,'+',()=>$('comment').focus());
+  $('point').textContent=pending?'Місце: '+pending.x+'%, '+pending.y+'%':'Місце ще не вибране.';
+  $('add').disabled=!pending||!$('comment').value.trim()||notes.length>=12;
+  const out=exportText();$('output').value=out;$('copy').disabled=$('download').disabled=!out;
+  $('status').textContent=out?new TextEncoder().encode(out).length+' UTF-8 байтів; фактичні токени залежать від моделі.':'';
+}
+function resetImage(){
+  loading++;if(url) URL.revokeObjectURL(url);url=null;shot.removeAttribute('src');
+  stage.style.display='none';notes=[];pending=null;$('comment').value='';$('selector').value='';render();
+}
+$('file').addEventListener('change',()=>{
+  const file=$('file').files[0];resetImage();if(!file){$('imageStatus').textContent='Зображення не вибране.';return;}
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>20*1024*1024){
+    $('imageStatus').textContent='Потрібен PNG, JPEG або WebP до 20 МБ.';return;
+  }
+  const revision=loading;const candidate=URL.createObjectURL(file);url=candidate;
+  const probe=new Image();
+  probe.onload=()=>{if(revision!==loading)return;if(probe.naturalWidth*probe.naturalHeight>32000000){resetImage();$('imageStatus').textContent='Зображення завелике (понад 32 мегапікселі).';return;}shot.src=candidate;stage.style.display='block';$('imageStatus').textContent='Торкніться місця на зображенні. CSS-ширину вкажіть окремо від пікселів PNG.';};
+  probe.onerror=()=>{if(revision!==loading)return;resetImage();$('imageStatus').textContent='Не вдалося відкрити зображення.';};
+  probe.src=candidate;
+});
+shot.addEventListener('click',e=>{
+  const r=shot.getBoundingClientRect();if(!r.width||!r.height)return;
+  const pct=(p,size)=>Math.round(Math.min(100,Math.max(0,p/size*100))*10)/10;
+  pending={x:pct(e.clientX-r.left,r.width),y:pct(e.clientY-r.top,r.height)};render();
+});
+$('add').addEventListener('click',()=>{
+  if(!pending||!$('comment').value.trim()||notes.length>=12)return;
+  notes.push({...pending,comment:$('comment').value.trim().slice(0,280),selector:$('selector').value.trim().slice(0,120)});
+  pending=null;$('comment').value='';$('selector').value='';render();
+});
+$('clear').addEventListener('click',()=>{if((notes.length||pending||$('comment').value)&&!confirm('Видалити всі позначки?'))return;notes=[];pending=null;$('comment').value='';$('selector').value='';render();});
+for(const id of ['route','role','width','state','comment','selector']) $(id).addEventListener('input',render);
+$('copy').addEventListener('click',async()=>{
+  const out=exportText();if(!out)return;
+  try{await navigator.clipboard.writeText(out);$('status').textContent='Скопійовано.';}
+  catch{$('output').focus();$('output').select();$('status').textContent='Виділіть і скопіюйте текст вручну.';}
+});
+$('download').addEventListener('click',()=>{
+  const out=exportText();if(!out)return;
+  const link=document.createElement('a'),blob=URL.createObjectURL(new Blob([out],{type:'application/json'}));
+  link.href=blob;link.download='knowme-review.json';link.click();setTimeout(()=>URL.revokeObjectURL(blob),1000);
+});
+render();
+</script>
+</body>
+</html>
