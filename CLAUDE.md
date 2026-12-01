@@ -4,7 +4,7 @@ KnowMe: CRA + React 18, Redux Toolkit, styled-components, Firebase Auth/RTDB/Sto
 
 ## Read first — full contract is mandatory
 
-[docs/knowme-contract.md](docs/knowme-contract.md) is the detailed, authoritative KnowMe product contract, preserved byte-for-byte from the previous main CLAUDE.md (Git blob f1bd8167d5374a795298049eee5046871c9205cb at migration). This compact entrypoint is NOT a replacement for reading the relevant complete sections. Do not auto-import the full document into every agent's context.
+[docs/knowme-contract.md](docs/knowme-contract.md) is the detailed, authoritative KnowMe product contract. At migration it matched the previous main CLAUDE.md byte-for-byte (historical Git blob f1bd8167d5374a795298049eee5046871c9205cb); subsequent approved scenario updates belong in the detailed contract. This compact entrypoint is NOT a replacement for reading the relevant complete sections. Do not auto-import the full document into every agent's context.
 
 Before work, check repository access and current branch, read AGENTS.md, classify the task, then use [docs/knowme-task-map.md](docs/knowme-task-map.md) to locate and read the complete relevant scenario and related workflows in the detailed contract. Inspect current source and tests before editing. Read complete paragraphs/sections, not just search snippets. If the subject is unclear, broaden the search rather than skipping a rule. Document changed behavior, visibility or QA in the same change in the detailed scenario and update this CLAUDE.md when shared instructions or scenario pointers change. Reread both before closing. No pre-migration product contract rule was deleted by this migration.
 
