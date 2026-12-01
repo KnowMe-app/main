@@ -92,13 +92,7 @@ cd functions && npm test  # Cloud Functions (лист підтвердження
 малює під рамкою й тому не видно. Це перевіряється очима — і перевіряється
 локально, живим застосунком, а не задеплоєним: у проді стоїть старий код.
 
-**У веб-сесії для цього все є.** В оточенні контейнера лежать і конфіг Firebase
-(`REACT_APP_API_KEY`, `REACT_APP_AUTH_DOMAIN`, `REACT_APP_DATABASE_URL`,
-`REACT_APP_PROJECT_ID`, `REACT_APP_STORAGE_BUCKET`,
-`REACT_APP_MESSAGING_SENDER_ID`, `REACT_APP_APP_ID`), і доступ до тестового
-акаунта (`MIGRATION_EMAIL`, `MIGRATION_PASSWORD`). Файлу `.env` при цьому немає
-й не треба: CRA читає ці змінні просто з оточення, тож `npm start` піднімає
-застосунок, підключений до справжньої бази `webringitapp`.
+**Наявність змінних залежить від середовища — перевіряйте, не припускайте.** Для CRA потрібні `REACT_APP_API_KEY`, `REACT_APP_AUTH_DOMAIN`, `REACT_APP_DATABASE_URL`, `REACT_APP_PROJECT_ID`, `REACT_APP_STORAGE_BUCKET`, `REACT_APP_MESSAGING_SENDER_ID`, `REACT_APP_APP_ID`. Використовуйте `node scripts/qa-login.mjs preflight inspector` або ed/ip/ag/visibility-a/b/c/d. Інспектор: MIGRATION_EMAIL/MIGRATION_PASSWORD; ed/ip/ag: MIGRATION_PASSWORD; visibility-a/b/c/d: QA_PASSWORD. QA_EMAIL, REACT_APP_FIREBASE_API_KEY та admin service-account secrets для браузерного QA не потрібні. Префлайт перевіряє передані процесу змінні, не читає .env. Налаштоване середовище може надати їх без .env; якщо локально використано .env, передайте потрібні змінні QA-процесу без друку значень. Exit 2 означає відсутні передумови, не баг авторизації.
 
 **Значень цих змінних не друкуйте** — ані в лог, ані в звіт. `env | grep`
 пісочниця відхиляє сама (`Credential Materialization`), і це правильно: у
@@ -176,14 +170,7 @@ npm install --no-save playwright-core  # Chromium уже в образі, кач
 Анкети тестові й не опубліковані. Батьків серед чотирьох вище немає, тож для
 ролі `ip` беріть `km-qa-ip`.
 
-**Поля пошти на `/login` згорнуті під кнопкою «Увійти поштою»**
-(`data-testid="login-email-toggle"`), коли збірка знає бота входу
-(`REACT_APP_TELEGRAM_BOT_USERNAME`): клікніть її спершу. У веб-сесії змінної
-немає — поля відкриті одразу.
-
-Селектори форми: `input[name="email"]`, `input[name="password"]`, кнопка входу — остання кнопка з текстом «Увійти»
-(`page.locator('button', { hasText: /^Увійти$/ }).last()`: вкладка над формою
-зветься так само). Галочки згоди (`#login-terms`) на вході **немає** — вона
+**Спільний вхід QA (02.12.2026).** Для звичайного огляду екранів і рольових перевірок використовуйте `scripts/qa-login.mjs` (приклад: [docs/qa-login.md](qa-login.md)). Нова сторінка about:blank у новому browser context для кожного акаунта; модуль відкриває localhost:3000/login, обирає uk, перевіряє вкладку входу з role=tab, відкриває email форму лише якщо aria-expanded не true, заповнює документований QA-акаунт і натискає єдину кнопку «Увійти» в #login-email-form. Вкладка не є кнопкою за ARIA-роллю, тому nth(1) помилковий; форма пошти не є HTML form з submit, тому Enter ненадійний. Дочекайтеся виходу з /login і відмонтування поля пароля, далі окремо перевірте захищений маршрут, роль і готовність цільового екрана. Не чекайте лише /my-profile: landing залежить від анкети й returnTo. Не приховуйте таймаути. Модуль повідомляє етап, доступний безпечний код мережевої помилки/HTTP, не передає сирий Playwright call log із секретами. Галочки згоди (`#login-terms`) на вході **немає** — вона
 лише на «Створити акаунт», а під кнопкою «Увійти» стоїть рядок «Входячи, ви
 погоджуєтесь…» і «Забули пароль?» (`sendPasswordResetEmail`). Вибору ролі на вході **немає**: радіокнопки
 `input[name="userRole"]` стоять лише на вкладці «Створити акаунт», — тестовому
