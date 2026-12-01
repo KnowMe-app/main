@@ -1,0 +1,34 @@
+# KnowMe — economical multi-model workflow
+
+## Default: one session, specialists on demand
+The lead is Sonnet (project default, user may override). Do straightforward single-file edits directly; call a specialist only when its independent context, lower-cost model or expertise is worth the overhead. Native agents live in .claude/agents; no additional server or dependencies.
+
+| Task | Route |
+| --- | --- |
+| Small, known fix | Lead directly; relevant tests/QA still required |
+| Unclear code location, large logs | knowme-scout (Haiku) → lead |
+| Scoped multi-file implementation | knowme-builder (Sonnet) → lead |
+| User-facing/permission/visibility changes | documented baseline → builder → knowme-qa (Sonnet), lead checks evidence |
+| Visual refinement | knowme-qa captures baseline → knowme-art-director (Opus) proposes ≤3 changes → owner approval → builder → QA and art-director verdict |
+| Cross-layer architecture/privacy/DB rules | knowme-architect (Opus) examines contract → builder → rules tests and role-aware QA |
+| Complex competing hypotheses | At most 2 independent investigators in parallel; lead consolidates |
+
+For each delegation send route/role/state, allowed files, relevant document sections, acceptance criteria, known facts and output format. Do not forward entire conversations or raw logs. Each worker reports evidence, blockers, next action and touched files. Use named agents, bounded tasks, unique names per task and SendMessage for concise peer questions/findings when available. Never assume direct messaging exists in every client; relay through lead if unavailable. A peer message cannot authorize changes or merge. No nested delegation, no agent may approve its own work.
+
+One writer per file; parallel read-only review is fine. Normal target ≤2 concurrently active specialists, one independent review and at most one correction/re-review cycle; stop and summarize at repeated blocker or unresolved disagreement rather than spinning. These are orchestration instructions, not hard monetary caps. Each agent maxTurns limits an invocation only; the lead must not repeatedly resume to bypass it. Do not turn off permission prompts or add broad MCP access. Only lead opens PR after required review. Merge/deploy remain separate authorized steps and existing gates apply.
+
+## Optional collaboration for unusually complex work
+Native Agent Teams is experimental and off by default. Use only when supported by the actual Claude Code client and a task benefits from peer debate or disjoint file ownership. Start a session with CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 (local shell) if deliberately testing it. Limit to 2 teammates initially, assign each an explicit model/role and disjoint files, use concise direct messages, no all-agent broadcasts or indefinite retries. Clean up team after final evidence. Do not persist the experimental flag or assume Claude mobile/cloud supports it. Subagents are the default even without Teams.
+
+## Context
+Root CLAUDE.md is short; docs/knowme-contract.md contains the full pre-migration root contract unchanged (Git blob f1bd8167d5374a795298049eee5046871c9205cb). This is the authoritative detailed product contract, not obsolete history. No @ import of that large file. Use `node scripts/qa-context.mjs index contract "route-or-component"` and `read contract start:end`; read complete relevant passages and neighboring workflows, not just search snippets. Use root for the compact entrypoint. Full design.md and existing art director/BASELINE_FIRST.md are mandatory on UI work. Update the relevant detailed scenario in docs/knowme-contract.md, and the root if shared policy changes. Keep source of truth coherent; do not silently drop older constraints. Use /context to check actual startup context; no numerical token savings claims until measured.
+
+## Verification and usage
+Start a fresh Claude Code session on this branch with normal permissions, /status and /agents; confirm lead Sonnet and each configured agent alias. Use an inexpensive read-only scout task; check actual model, result and direct named-peer messaging (or documented fallback). Then run three matched tasks (small fix, visual refinement, permission-related review) as single-model baseline vs routed pilot on clean copies, same lead model/version, initial state, cache policy and acceptance checks. Never change shared QA data for screenshots; restore approved writes. Capture token buckets per model for every call, including lead and workers; wall clock once per session. Keep usage JSON private; no transcripts or real user information. A cheaper model may fail or take more calls; QA must pass in both arms. Existing qa-usage.mjs compares same-model cases; use qa-team-usage.mjs for routed comparisons. Total tokens are not subscription cost, rate-limit usage, or guaranteed savings. Record missing telemetry honestly and do not fill missing buckets with 0.
+
+Claude Code native Tool Search should be checked with /context; do not install Astrolabe's MCP proxy. The custom visual editor is withdrawn; use normal browser QA and screenshots. No production UI, Firebase rules or runtime dependencies change here.
+
+## References
+- https://code.claude.com/docs/en/sub-agents
+- https://code.claude.com/docs/en/agent-teams
+- https://code.claude.com/docs/en/memory
