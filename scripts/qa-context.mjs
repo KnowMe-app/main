@@ -57,13 +57,55 @@ export function selectText(text, ranges) {
   return output;
 }
 
+// Search navigational headings and bold paragraph labels, not code fences.
+export function topicIndex(text, query = '') {
+  const q = query.trim().toLowerCase();
+  const matches = [];
+  let fenced = false;
+  for (const [i, line] of linesOf(text).entries()) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    const title = line.match(/^#{1,6}\s+(.+)$/)?.[1] ||
+      line.match(/^(?:- )?\*\*([^*]+)\*\*/)?.[1];
+    if (!title || (q && !title.toLowerCase().includes(q))) continue;
+    matches.push((i + 1) + ': ' + title.slice(0, 240));
+  }
+  return matches.slice(0, 60).join('\n') + (matches.length > 60 ? '\n[More topics: refine query]' : '');
+}
+
+export function sectionText(text, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) throw Error('Supply a unique Markdown heading or heading prefix');
+  const lines = linesOf(text);
+  const headings = [];
+  let fenced = false;
+  for (const [i, line] of lines.entries()) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    const match = line.match(/^(#{1,6})\s+(.+)$/);
+    if (match) headings.push({ line: i + 1, level: match[1].length, title: match[2].trim().toLowerCase() });
+  }
+  const exact = headings.filter(h => h.title === q);
+  const matches = exact.length ? exact : headings.filter(h => h.title.startsWith(q));
+  if (matches.length !== 1) throw Error('Heading not unique or missing; use index or topics to locate it');
+  const h = matches[0];
+  const next = headings.find(x => x.line > h.line && x.level <= h.level);
+  const end = next ? next.line - 1 : lines.length;
+  try { return selectText(text, [h.line + ':' + end]); }
+  catch (error) {
+    if (error.message.includes('exceeds')) throw Error('Section lines ' + h.line + ':' + end + ' exceeds ' + MAX_BYTES + ' UTF-8 bytes; read that entire range in smaller parts');
+    throw error;
+  }
+}
+
 export function run(args, load = key => readFileSync(resolve(root, docs[key]), 'utf8')) {
   const [mode,key,...rest] = args;
-  if (!['index','read'].includes(mode) || !Object.hasOwn(docs,key)) {
-    throw Error('Usage: node scripts/qa-context.mjs index|read contract|root|team|agents|design|art|baseline [query or start:end ...]');
+  if (!['index','topics','section','read'].includes(mode) || !Object.hasOwn(docs,key)) {
+    throw Error('Usage: node scripts/qa-context.mjs index|topics|section|read contract|root|team|agents|design|art|baseline [query or start:end ...]');
   }
   const text = load(key);
-  const output = mode === 'index' ? indexText(text,rest.join(' ')) : selectText(text,rest);
+  const query = rest.join(' ');
+  const output = mode === 'index' ? indexText(text,query) : mode === 'topics' ? topicIndex(text,query) : mode === 'section' ? sectionText(text,query) : selectText(text,rest);
   return { output, source: docs[key], outputBytes: bytes(output), sourceBytes: bytes(text) };
 }
 
