@@ -24,7 +24,9 @@ test('rejects arbitrary paths and prototype keys without invoking loader',()=>{
 });
 test('reports real UTF-8 byte sizes, not invented token counts',()=>{
   const r=run(['read','contract','1:1'],()=> 'Привіт\nSecond line');
-  assert.equal(r.source,'CLAUDE.md');
+  assert.equal(r.source,'docs/knowme-contract.md');
+  assert.equal(run(['read','root','1:1'],()=> 'root').source,'CLAUDE.md');
+  assert.equal(run(['read','team','1:1'],()=> 'team').source,'docs/knowme-agent-workflow.md');
   assert.equal(r.outputBytes,Buffer.byteLength(r.output));
   assert.equal(r.sourceBytes,Buffer.byteLength('Привіт\nSecond line'));
 });
