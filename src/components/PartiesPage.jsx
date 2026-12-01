@@ -166,11 +166,15 @@ const ReadGroupBlock = styled.div`
 const ReadRow = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
+  align-items: baseline;
+  gap: 4px 14px;
   padding: 3px 2px;
   font-size: 12px;
   border-bottom: 1px solid var(--km-border);
+
+  @media (min-width: 720px) {
+    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
+  }
 
   &:last-child {
     border-bottom: none;
@@ -190,7 +194,7 @@ const ReadRowValue = styled.span`
   overflow-wrap: anywhere;
   color: var(--km-text);
   font-weight: 600;
-  text-align: right;
+  text-align: left;
   font-variant-numeric: tabular-nums;
 `;
 
@@ -943,7 +947,14 @@ const CaseReadView = ({ catalog, selectedCaseId, onSelectCase, onCreateCase }) =
           <SectionSubhead>{group.label}</SectionSubhead>
           {group.items.map(item => (
             <ReadRow key={item.path}>
-              <ReadRowLabel>{item.path}</ReadRowLabel>
+              <ReadRowLabel>
+                {String(item.path).split('.').map((part, index, parts) => (
+                  <React.Fragment key={index}>
+                    {index < parts.length - 1 ? `${part}.` : part}
+                    {index < parts.length - 1 ? <wbr /> : null}
+                  </React.Fragment>
+                ))}
+              </ReadRowLabel>
               <ReadRowValue>{item.value}</ReadRowValue>
             </ReadRow>
           ))}

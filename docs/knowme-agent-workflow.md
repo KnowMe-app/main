@@ -57,3 +57,19 @@ Run `node scripts/qa-team-usage.mjs private-pairs.json` with a private JSON arra
 - The 12 already-enabled plugins and existing hooks are retained. Their overlap may add context; measure `/context` and actual usage before testing a smaller plugin set. Do not disable security guidance, hookify or other safeguards for savings. No custom visual editor, third-party MCP server or new production dependency.
 - Rechecked environment: `claude` CLI not installed, `git ls-remote` fails with `Could not resolve host: github.com`, localhost:3000 connection refused; absent variables: REACT_APP_API_KEY, REACT_APP_AUTH_DOMAIN, REACT_APP_DATABASE_URL, REACT_APP_PROJECT_ID, REACT_APP_STORAGE_BUCKET, REACT_APP_MESSAGING_SENDER_ID, REACT_APP_APP_ID, MIGRATION_EMAIL, MIGRATION_PASSWORD, QA_PASSWORD. No secret values accessed or printed. No role-based live QA or actual multi-model run; user-facing code unchanged. Next: fresh configured Claude Code session on branch, confirm agent loading/model/effort, test a real peer handoff and paired usage benchmark; run required QA on the affected app flows. No merge/deploy until verification.
 - Added the 22 helper tests to the existing PR CI job (no new runner). The earlier CI success is for the pre-audit commit; current-head CI must also be green before merge. Runtime gates remain required.
+
+## Run record and routing corrections — /parties read view (01.12.2026)
+
+Task: visual refinement of `/parties` read mode (one file, owner-approved 3 CSS/JSX tweaks, then one rendered concept). Routed run, lead on an Opus-class model (not the Sonnet default). Worker totals from task notifications (`subagent_tokens`; includes cached context, no per-bucket split, actual worker models not verified): scout 87 638, QA baseline 91 596, art director 114 365 (two turns via SendMessage), builder 78 802 — about 372 k worker tokens; lead usage not captured. No matched single-session run, so no savings claim. Observed waste:
+- Scout was redundant: the lead had already located `PartiesPage.jsx`; ~88 k tokens for a brief the lead could get with two Greps. Scout also lacks Bash, so `qa-context.mjs` cannot run there.
+- Builder cost ~79 k tokens for a 15-line, single-file change that the lead could make directly.
+- Each worker paid its own cold start (system prompt, CLAUDE.md, contract/design reads), repeating reads the lead had already done.
+- Worked well: QA kept its Playwright script, so the lead reran it for matched after-PNGs without a second QA run (saved a full QA invocation); resuming the art director with SendMessage reused its context instead of starting a new agent; real-data screenshots stayed out of the lead context.
+
+Corrected routing (applies from this record):
+1. Do not call scout when the lead already knows the file and lines; scout only for genuinely unknown locations or large logs.
+2. Single-file edits up to ~30 lines are done by the lead, not the builder, even for approved visual changes; the builder is for multi-file or test-heavy work.
+3. QA must save its script and login specifics; the lead reruns it for after-screenshots. A second QA agent only for independent verification of risky/access changes.
+4. Briefs carry established facts (route, access, URL params, file:line, contract ranges); agents do not re-derive them. Agent preambles now say so and no longer force a CLAUDE.md re-read.
+5. Continue an agent with SendMessage for follow-ups on the same task (the art director does not reread design docs on resume) instead of spawning a new one.
+6. For visual work the typical economical route is: lead locates code → QA baseline (script saved) → art director → owner approval → lead edits small diffs → lead reruns QA script → art director verdict via SendMessage only if the change is non-trivial.
