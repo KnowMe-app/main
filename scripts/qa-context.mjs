@@ -7,7 +7,9 @@ import { resolve } from 'node:path';
 export const MAX_BYTES = 24000;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const docs = Object.freeze({
-  contract: 'CLAUDE.md',
+  contract: 'docs/knowme-contract.md',
+  root: 'CLAUDE.md',
+  team: 'docs/knowme-agent-workflow.md',
   agents: 'AGENTS.md',
   design: 'design.md',
   art: '.agents/skills/knowme-art-director/SKILL.md',
@@ -58,7 +60,7 @@ export function selectText(text, ranges) {
 export function run(args, load = key => readFileSync(resolve(root, docs[key]), 'utf8')) {
   const [mode,key,...rest] = args;
   if (!['index','read'].includes(mode) || !Object.hasOwn(docs,key)) {
-    throw Error('Usage: node scripts/qa-context.mjs index|read contract|agents|design|art|baseline [query or start:end ...]');
+    throw Error('Usage: node scripts/qa-context.mjs index|read contract|root|team|agents|design|art|baseline [query or start:end ...]');
   }
   const text = load(key);
   const output = mode === 'index' ? indexText(text,rest.join(' ')) : selectText(text,rest);
