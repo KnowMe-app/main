@@ -154,30 +154,54 @@ const StateCard = styled.div`
 // Grouped one-per-role, same shape the variable picker already uses (buildVariablePickerGroups) -
 // a read-only rundown of exactly the one selected case's resolved data, never the full directory.
 
-const ReadGroupBlock = styled.div`
-  margin-top: 10px;
+
+const ReadGroupBlock = styled.section`
+  margin-top: 18px;
 `;
 
-// A grid (not flex-with-space-between) so each column gets a fixed, wrappable share of the row's
-// width regardless of content length - a flex row with no min-width/flex-basis on its children lets
-// a long unbroken path eat all the available width, leaving the value almost none to wrap into
-// (the bug: a long value like "Ministry of Health of Ukraine" wrapping one word per line, spilling
-// well past where the row visually ends).
+const ReadGroupHeader = styled.div`
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-bottom: 5px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--km-border);
+  h3 { margin: 0; }
+`;
+
+const ReadGroupSummary = styled.span`
+  color: var(--km-text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  span { color: var(--km-muted); font-weight: 500; }
+`;
+
+const ReadEntry = styled.div`
+  border-bottom: 1px solid var(--km-line-soft);
+  &:last-child { border-bottom: none; }
+`;
+
 const ReadRow = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   align-items: baseline;
-  gap: 4px 14px;
-  padding: 3px 2px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--km-border);
+  gap: 2px 14px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 2px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  color: inherit;
+  font: inherit;
 
+  &[aria-expanded] { cursor: pointer; }
+  &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 1px; }
   @media (min-width: 720px) {
-    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
-  }
-
-  &:last-child {
-    border-bottom: none;
+    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr) minmax(0, 16rem);
   }
 `;
 
@@ -185,8 +209,15 @@ const ReadRowLabel = styled.span`
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--km-muted);
-  font-family: monospace;
+  font-weight: 500;
+  font-size: 12px;
+`;
+
+const ReadMore = styled.span`
+  color: var(--km-accent);
   font-size: 10.5px;
+  font-weight: 700;
+  margin-left: 4px;
 `;
 
 const ReadRowValue = styled.span`
@@ -196,6 +227,59 @@ const ReadRowValue = styled.span`
   font-weight: 600;
   text-align: left;
   font-variant-numeric: tabular-nums;
+  user-select: text;
+`;
+
+const ReadKey = styled.span`
+  display: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--km-muted);
+  font-family: monospace;
+  font-size: 10.5px;
+  user-select: text;
+  &[data-visible="true"] { display: block; grid-column: 1 / -1; }
+  @media (min-width: 720px) {
+    display: block;
+    &[data-visible="true"] { grid-column: auto; }
+  }
+`;
+
+const ReadVariants = styled.div`
+  margin: 4px 0 8px 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--km-border);
+`;
+
+const ReadVariant = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 3px 0;
+  font-size: 12px;
+  > [data-variable-path] { display: block; grid-column: 2; }
+  @media (min-width: 720px) {
+    grid-template-columns: minmax(0, calc(12rem - 23px)) minmax(0, 1fr) minmax(0, 16rem);
+    column-gap: 14px;
+    > [data-variable-path] { grid-column: auto; }
+  }
+`;
+
+const ReadTools = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  button[aria-pressed="true"] { border-color: var(--km-accent); color: var(--km-accent); }
+`;
+
+const ReadHint = styled.p`
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--km-muted);
 `;
 
 // --- Group panel + collapsed summary row (Beneficiary/Payer pattern from Invoice Builder) -------
@@ -903,63 +987,207 @@ const dedupeReadViewGroups = groups => groups.map(group => ({
   items: group.items.filter(item => !READ_VIEW_REDUNDANT_PATH_PREFIXES.some(prefix => item.path.startsWith(prefix))),
 }));
 
-// Default read-mode view (spec batch 21 §10): the last-selected case's data only, grouped by role
-// exactly like the Documents Builder's variable picker (buildVariablePickerGroups reused as the
-// base, so the two stay in sync automatically as new party types/groups are added - see
-// dedupeReadViewGroups above for the one place this view trims that shared list). "Create new
-// case" sits above the case data per spec; picking a different case (or creating one) updates the
-// persisted last-selected case, so switching into Edit mode and back never loses it.
+// Presentation only: use precisely the printable leaves already exposed in Read mode.
+// Group only explicit language/grammatical/date variants of the same fully qualified field.
+// The Documents Builder variable picker and the resolved values are not modified.
+const READ_LABELS = {
+  name: 'Name',
+  birthDate: 'Birth date',
+  citizenship: 'Citizenship',
+  'passport.number': 'Passport number',
+  'passport.issueDate': 'Passport issue date',
+  'passport.issuedBy': 'Passport issued by',
+  'passport.type': 'Passport type',
+  'passport.countryCode': 'Passport country code',
+  address: 'Address',
+  'marriage.date': 'Marriage date',
+  'marriage.certificate.number': 'Marriage certificate no.',
+  'surrogacyAgreement.date': 'Surrogacy agreement date',
+};
+
+const READ_PERSON_FIELD_ORDER = ['name', 'birthDate', 'citizenship', 'passport.number',
+  'passport.issueDate', 'passport.issuedBy', 'passport.type', 'passport.countryCode'];
+
+const readFieldParts = (path, paths) => {
+  const language = path.match(/\.(uk|en)(?:\.(nominative|genitive|short|dative|accusative|instrumental|locative|vocative))?$/);
+  let base = language ? path.slice(0, -language[0].length) : path;
+  const format = language && base.match(/(Formatted|Words)$/);
+  if (format) base = base.slice(0, -format[0].length);
+  if (base.endsWith('.passport.countryCode')) {
+    const type = base.replace(/countryCode$/, 'type');
+    if (paths.has(type)) return { base: type, priority: 10, variant: 'код країни' };
+  }
+  if (!language) return { base, priority: 2, variant: 'оригінал' };
+  const [, lang, grammar] = language;
+  const grammarLabels = { nominative: 'називний', genitive: 'родовий', short: 'скорочено',
+    dative: 'давальний', accusative: 'знахідний', instrumental: 'орудний',
+    locative: 'місцевий', vocative: 'кличний' };
+  const qualifier = format ? (format[0] === 'Words' ? 'словами' : 'формат') : grammarLabels[grammar];
+  const variant = [lang, qualifier].filter(Boolean).join(' · ');
+  const priority = format ? 8 : lang === 'uk' && grammar === 'nominative' ? 0
+    : lang === 'uk' && !grammar ? 1 : lang === 'en' ? 3 : 5;
+  return { base, priority, variant };
+};
+
+const readableFieldLabel = path => path.split('.').map(part => part
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  .replace(/^./, first => first.toUpperCase())).join(' · ');
+
+export const buildPartiesReadRows = items => {
+  const paths = new Set(items.map(item => item.path));
+  const rootOf = path => path.match(/^representatives\.\d+/)?.[0] || path.split('.')[0];
+  const roots = new Set(items.map(item => rootOf(item.path)));
+  const grouped = new Map();
+  items.forEach(item => {
+    const info = readFieldParts(item.path, paths);
+    if (!grouped.has(info.base)) grouped.set(info.base, []);
+    grouped.get(info.base).push({ ...item, ...info });
+  });
+  const rows = Array.from(grouped, ([base, members]) => {
+    const root = rootOf(base);
+    const relative = base.slice(root.length + 1);
+    const labelPath = roots.size === 1 ? relative || base : base.startsWith('couple.') ? relative : base;
+    const sorted = [...members].sort((left, right) => left.priority - right.priority);
+    const [primary, ...variants] = sorted;
+    const displayVariants = variants.map(item => ({
+      ...item,
+      variant: item.path.endsWith('.citizenship.code') ? 'код' : item.variant,
+    }));
+    return { id: base, label: READ_LABELS[labelPath] || readableFieldLabel(labelPath), primary, variants: displayVariants };
+  });
+  // Citizenship code belongs with the citizenship variants, not a second main row.
+  rows.filter(row => row.id.endsWith('.citizenship.code')).forEach(codeRow => {
+    const citizenship = rows.find(row => row.id === codeRow.id.replace(/\.code$/, ''));
+    if (citizenship) {
+      citizenship.variants.push({ ...codeRow.primary, variant: 'код' }, ...codeRow.variants);
+      rows.splice(rows.indexOf(codeRow), 1);
+    }
+  });
+  if (roots.size === 1 && ['husband', 'wife'].some(root => roots.has(root))) {
+    const order = row => {
+      const index = READ_PERSON_FIELD_ORDER.indexOf(row.id.slice(rootOf(row.id).length + 1));
+      return index < 0 ? READ_PERSON_FIELD_ORDER.length : index;
+    };
+    rows.sort((left, right) => order(left) - order(right));
+  }
+  return rows;
+};
+
+const VariableKey = ({ path, visible }) => (
+  <ReadKey data-variable-path={path} data-visible={visible ? 'true' : 'false'}>
+    {path.split('.').map((part, index, parts) => (
+      <React.Fragment key={index}>
+        {index < parts.length - 1 ? part + '.' : part}
+        {index < parts.length - 1 ? <wbr /> : null}
+      </React.Fragment>
+    ))}
+  </ReadKey>
+);
+
+const ReadSummary = ({ group, rows }) => {
+  if (!['Чоловік', 'Дружина'].includes(group.label)) return null;
+  const root = group.label === 'Чоловік' ? 'husband' : 'wife';
+  const value = field => rows.find(row => row.id === root + '.' + field)?.primary.value;
+  const name = value('name');
+  const details = [value('birthDate'), value('citizenship')].filter(Boolean).join(' · ');
+  return name && details ? <ReadGroupSummary>{name} <span>· {details}</span></ReadGroupSummary> : null;
+};
+
+// Default Read mode: selected case only; create/select and persistence are unchanged.
 const CaseReadView = ({ catalog, selectedCaseId, onSelectCase, onCreateCase }) => {
   const cases = catalog.cases;
   const selectedCase = cases.find(item => String(item.id) === String(selectedCaseId));
   const context = selectedCase ? resolveCaseContext(catalog, selectedCase.id) : null;
-  const groups = context ? dedupeReadViewGroups(buildVariablePickerGroups(context)) : [];
+  const groups = context ? dedupeReadViewGroups(buildVariablePickerGroups(context))
+    .filter(group => group.items.length)
+    .map(group => ({ ...group, rows: buildPartiesReadRows(group.items) })) : [];
+  const firstExpandable = groups.flatMap(group => group.rows).find(row => row.variants.length);
+  const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState(() => new Set(firstExpandable ? [firstExpandable.id] : []));
+  const toggleRow = id => setExpanded(previous => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  const toggleAll = () => {
+    const next = !showAll;
+    setShowAll(next);
+    setExpanded(new Set(next ? groups.flatMap(group => group.rows)
+      .filter(row => row.variants.length).map(row => row.id) : []));
+  };
 
   return (
     <Panel>
-      <RowLine>
+      <ReadTools>
         <SmallButton type="button" onClick={onCreateCase}><FaPlus /> Create new case</SmallButton>
-      </RowLine>
+        <SmallButton type="button" aria-pressed={showAll} onClick={toggleAll} disabled={!groups.length}>
+          {showAll ? 'Приховати всі ключі' : 'Показати всі ключі'}
+        </SmallButton>
+      </ReadTools>
       {cases.length ? (
-        <RowLine style={{ marginTop: 10 }}>
-          <Field style={{ flex: 1, minWidth: 200 }}>
-            Case
-            <FieldInput
-              as="select"
-              value={selectedCase ? selectedCase.id : ''}
-              onChange={event => onSelectCase(event.target.value)}
-            >
-              {!selectedCase ? <option value="">Select a case…</option> : null}
-              {cases.map(caseRecord => (
-                <option key={caseRecord.id} value={caseRecord.id}>{buildCaseLabel(catalog, caseRecord) || caseRecord.id}</option>
-              ))}
-            </FieldInput>
-          </Field>
-        </RowLine>
+        <Field style={{ minWidth: 0 }}>
+          Case
+          <FieldInput
+            as="select"
+            style={{ width: '100%', minWidth: 0, borderColor: 'var(--km-border)', background: 'var(--km-card)', padding: '7px 8px' }}
+            value={selectedCase ? selectedCase.id : ''}
+            onChange={event => onSelectCase(event.target.value)}
+          >
+            {!selectedCase ? <option value="">Select a case…</option> : null}
+            {cases.map(caseRecord => (
+              <option key={caseRecord.id} value={caseRecord.id}>{buildCaseLabel(catalog, caseRecord) || caseRecord.id}</option>
+            ))}
+          </FieldInput>
+        </Field>
       ) : (
         <StateCard style={{ marginTop: 10 }}>No cases yet - create one above to see its data here.</StateCard>
       )}
-      {/* A group with nothing resolved for this case (e.g. no genetic-affinity-certificate data
-          yet) used to still render as an empty "No data" block - dropped entirely instead, same as
-          any other case where there's simply nothing to show. */}
-      {selectedCase ? groups.filter(group => group.items.length).map(group => (
-        <ReadGroupBlock key={group.label}>
-          <SectionSubhead>{group.label}</SectionSubhead>
-          {group.items.map(item => (
-            <ReadRow key={item.path}>
-              <ReadRowLabel>
-                {String(item.path).split('.').map((part, index, parts) => (
-                  <React.Fragment key={index}>
-                    {index < parts.length - 1 ? `${part}.` : part}
-                    {index < parts.length - 1 ? <wbr /> : null}
-                  </React.Fragment>
-                ))}
-              </ReadRowLabel>
-              <ReadRowValue>{item.value}</ReadRowValue>
-            </ReadRow>
-          ))}
+      {firstExpandable ? <ReadHint>Натисніть на рядок із «+N», щоб побачити відмінки, скорочення та інші варіанти.</ReadHint> : null}
+      {groups.map(group => (
+        <ReadGroupBlock key={group.label} aria-label={group.label}>
+          <ReadGroupHeader>
+            <SectionSubhead>{group.label}</SectionSubhead>
+            <ReadSummary group={group} rows={group.rows} />
+          </ReadGroupHeader>
+          {group.rows.map(row => {
+            const hasVariants = row.variants.length > 0;
+            const isOpen = hasVariants && expanded.has(row.id);
+            return (
+              <ReadEntry key={row.id}>
+                <ReadRow
+                  as={hasVariants ? 'button' : 'div'}
+                  type={hasVariants ? 'button' : undefined}
+                  aria-expanded={hasVariants ? isOpen : undefined}
+                  onClick={hasVariants ? event => {
+                    const selection = window.getSelection();
+                    if (event.detail && selection?.toString() && event.currentTarget.contains(selection.anchorNode)) return;
+                    toggleRow(row.id);
+                  } : undefined}
+                >
+                  <ReadRowLabel>
+                    {row.label}
+                    {hasVariants ? <ReadMore>+{row.variants.length}{isOpen ? ' ▾' : ''}</ReadMore> : null}
+                  </ReadRowLabel>
+                  <ReadRowValue>{row.primary.value}</ReadRowValue>
+                  <VariableKey path={row.primary.path} visible={showAll} />
+                </ReadRow>
+                {isOpen ? (
+                  <ReadVariants>
+                    {row.variants.map(item => (
+                      <ReadVariant key={item.path}>
+                        <ReadRowLabel>{item.variant}</ReadRowLabel>
+                        <ReadRowValue>{item.value}</ReadRowValue>
+                        <VariableKey path={item.path} visible />
+                      </ReadVariant>
+                    ))}
+                  </ReadVariants>
+                ) : null}
+              </ReadEntry>
+            );
+          })}
         </ReadGroupBlock>
-      )) : null}
+      ))}
     </Panel>
   );
 };
@@ -1153,6 +1381,7 @@ const PartiesPage = ({ isAdmin }) => {
           <StateCard>{error}</StateCard>
         ) : !isEditMode ? (
           <CaseReadView
+            key={selectedCaseId}
             catalog={catalog}
             selectedCaseId={selectedCaseId}
             onSelectCase={persistSelectedCase}
