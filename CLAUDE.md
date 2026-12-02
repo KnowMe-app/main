@@ -18,7 +18,7 @@ Before work, check repository access and current branch, read AGENTS.md, classif
 
 When shell tools are unavailable, use Grep/Read to find the same sections. The map is a starting checklist, not exhaustive. Report relevant contract headings/files and affected roles in the task handoff.
 
-Detailed sections: Команди; Сценарій QA: артдиректор Codex; Візуальний дебаг у браузері; Деплой; Архітектура (matchingCards/RTDB, privacy, cache, search, feed traffic, agency/clinic programs); Домовленості, які легко порушити необачно (auth, profile, matching, navigation and related product decisions); Сценарій QA: Invoice Builder. These are not exclusive; search related flows across the document.
+Detailed sections: Команди; Сценарій QA: артдиректор Codex; Візуальний дебаг у браузері; Деплой; Архітектура (matchingCards/RTDB, privacy, cache, search, feed traffic, agency/clinic programs); Домовленості, які легко порушити необачно (auth, profile, matching, navigation and related product decisions); Сценарій QA: Invoice Builder; Сценарій QA: Parties — згрупований Read View. These are not exclusive; search related flows across the document.
 
 ## Execution and quality gates
 
