@@ -15,6 +15,7 @@ Use this map to find the **complete relevant passages** in [knowme-contract.md](
 | Firebase, audience, profile visibility, sharing, permissions | `Анкета розкладена по вузлах RTDB`; `Межа приватності: поза стрічкою видно саму картку` (read entire section including exceptions and allowed/denied reader cases); `Посилання на картку для тих, хто має акаунт`; `Четвертий спосіб показати анкету`; matching search/cache, editor access and publication; inspect actual rules and schema |
 | Login, providers, account merge, password/email | `Вхід і реєстрація — три рівні кнопки`; `Один головний акаунт на людину`; `Лист підтвердження пошти`; relevant login/registration/visibility blocks and functions |
 | Agencies and clinics, programs | `Програми агенцій і клінік`; publication, role-specific profile and shared editor passages |
+| Parties, /parties | `Сценарій QA: Parties — згрупований Read View`; shared browser QA, Documents Builder inspector permissions, shared navigation, existing case/variable picker code and tests |
 | Invoice Builder, /invoices, PDFs | `Сценарій QA: Invoice Builder` (entire section), related financial/document workflows; no edits to issued client invoices for QA |
 | AddNewProfile, admin editing | `Правки картки на` (AddNewProfile); inspector restrictions, profile schema, drafts/editor and admin matching access passages |
 | Shared navigation and layout | `На телефоні верхній рядок навігації`; relevant PrimaryNavigation, keyboard, route, role and UI blocks; mandatory visual QA |
