@@ -26,7 +26,7 @@ jest.mock('utils/accessLevel', () => ({ isInvoiceBuilderUid: () => true }));
 // eslint-disable-next-line import/first
 import { ref, get, set, update } from 'firebase/database';
 // eslint-disable-next-line import/first
-import PartiesPage from './PartiesPage';
+import PartiesPage, { buildPartiesReadRows } from './PartiesPage';
 
 const buildParties = () => ({
   couples: {
@@ -245,5 +245,70 @@ describe('spec: Parties page read/edit modes (batch 21 §10, Budget page pattern
     fireEvent.change(casePicker, { target: { value: 'case-1' } });
 
     await waitFor(() => expect(set).toHaveBeenCalledWith('documentsBuilder/partiesSettings/lastCaseId', 'case-1'));
+  });
+});
+
+
+describe('approved grouped Parties read concept', () => {
+  it('groups variants without dropping values, mixing namespaces, or inventing missing fields', () => {
+    const items = [
+      { path: 'husband.name.en', value: 'Example Person' },
+      { path: 'husband.name.uk.genitive', value: 'Прикладу' },
+      { path: 'husband.name.uk.nominative', value: 'Приклад' },
+      { path: 'husband.citizenship.code', value: 'UKR' },
+      { path: 'husband.citizenship.uk.nominative', value: 'Україна' },
+      { path: 'husband.birthDate', value: '1980-01-01' },
+      { path: 'husband.birthDateFormatted.uk', value: '01.01.1980' },
+      { path: 'husband.passport.type', value: 'P' },
+      { path: 'husband.passport.countryCode', value: 'UKR' },
+      { path: 'husband.unfamiliarField', value: 'kept' },
+      { path: 'wife.name.en', value: 'Other Person' },
+    ];
+    const rows = buildPartiesReadRows(items);
+    const name = rows.find(row => row.id === 'husband.name');
+    expect(name.primary.path).toBe('husband.name.uk.nominative');
+    expect(name.variants.map(item => item.path)).toEqual(['husband.name.en', 'husband.name.uk.genitive']);
+    expect(rows.find(row => row.id === 'husband.citizenship').variants[0].path).toBe('husband.citizenship.code');
+    expect(rows.find(row => row.id === 'husband.birthDate').variants[0].path).toBe('husband.birthDateFormatted.uk');
+    expect(rows.find(row => row.id === 'husband.passport.type').variants[0].path).toBe('husband.passport.countryCode');
+    expect(rows.find(row => row.id === 'wife.name').primary.value).toBe('Other Person');
+    expect(rows.flatMap(row => [row.primary, ...row.variants]).map(({ path, value }) => ({ path, value }))
+      .sort((left, right) => left.path.localeCompare(right.path)))
+      .toEqual([...items].sort((left, right) => left.path.localeCompare(right.path)));
+  });
+
+  it('keeps unknown and partial records readable even without a Ukrainian variant', () => {
+    const rows = buildPartiesReadRows([
+      { path: 'clinic.medicalDirector.name.en', value: 'Example Director' },
+      { path: 'clinic.name.en', value: 'Example Clinic' },
+      { path: 'clinic.otherValue', value: '0' },
+    ]);
+    expect(rows).toHaveLength(3);
+    expect(rows[0].primary.value).toBe('Example Director');
+    expect(rows[1].primary.value).toBe('Example Clinic');
+    expect(rows[2].label).toBe('Other Value');
+  });
+
+  it('expands individual variants and all keys without writing case data', async () => {
+    render(<MemoryRouter><PartiesPage isAdmin /></MemoryRouter>);
+    const group = await screen.findByRole('region', { name: 'Дружина' });
+    const name = within(group).getByRole('button', { name: /Name.*Тестова Марія/i });
+    const getEnglishKey = () => group.querySelector('[data-variable-path="wife.name.en"]');
+    expect(name).toHaveAttribute('aria-expanded', 'false');
+    expect(getEnglishKey()).not.toBeInTheDocument();
+    const previousWrites = set.mock.calls.length;
+    fireEvent.click(name);
+    expect(name).toHaveAttribute('aria-expanded', 'true');
+    expect(getEnglishKey()).toBeInTheDocument();
+    fireEvent.click(name);
+    expect(getEnglishKey()).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показати всі ключі' }));
+    expect(screen.getByRole('button', { name: 'Приховати всі ключі' })).toHaveAttribute('aria-pressed', 'true');
+    expect(group.querySelector('[data-variable-path="wife.name.uk.nominative"]')).toHaveAttribute('data-visible', 'true');
+    expect(getEnglishKey()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Приховати всі ключі' }));
+    expect(getEnglishKey()).not.toBeInTheDocument();
+    expect(set.mock.calls.length).toBe(previousWrites);
   });
 });
