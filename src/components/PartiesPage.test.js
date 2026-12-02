@@ -293,7 +293,7 @@ describe('approved grouped Parties read concept', () => {
     render(<MemoryRouter><PartiesPage isAdmin /></MemoryRouter>);
     const group = await screen.findByRole('region', { name: 'Дружина' });
     const name = within(group).getByRole('button', { name: /Name.*Тестова Марія/i });
-    const getEnglishKey = () => group.querySelector('[data-variable-path="wife.name.en"]');
+    const getEnglishKey = () => within(group).queryByText('wife.name.en', { exact: true });
     expect(name).toHaveAttribute('aria-expanded', 'false');
     expect(getEnglishKey()).not.toBeInTheDocument();
     const previousWrites = set.mock.calls.length;
@@ -305,7 +305,7 @@ describe('approved grouped Parties read concept', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Показати всі ключі' }));
     expect(screen.getByRole('button', { name: 'Приховати всі ключі' })).toHaveAttribute('aria-pressed', 'true');
-    expect(group.querySelector('[data-variable-path="wife.name.uk.nominative"]')).toHaveAttribute('data-visible', 'true');
+    expect(within(group).getByText('wife.name.uk.nominative', { exact: true })).toHaveAttribute('data-visible', 'true');
     expect(getEnglishKey()).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Приховати всі ключі' }));
     expect(getEnglishKey()).not.toBeInTheDocument();
