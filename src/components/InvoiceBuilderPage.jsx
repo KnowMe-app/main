@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled, { css } from 'styled-components';
+import CaseSelectRow from './CaseSelectRow';
 import toast from 'react-hot-toast';
 import { get, ref, set } from 'firebase/database';
 import {
@@ -3943,23 +3944,18 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
               {/* Case switcher: always visible so switching between payers doesn't require
                   expanding the full Payer form first. "New case" lives here too so it's
                   reachable at a glance without scrolling into the form. */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                <PlainSelect
-                  value={activePayerCaseId || ''}
-                  onChange={event => selectPayerCase(event.target.value)}
-                  aria-label="Active case"
-                  style={{ flex: '1 1 0%', fontWeight: 700, fontSize: 13 }}
-                >
-                  {data.payerCaseIds.map(id => {
-                    const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
-                    if (!payerCase) return null;
-                    return (
-                      <option key={id} value={id}>{buildPayerName(payerCase.customers) || `Case ${id}`}</option>
-                    );
-                  })}
-                </PlainSelect>
-                <SmallButton type="button" onClick={startNewPayerCase} style={{ flexShrink: 0 }}><FaPlus /> New case</SmallButton>
-              </div>
+              <CaseSelectRow
+                ariaLabel="Active case"
+                value={activePayerCaseId || ''}
+                onChange={id => { if (id) selectPayerCase(id); }}
+                options={data.payerCaseIds.flatMap(id => {
+                  const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
+                  return payerCase ? [{ value: String(id), label: buildPayerName(payerCase.customers) || `Case ${id}` }] : [];
+                })}
+                style={{ marginBottom: 8 }}
+              >
+                <SmallButton type="button" onClick={startNewPayerCase}><FaPlus /> New case</SmallButton>
+              </CaseSelectRow>
               <CompactSection
                 $expanded={payerExpanded}
                 onClick={() => setPayerExpanded(current => !current)}

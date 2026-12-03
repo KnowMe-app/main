@@ -311,4 +311,45 @@ describe('approved grouped Parties read concept', () => {
     expect(getEnglishKey()).not.toBeInTheDocument();
     expect(set.mock.calls.length).toBe(previousWrites);
   });
+
+  it('lets the admin choose which fields to show, remembered locally and never written to RTDB', async () => {
+    window.localStorage.removeItem('knowme.parties.readHiddenFields');
+    render(<MemoryRouter><PartiesPage isAdmin /></MemoryRouter>);
+    const group = await screen.findByRole('region', { name: 'Дружина' });
+    const previousWrites = set.mock.calls.length;
+    expect(within(group).getByRole('button', { name: /Name.*Тестова Марія/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вибрати поля' }));
+    const nameToggle = within(group).getByRole('checkbox', { name: 'Показувати поле Name' });
+    expect(nameToggle).toBeChecked();
+    fireEvent.click(nameToggle);
+    expect(nameToggle).not.toBeChecked();
+    // Still listed (dimmed) while choosing, so it can be switched back on.
+    expect(within(group).getByRole('button', { name: /Name.*Тестова Марія/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
+    expect(within(group).queryByRole('button', { name: /Name.*Тестова Марія/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Приховано 1 поле')).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('knowme.parties.readHiddenFields'))).toEqual(['wife.name']);
+    expect(set.mock.calls.length).toBe(previousWrites);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вибрати поля' }));
+    fireEvent.click(within(group).getByRole('checkbox', { name: 'Показувати поле Name' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
+    expect(within(group).getByRole('button', { name: /Name.*Тестова Марія/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Приховано/)).not.toBeInTheDocument();
+    window.localStorage.removeItem('knowme.parties.readHiddenFields');
+  });
+
+  it('collapses and reopens a block from its header', async () => {
+    render(<MemoryRouter><PartiesPage isAdmin /></MemoryRouter>);
+    const group = await screen.findByRole('region', { name: 'Дружина' });
+    const header = within(group).getByRole('button', { name: /^Дружина/ });
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(within(group).queryByRole('button', { name: /Name.*Тестова Марія/i })).not.toBeInTheDocument();
+    fireEvent.click(header);
+    expect(within(group).getByRole('button', { name: /Name.*Тестова Марія/i })).toBeInTheDocument();
+  });
 });
