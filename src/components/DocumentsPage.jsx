@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import styled from 'styled-components';
+import CaseSelectRow from './CaseSelectRow';
 import toast from 'react-hot-toast';
 import { get, ref, set, update } from 'firebase/database';
 import { FaAlignCenter, FaAlignJustify, FaAlignLeft, FaAlignRight, FaBold, FaChevronDown, FaChevronUp, FaCode, FaCog, FaFilePdf, FaFileWord, FaHeart, FaItalic, FaLink, FaMagic, FaPlus, FaSearch, FaSlidersH, FaSyncAlt, FaTrash, FaUnlink, FaUpload } from 'react-icons/fa';
@@ -2599,31 +2600,24 @@ const DocumentsPage = ({ isAdmin }) => {
         {!loading && !error ? (
           <>
             <Section>
-              <SectionHead>
-                <SectionTitle>Case</SectionTitle>
-              </SectionHead>
-              <RowLine style={{ marginTop: 8 }}>
-                <Select
-                  value={selectedCaseId}
-                  onChange={event => {
-                    const nextCaseId = event.target.value;
-                    setSelectedCaseId(nextCaseId);
-                    // Opening a case (not just generating from it) bumps it to the front of this
-                    // list for next time (spec: "обирай першим той, який відкривався останнім").
-                    if (nextCaseId) persistSettings({ recentCaseIds: upsertRecentCaseId(settings.recentCaseIds, nextCaseId) });
-                  }}
-                >
-                  {!orderedCases.length ? <option value="">No cases yet</option> : null}
-                  {orderedCases.map(caseRecord => (
-                    <option key={caseRecord.id} value={String(caseRecord.id)}>
-                      {buildCaseLabel(catalog, caseRecord)}
-                    </option>
-                  ))}
-                </Select>
+              <CaseSelectRow
+                value={selectedCaseId}
+                options={orderedCases.map(caseRecord => ({
+                  value: String(caseRecord.id),
+                  label: buildCaseLabel(catalog, caseRecord),
+                }))}
+                emptyText="No cases yet"
+                onChange={nextCaseId => {
+                  setSelectedCaseId(nextCaseId);
+                  // Opening a case (not just generating from it) bumps it to the front of this
+                  // list for next time (spec: "обирай першим той, який відкривався останнім").
+                  if (nextCaseId) persistSettings({ recentCaseIds: upsertRecentCaseId(settings.recentCaseIds, nextCaseId) });
+                }}
+              >
                 <DangerButton type="button" onClick={handleDeleteCase} disabled={!selectedCase}>
                   <FaTrash /> Delete case
                 </DangerButton>
-              </RowLine>
+              </CaseSelectRow>
               {caseChecklistIssues.length ? (
                 <DocSubtitle style={{ marginTop: 8, color: 'var(--km-danger)' }}>
                   Незаповнені обов'язкові поля: {caseChecklistIssues.join(', ')}
