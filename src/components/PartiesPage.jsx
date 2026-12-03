@@ -174,7 +174,8 @@ const ReadGroupBlock = styled.section`
   border: 1px solid var(--km-border);
   border-radius: 10px;
   background: var(--km-card);
-  padding: 2px 12px 6px;
+  padding: 0 10px 4px;
+  @media (min-width: 720px) { padding: 2px 12px 6px; }
   @media (min-width: 1080px) {
     &[data-wide="true"] { grid-column: 1 / -1; }
   }
@@ -250,11 +251,11 @@ const ReadEntryBody = styled.div`
 
 const ReadRow = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 6.75rem) minmax(0, 1fr);
   align-items: start;
-  gap: 0 12px;
+  gap: 0 10px;
   width: 100%;
-  padding: 5px 0;
+  padding: 4px 0;
   background: transparent;
   border: none;
   text-align: left;
@@ -266,6 +267,8 @@ const ReadRow = styled.div`
   &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 1px; }
   @media (min-width: 720px) {
     grid-template-columns: minmax(0, 10rem) minmax(0, 1fr);
+    gap: 0 12px;
+    padding: 5px 0;
   }
 `;
 
@@ -317,9 +320,9 @@ const ReadVariants = styled.div`
 
 const ReadVariant = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, calc(6.75rem - 19px)) minmax(0, 1fr);
   align-items: start;
-  gap: 0 12px;
+  gap: 0 10px;
   padding: 2px 0;
   font-size: 12px;
   line-height: 1.35;
@@ -344,7 +347,11 @@ const ReadHint = styled.p`
   flex: 1 1 100%;
   min-width: 0;
   &:empty { display: none; }
-  @media (min-width: 720px) { flex-basis: 14rem; }
+  &[data-optional="true"] { display: none; }
+  @media (min-width: 720px) {
+    flex-basis: 14rem;
+    &[data-optional="true"]:not(:empty) { display: block; }
+  }
 `;
 
 const ReadGroupAction = styled(SmallButton)`
@@ -1268,7 +1275,7 @@ const CaseReadView = ({ catalog, selectedCaseId, onSelectCase, onCreateCase }) =
         )}
         {groups.length ? (
           <ReadTools>
-            <ReadHint>
+            <ReadHint data-optional={isChoosingFields ? 'false' : 'true'}>
               {isChoosingFields
                 ? 'Позначте поля, які потрібні для перевірки. Вибір запам’ятовується в цьому браузері для всіх кейсів.'
                 : hasVariantRows ? 'Рядок із «+N» розгортає відмінки, скорочення та інші варіанти.' : null}
