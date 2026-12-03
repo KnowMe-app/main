@@ -10,6 +10,8 @@ const docs = Object.freeze({
   contract: 'docs/knowme-contract.md',
   root: 'CLAUDE.md',
   team: 'docs/knowme-agent-workflow.md',
+  rules: 'docs/knowme-working-rules.md',
+  qalogin: 'docs/qa-login.md',
   agents: 'AGENTS.md',
   design: 'design.md',
   art: '.agents/skills/knowme-art-director/SKILL.md',

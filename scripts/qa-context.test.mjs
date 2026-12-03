@@ -27,6 +27,8 @@ test('reports real UTF-8 byte sizes, not invented token counts',()=>{
   assert.equal(r.source,'docs/knowme-contract.md');
   assert.equal(run(['read','root','1:1'],()=> 'root').source,'CLAUDE.md');
   assert.equal(run(['read','team','1:1'],()=> 'team').source,'docs/knowme-agent-workflow.md');
+  assert.equal(run(['read','rules','1:1'],()=> 'rules').source,'docs/knowme-working-rules.md');
+  assert.equal(run(['read','qalogin','1:1'],()=> 'qalogin').source,'docs/qa-login.md');
   assert.equal(r.outputBytes,Buffer.byteLength(r.output));
   assert.equal(r.sourceBytes,Buffer.byteLength('Привіт\nSecond line'));
 });
