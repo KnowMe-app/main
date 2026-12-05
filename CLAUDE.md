@@ -18,7 +18,7 @@ This file is the always-loaded entrypoint: hard rules and where to read more. Fu
 
 Navigate with `node scripts/qa-context.mjs` (24 KB per read; never treat the index as proof of the contract): `section contract "<title>"`, `topics contract "QA"`, `index contract ["/my-profile" | component | test]`, `read <key> start:end`. Keys: contract, root, rules, qalogin, team, agents, design, art, baseline. Without a shell use Grep/Read. Read complete paragraphs/sections, not snippets; if the subject is unclear, broaden the search. Contract headings to know: Команди; Сценарій QA: артдиректор Codex; Візуальний дебаг у браузері; Деплой; Архітектура; Домовленості, які легко порушити необачно; Сценарій QA: Invoice Builder; Сценарій QA: Parties — згрупований Read View.
 
-Public link metadata and illustrative artwork: contract **«Сценарій QA: публічне превʼю KnowMe»**. Generic previews never contain real profile data; profile-share privacy rules still apply.
+Public link metadata, /about/, search/AI discovery and illustrative artwork: contract **«Сценарій QA: публічне превʼю KnowMe»** and **«Сценарій QA: публічний опис, SEO та ШІ-пошук»**. Generic previews never contain real profile data; profile-share privacy rules still apply.
 
 ## Before and during work
 

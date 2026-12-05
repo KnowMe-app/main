@@ -9,6 +9,7 @@ Use this map to find the **complete relevant passages** in [knowme-contract.md](
 
 | Task / surface | Mandatory starting anchors in detailed contract (search and read full relevant blocks) |
 | --- | --- |
+| Public /about/, link previews, SEO, sitemap, AI discovery | `Сценарій QA: публічне превʼю KnowMe`; `Сценарій QA: публічний опис, SEO та ШІ-пошук`; `Деплой`; privacy and profile-share boundaries below |
 | /my-profile, profile editing, publication | `«Мій профіль» — одна колонка`; `Готовність до публікації та повнота анкети`; `Видимість анкети вирішує один блок`; `Правки «Мого профілю» не губляться`; `«Мій профіль» відкривається з памʼяті`; `«Мій профіль» питає мовою ролі`; related common editor QA and privacy section |
 | Matching, filters, search, cards, reactions, cache | `Анкета розкладена по вузлах RTDB`; `Межа приватності: поза стрічкою видно саму картку`; relevant parts of `Кеш карток`, `Пошук`, `Трафік стрічки`; search actual component/function and reader role |
 | Drafts, proposals, common editor, offline edits | `QA спільного редактора`; `QA автозбереження й конфліктів`; `QA спільного розгляду пропозицій`; `QA переключення пропозицій`; `QA пошуку й видимості пропозицій`; relevant shared editor and access blocks |

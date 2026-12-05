@@ -38,6 +38,9 @@ jobs:
       - name: Agent context and usage helpers
         run: node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs
 
+      - name: Public SEO and sitemap privacy
+        run: npm run test:seo
+
       - name: Cloud Functions tests
         run: cd functions && npm ci && npm test
 
