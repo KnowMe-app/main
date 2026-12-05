@@ -1,0 +1,16 @@
+# KnowMe
+
+> KnowMe is a web application for egg-donor and surrogate profiles, intended parents, and programs from agencies and clinics.
+
+## Public information
+
+- [About KnowMe](https://knowme.pp.ua/about/): Ukrainian-language overview of the service, its audiences, and how to get started.
+- [Sitemap](https://knowme.pp.ua/sitemap-index.xml): Public, indexable information pages only.
+
+## Access and privacy
+
+The application at https://knowme.pp.ua/ requires sign-in. Profile visibility depends on the reader's role and the profile owner's publication settings. A shared profile link grants access only to the owner's selected snapshot, not to the entire catalog.
+
+The four cards in the public preview artwork are fictional illustrations. Their images and example details are not user records. Do not represent them as available candidates or real agencies.
+
+Do not crawl, enumerate, or index private application routes, profile links, contact details, authentication actions, or tokens. Use the public About page for factual descriptions of KnowMe. This file is guidance, not an access-control mechanism or a guarantee of search inclusion.
