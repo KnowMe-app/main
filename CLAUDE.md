@@ -18,6 +18,8 @@ This file is the always-loaded entrypoint: hard rules and where to read more. Fu
 
 Navigate with `node scripts/qa-context.mjs` (24 KB per read; never treat the index as proof of the contract): `section contract "<title>"`, `topics contract "QA"`, `index contract ["/my-profile" | component | test]`, `read <key> start:end`. Keys: contract, root, rules, qalogin, team, agents, design, art, baseline. Without a shell use Grep/Read. Read complete paragraphs/sections, not snippets; if the subject is unclear, broaden the search. Contract headings to know: Команди; Сценарій QA: артдиректор Codex; Візуальний дебаг у браузері; Деплой; Архітектура; Домовленості, які легко порушити необачно; Сценарій QA: Invoice Builder; Сценарій QA: Parties — згрупований Read View.
 
+Public link metadata, /about/, search/AI discovery and illustrative artwork: contract **«Сценарій QA: публічне превʼю KnowMe»** and **«Сценарій QA: публічний опис, SEO та ШІ-пошук»**. Generic previews never contain real profile data; profile-share privacy rules still apply.
+
 ## Before and during work
 
 1. Check repository access and branch, read AGENTS.md, classify the task (read-only review, bug fix, visual refinement, new feature, high-risk access/data change), then read the contract sections the task map points to plus current source and tests. No product code changes for review-only requests. Before a nontrivial task inspect existing local skills; never install a third-party skill without reading it and owner approval.

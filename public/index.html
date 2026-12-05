@@ -11,10 +11,29 @@
          цього ключа. -->
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-visual" />
     <meta name="theme-color" content="#2B2620" />
+    <!-- Пошук індексує публічний опис /about/, а не оболонку приватного застосунку. -->
+    <meta name="robots" content="noindex, follow" />
     <meta
       name="description"
-      content="KnowMe: Egg Donor mobile application. User Agreement and Privacy Policy"
+      content="Знаходьте донорок яйцеклітин, сурогатних мам і програми агенцій та клінік. Переглядайте анкети й обирайте свій наступний крок."
     />
+    <!-- Загальне превʼю сервісу: лише ілюстративні анкети, без даних користувачів.
+         Абсолютна версійована адреса доступна скраперам без виконання React. -->
+    <meta property="og:site_name" content="KnowMe" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="uk_UA" />
+    <meta property="og:title" content="KnowMe | Донорки яйцеклітин і сурогатні мами" />
+    <meta property="og:description" content="Знаходьте донорок яйцеклітин, сурогатних мам і програми агенцій та клінік. Переглядайте анкети й обирайте свій наступний крок." />
+    <meta property="og:image" content="https://knowme.pp.ua/og-knowme-profiles-v1.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1734" />
+    <meta property="og:image:height" content="907" />
+    <meta property="og:image:alt" content="KnowMe — ілюстративні анкети донорки, сурогатної мами й біологічних батьків із заблюреними фото та картка агенції." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="KnowMe | Донорки яйцеклітин і сурогатні мами" />
+    <meta name="twitter:description" content="Знаходьте донорок яйцеклітин, сурогатних мам і програми агенцій та клінік. Переглядайте анкети й обирайте свій наступний крок." />
+    <meta name="twitter:image" content="https://knowme.pp.ua/og-knowme-profiles-v1.png" />
+    <meta name="twitter:image:alt" content="KnowMe — ілюстративні анкети донорки, сурогатної мами й біологічних батьків із заблюреними фото та картка агенції." />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
     <!-- Тема — до першого кадру: інакше той, хто обрав темну, бачив світлу
          заставку, а потім і світлий екран, доки `App` не поставить атрибут. -->
@@ -103,7 +122,7 @@
         href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600;700&display=swap"
       />
     </noscript>
-    <title>KnowMe: Egg Donor</title>
+    <title>KnowMe | Донорки яйцеклітин і сурогатні мами</title>
 
     <!-- Start Single Page Apps for GitHub Pages -->
     <script type="text/javascript">

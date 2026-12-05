@@ -1,3 +1,21 @@
-# https://www.robotstxt.org/robotstxt.html
+# Public service information is crawlable by search engines and AI search.
+# Authentication and Firebase rules enforce access; robots.txt does not.
 User-agent: *
-Disallow:
+Allow: /about/
+Disallow: /p/
+Disallow: /auth/
+Disallow: /matching
+Disallow: /my-profile
+Disallow: /edit/
+Disallow: /add
+Disallow: /anketa
+Disallow: /flow
+Disallow: /utilities
+Disallow: /budget
+Disallow: /notifications
+Disallow: /invoices
+Disallow: /documents
+Disallow: /parties
+Disallow: /main/
+
+Sitemap: https://knowme.pp.ua/sitemap-index.xml

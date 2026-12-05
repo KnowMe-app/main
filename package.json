@@ -35,6 +35,9 @@
     "xlsx": "^0.18.5"
   },
   "scripts": {
+    "seo:generate": "node scripts/generate-public-seo.mjs",
+    "test:seo": "node --test scripts/generate-public-seo.test.mjs",
+    "prebuild": "npm run seo:generate",
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
