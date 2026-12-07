@@ -1021,6 +1021,9 @@ export const ProfileForm = ({
     return { ...draftState, getInTouch: normalized };
   };
 
+  // Останнє запущене збереження форми: «ОК» пропозиції чекає на нього, щоб
+  // повільніший запис знімка з полем не перебив щойно прийняте значення.
+  const lastSubmissionRef = useRef(Promise.resolve());
   const submitWithNormalization = useCallback(async (nextState, overwrite, delCondition, options = {}) => {
     const payload =
       nextState && typeof nextState === 'object'
@@ -1030,6 +1033,7 @@ export const ProfileForm = ({
       const submission = Promise.resolve(
         handleSubmit(payload, overwrite, delCondition, 'submitWithNormalization')
       );
+      lastSubmissionRef.current = submission.catch(() => {});
       if (options?.propagateSubmitError) return submission;
       submission.catch(error => {
         console.error('Failed to submit profile changes', error);
@@ -1436,7 +1440,10 @@ export const ProfileForm = ({
   // В анкету їде виправлене, а з шару й індексу знімається надіслане: у шарі
   // редактора лежить саме його значення, і ключ `searchId` заведено на нього ж.
   const handleOverlayApply = async (fieldName, entry) => {
+    // Збереження, запущене втратою фокуса, має завершитись до прийняття:
+    // інакше його знімок (зі старим значенням поля) ліг би поверх прийнятого.
     flushFocusedFieldEdit();
+    await lastSubmissionRef.current;
     // Accepting a deletion removes the canonical value; accepting an addition
     // adopts it. Deletion suggestions therefore invert the usual row action.
     // Приймається при цьому виправлене в рядку значення, а не сире надіслане:

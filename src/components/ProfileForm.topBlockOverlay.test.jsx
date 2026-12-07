@@ -114,3 +114,24 @@ it('хрестик пропозиції спершу зберігає незак
   fireEvent.click(dismiss);
   await waitFor(() => expect(handleSubmit).toHaveBeenCalled());
 });
+
+it('«ОК» пропозиції чекає, поки завершиться збереження, запущене втратою фокуса', async () => {
+  const { screen, fireEvent, act } = require('@testing-library/react');
+  const toast = require('react-hot-toast').default;
+  let finishSave;
+  const handleSubmit = jest.fn(() => new Promise(resolve => { finishSave = resolve; }));
+  renderForm({ onOverlayEntriesChange: jest.fn(), handleSubmit, state: { ...CARD, blood: '' } });
+  const mainInput = (await screen.findAllByRole('textbox', { name: /крові/i }))
+    .find(input => !/^Пропозиція/.test(input.getAttribute('aria-label') || ''));
+  mainInput.focus();
+  fireEvent.change(mainInput, { target: { value: '+' } });
+  const okButtons = screen.getAllByRole('button', { name: 'ОК' });
+  fireEvent.click(okButtons[okButtons.length - 1]);
+  await waitFor(() => expect(handleSubmit).toHaveBeenCalled());
+  // Пропозиція без `expectedCurrent` дає відмову «вже змінено» — але лише
+  // після того, як збереження поля завершилось.
+  await act(async () => { await Promise.resolve(); });
+  expect(toast.error).not.toHaveBeenCalled();
+  await act(async () => { finishSave(); });
+  await waitFor(() => expect(toast.error).toHaveBeenCalled());
+});
