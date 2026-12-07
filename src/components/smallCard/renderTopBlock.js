@@ -277,6 +277,36 @@ const deletedOverlayEntryStyle = {
   color: '#e53935',
 };
 
+// Пропозиція стороннього редактора (не того, хто дивиться): плашка з власним
+// фоном, щоб її було видно на будь-якому тлі блоку й адмін одразу бачив, що
+// ці дані ще треба прийняти у формі картки.
+const foreignOverlayEntryStyle = {
+  ...addedOverlayEntryStyle,
+  color: '#6b3500',
+  backgroundColor: '#fff1d6',
+  borderLeft: '3px solid #e08a00',
+  borderRadius: '4px',
+  padding: '1px 6px',
+  margin: '1px 0',
+  width: 'fit-content',
+  maxWidth: '100%',
+  overflowWrap: 'anywhere',
+};
+
+const foreignDeletedOverlayEntryStyle = {
+  ...foreignOverlayEntryStyle,
+  color: '#a3121b',
+  backgroundColor: '#ffe3e3',
+  borderLeftColor: '#e53935',
+  textDecoration: 'line-through',
+};
+
+export const getOverlayEntryStyle = (entry, viewerUid = '') => {
+  const isForeign = Boolean(entry?.editorUserId) && entry.editorUserId !== viewerUid;
+  if (isForeign) return entry?.isDeleted ? foreignDeletedOverlayEntryStyle : foreignOverlayEntryStyle;
+  return entry?.isDeleted ? deletedOverlayEntryStyle : addedOverlayEntryStyle;
+};
+
 const identityMetaStyle = {
   whiteSpace: 'pre-wrap',
   display: 'flex',
@@ -1651,14 +1681,20 @@ export const TopBlock = ({
 
     if (!entries.length) return null;
 
-    return entries.map((entry, idx) => (
-      <div
-        key={`${entry.fieldName}-${entry.editorUserId || 'unknown'}-${entry.value}-${idx}`}
-        style={entry.isDeleted ? deletedOverlayEntryStyle : addedOverlayEntryStyle}
-      >
-        <strong>{entry.fieldName}:</strong> {entry.value}
-      </div>
-    ));
+    const viewerUid = auth.currentUser?.uid || '';
+    return entries.map((entry, idx) => {
+      const isForeign = Boolean(entry.editorUserId) && entry.editorUserId !== viewerUid;
+      return (
+        <div
+          key={`${entry.fieldName}-${entry.editorUserId || 'unknown'}-${entry.value}-${idx}`}
+          style={getOverlayEntryStyle(entry, viewerUid)}
+          data-overlay-entry={isForeign ? 'foreign' : 'own'}
+          title={isForeign ? 'Пропозиція іншого користувача — прийміть або відхиліть у формі картки' : undefined}
+        >
+          <strong>{entry.fieldName}:</strong> {entry.value}
+        </div>
+      );
+    });
   };
 
   const submitOptions = { onSubmitHistorySnapshot };
