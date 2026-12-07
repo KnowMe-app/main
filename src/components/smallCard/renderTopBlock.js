@@ -266,53 +266,38 @@ const compactReactionButtonStyle = {
   boxShadow: '0 2px 5px rgba(17, 24, 39, 0.18)',
 };
 
-const addedOverlayEntryStyle = {
-  color: '#2e7d32',
-  fontSize: '12px',
-  lineHeight: 1.2,
-};
-
-const deletedOverlayEntryStyle = {
-  ...addedOverlayEntryStyle,
-  color: '#e53935',
-};
-
-// Пропозиція стороннього редактора (не того, хто дивиться): плашка з власним
-// фоном, щоб її було видно на будь-якому тлі блоку й адмін одразу бачив, що
-// ці дані ще треба прийняти у формі картки.
-const foreignOverlayEntryStyle = {
-  ...addedOverlayEntryStyle,
-  color: '#6b3500',
-  backgroundColor: '#fff1d6',
-  borderLeft: '3px solid #e08a00',
-  borderRadius: '4px',
-  padding: '1px 6px',
-  margin: '1px 0',
-  width: 'fit-content',
-  maxWidth: '100%',
-  overflowWrap: 'anywhere',
-};
-
-const foreignDeletedOverlayEntryStyle = {
-  ...foreignOverlayEntryStyle,
-  color: '#a3121b',
-  backgroundColor: '#ffe3e3',
-  borderLeftColor: '#e53935',
-  textDecoration: 'line-through',
-};
-
-export const getOverlayEntryStyle = (entry, viewerUid = '') => {
-  const isForeign = Boolean(entry?.editorUserId) && entry.editorUserId !== viewerUid;
-  if (isForeign) return entry?.isDeleted ? foreignDeletedOverlayEntryStyle : foreignOverlayEntryStyle;
-  return entry?.isDeleted ? deletedOverlayEntryStyle : addedOverlayEntryStyle;
-};
-
 const identityMetaStyle = {
   whiteSpace: 'pre-wrap',
   display: 'flex',
   alignItems: 'center',
   gap: '2px',
   flexWrap: 'wrap',
+};
+
+// Доповнення редакторів стоять у тих самих рядках і в тому самому форматі,
+// що й значення картки (дата крапками з віком, «Rh+», «пологи», іконка
+// контакту) — відрізняє їх лише колір тексту. Світлі відтінки, бо тло блоку
+// завжди кольорове (`needsOwnSurface`): жовтий — пропозиція іншого
+// користувача (її адмін приймає у формі картки), мʼятний — власна.
+const OVERLAY_TEXT_COLOR = Object.freeze({
+  foreign: '#ffe27a',
+  own: '#a6f7c8',
+  deleted: '#ffb4b4',
+});
+
+export const isForeignOverlayEntry = (entry, viewerUid = '') => (
+  Boolean(entry?.editorUserId) && entry.editorUserId !== viewerUid
+);
+
+export const getOverlayEntryStyle = (entry, viewerUid = '') => {
+  const isForeign = isForeignOverlayEntry(entry, viewerUid);
+  if (entry?.isDeleted) {
+    return {
+      color: isForeign ? OVERLAY_TEXT_COLOR.deleted : OVERLAY_TEXT_COLOR.own,
+      textDecoration: 'line-through',
+    };
+  }
+  return { color: isForeign ? OVERLAY_TEXT_COLOR.foreign : OVERLAY_TEXT_COLOR.own };
 };
 
 const cardHeaderStyle = {
@@ -800,6 +785,34 @@ const renderIdentityMeta = data => {
   if (weight) parts.push(`${weight}-`);
   if (weight && height) parts.push(fieldIMT(data.weight, data.height));
   return parts.map((part, index) => <React.Fragment key={index}>{part}</React.Fragment>);
+};
+
+const OVERLAY_CONTACT_FIELDS = Object.freeze([
+  'phone', 'phone2', 'phone3', 'telegram', 'email', 'facebook', 'instagram', 'ameblo',
+  'tiktok', 'linkedin', 'youtube', 'twitter', 'line', 'otherLink', 'vk',
+]);
+const OVERLAY_CONTACT_LINK_FIELD = Object.freeze({ phone2: 'phone', phone3: 'phone' });
+
+/** Значення доповнення у форматі, яким блок показує саме це поле картки. */
+export const formatOverlayEntryValue = entry => {
+  const value = entry?.value;
+  if (value === null || value === undefined || value === '') return null;
+  switch (entry.fieldName) {
+    case 'birth': return <>{formatDateToDisplay(value)} {fieldBirth(value)}</>;
+    case 'blood': return fieldBlood(value) || String(value);
+    case 'maritalStatus': return fieldMaritalStatus(value) || String(value);
+    case 'region': return normalizeRegion(value) || String(value);
+    case 'lastDelivery': return `${formatDateToDisplay(value)} пологи`;
+    case 'ownKids': return `всього ${value}`;
+    case 'csection': return `кс ${value}`;
+    default: break;
+  }
+  if (OVERLAY_CONTACT_FIELDS.includes(entry.fieldName)) {
+    const contactKey = OVERLAY_CONTACT_LINK_FIELD[entry.fieldName] || entry.fieldName;
+    const rendered = fieldContacts({ [contactKey]: value });
+    if (Array.isArray(rendered) && rendered.some(Boolean)) return rendered;
+  }
+  return String(value);
 };
 
 const getParentBackground = element => {
@@ -1673,28 +1686,32 @@ export const TopBlock = ({
     }
   };
 
-  const renderOverlayEntries = fieldNames => {
+  const overlayViewerUid = auth.currentUser?.uid || '';
+  // Факти-доповнення для рядків блоку: той самий `factChipStyle`, що й у
+  // значень картки, інший лише колір (`getOverlayEntryStyle`).
+  const getOverlayFacts = fieldNames => {
     const normalizedFieldNames = Array.isArray(fieldNames) ? fieldNames : [fieldNames];
-    const entries = normalizedFieldNames.flatMap(fieldName =>
-      (overlayFieldAdditions?.[fieldName] || []).map(entry => ({ ...entry, fieldName }))
-    );
-
-    if (!entries.length) return null;
-
-    const viewerUid = auth.currentUser?.uid || '';
-    return entries.map((entry, idx) => {
-      const isForeign = Boolean(entry.editorUserId) && entry.editorUserId !== viewerUid;
-      return (
-        <div
-          key={`${entry.fieldName}-${entry.editorUserId || 'unknown'}-${entry.value}-${idx}`}
-          style={getOverlayEntryStyle(entry, viewerUid)}
-          data-overlay-entry={isForeign ? 'foreign' : 'own'}
-          title={isForeign ? 'Пропозиція іншого користувача — прийміть або відхиліть у формі картки' : undefined}
-        >
-          <strong>{entry.fieldName}:</strong> {entry.value}
-        </div>
-      );
-    });
+    return normalizedFieldNames
+      .flatMap(fieldName => (overlayFieldAdditions?.[fieldName] || []).map(entry => ({ ...entry, fieldName })))
+      .map((entry, idx) => {
+        const content = formatOverlayEntryValue(entry);
+        if (!content) return null;
+        const isForeign = isForeignOverlayEntry(entry, overlayViewerUid);
+        return (
+          <span
+            key={`overlay-${entry.fieldName}-${entry.editorUserId || 'unknown'}-${String(entry.value)}-${idx}`}
+            style={{ ...factChipStyle, ...getOverlayEntryStyle(entry, overlayViewerUid) }}
+            data-overlay-entry={isForeign ? 'foreign' : 'own'}
+            data-overlay-field={entry.fieldName}
+            title={isForeign
+              ? `${entry.fieldName}: пропозиція іншого користувача — прийміть або відхиліть у формі картки`
+              : `${entry.fieldName}: ваша пропозиція`}
+          >
+            {content}
+          </span>
+        );
+      })
+      .filter(Boolean);
   };
 
   const submitOptions = { onSubmitHistorySnapshot };
@@ -1928,6 +1945,8 @@ export const TopBlock = ({
   const cardRole = cardData.role || cardData.userRole;
   const displayRole = cardRole || 'role';
   const identityMeta = renderIdentityMeta(cardData);
+  const overlayIdentityFacts = getOverlayFacts(['birth', 'maritalStatus', 'blood', 'height', 'weight']);
+  const overlayDeliveryFacts = getOverlayFacts(['lastDelivery', 'ownKids', 'csection', 'region']);
   const updateContext = {
     mode: isFromListOfUsers ? 'list' : 'single',
     userId: cardData.userId,
@@ -2254,7 +2273,10 @@ export const TopBlock = ({
                 {fieldRole({ userData: cardData, setUsers, setState, submitOptions, updateContext })}
               </div>
             )}
-            {renderOverlayEntries(['surname', 'name', 'fathersname'])}
+            {(() => {
+              const nameFacts = getOverlayFacts(['surname', 'name', 'fathersname']);
+              return nameFacts.length ? <div style={bioRowStyle}>{nameFacts}</div> : null;
+            })()}
             <div style={cardIdRowStyle}>
               {cardData.lastAction && <span>{formatDateToDisplay(normalizeLastAction(cardData.lastAction))}</span>}
               {cardData.lastAction && cardData.userId && <span>·</span>}
@@ -2356,23 +2378,22 @@ export const TopBlock = ({
             identityMeta.length > 0 && (
               <div key="identity" style={{ ...factChipStyle, ...identityMetaStyle }}>{identityMeta}</div>
             ),
+            ...overlayIdentityFacts,
           ])}
         </div>
-        {(deliveryInfo || region) && (
+        {(deliveryInfo || region || overlayDeliveryFacts.length > 0) && (
           <div style={bioRowStyle}>
             {joinBioFacts([
               deliveryInfo && <div key="delivery" style={factChipStyle}>{deliveryInfo}</div>,
               region && <div key="region" style={factChipStyle}>{region}</div>,
+              ...overlayDeliveryFacts,
             ])}
           </div>
         )}
-        {renderOverlayEntries(['birth', 'maritalStatus', 'blood', 'height', 'weight'])}
-        {renderOverlayEntries(['lastDelivery', 'ownKids', 'csection'])}
-        {renderOverlayEntries('region')}
       </div>
       <div style={contactsSectionStyle}>
         {fieldContacts(cardData)}
-        {renderOverlayEntries(['phone', 'phone2', 'phone3', 'telegram', 'email', 'facebook', 'instagram', 'ameblo', 'tiktok', 'linkedin', 'youtube', 'twitter', 'line', 'otherLink', 'vk'])}
+        {getOverlayFacts(OVERLAY_CONTACT_FIELDS)}
       </div>
       <div style={commentsSectionStyle}>
         {fieldWriter({ userData: cardData, setUsers, setState, submitOptions, updateContext })}

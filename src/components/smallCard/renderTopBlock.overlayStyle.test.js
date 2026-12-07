@@ -1,27 +1,46 @@
-import { getOverlayEntryStyle } from './renderTopBlock';
+import '@testing-library/jest-dom';
+import { render, screen } from '@testing-library/react';
+import { formatOverlayEntryValue, getOverlayEntryStyle } from './renderTopBlock';
 
 jest.mock('../config', () => ({ auth: { currentUser: null }, database: {}, storage: {} }));
 
 /**
- * Пропозиції сторонніх редакторів у верхньому блоці мають окрему плашку, щоб
- * адмін бачив, що дані внесені не ним і їх ще треба прийняти у формі картки.
+ * Доповнення у верхньому блоці стоять у тому самому форматі, що й значення
+ * картки; відрізняє їх лише колір тексту: сторонні — жовтим, власні — мʼятним.
  */
 describe('getOverlayEntryStyle', () => {
-  it('стороння пропозиція — плашка з фоном', () => {
-    const style = getOverlayEntryStyle({ editorUserId: 'other', value: '+' }, 'me');
-    expect(style.backgroundColor).toBe('#fff1d6');
-    expect(style.borderLeft).toContain('#e08a00');
+  it('стороння пропозиція — лише інший колір тексту, без плашки', () => {
+    expect(getOverlayEntryStyle({ editorUserId: 'other', value: '+' }, 'me')).toEqual({ color: '#ffe27a' });
   });
 
-  it('стороннє видалення — червона закреслена плашка', () => {
-    const style = getOverlayEntryStyle({ editorUserId: 'other', isDeleted: true }, 'me');
-    expect(style.textDecoration).toBe('line-through');
-    expect(style.backgroundColor).toBe('#ffe3e3');
+  it('власна пропозиція — мʼятний колір', () => {
+    expect(getOverlayEntryStyle({ editorUserId: 'me', value: '+' }, 'me')).toEqual({ color: '#a6f7c8' });
   });
 
-  it('власна пропозиція лишається звичайним зеленим рядком без фону', () => {
-    const style = getOverlayEntryStyle({ editorUserId: 'me', value: '+' }, 'me');
-    expect(style.color).toBe('#2e7d32');
-    expect(style.backgroundColor).toBeUndefined();
+  it('стороннє видалення — червоний закреслений текст', () => {
+    expect(getOverlayEntryStyle({ editorUserId: 'other', isDeleted: true }, 'me'))
+      .toEqual({ color: '#ffb4b4', textDecoration: 'line-through' });
+  });
+});
+
+describe('formatOverlayEntryValue', () => {
+  const text = entry => {
+    const { container } = render(<div>{formatOverlayEntryValue(entry)}</div>);
+    return container.textContent;
+  };
+
+  it('дата народження — крапками і з віком, як у картці', () => {
+    expect(text({ fieldName: 'birth', value: '1985-05-01' })).toMatch(/^01\.05\.1985 \d+р$/);
+  });
+
+  it('пологи, діти й кесарів — тими самими словами, що й рядок пологів', () => {
+    expect(text({ fieldName: 'lastDelivery', value: '2024-03-01' })).toBe('01.03.2024 пологи');
+    expect(text({ fieldName: 'ownKids', value: '2' })).toBe('всього 2');
+    expect(text({ fieldName: 'csection', value: '-' })).toBe('кс -');
+  });
+
+  it('контакт — як контакт картки, з посиланням', () => {
+    render(<div>{formatOverlayEntryValue({ fieldName: 'telegram', value: 'id5103869132' })}</div>);
+    expect(screen.getByRole('link', { name: /id5103869132/ })).toHaveAttribute('href', 'tg://user?id=5103869132');
   });
 });
