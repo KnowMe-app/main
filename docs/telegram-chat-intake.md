@@ -254,6 +254,47 @@ Do not rebuild this by hand in a new chat.
 - Local QA of the result: `npm run start:unified`, login via
   `scripts/qa-login.mjs`.
 
+### Batch prep (`npm run intake:prep`)
+
+`scripts/telegramBatchPrep.cjs` does the reading and matching that every
+batch session used to rewrite by hand. Output stays in `<dir>` outside the
+repository (personal data).
+
+    npm run intake:prep -- flatten --export <batch_NNN.json> --out <dir>
+    npm run intake:prep -- match --out <dir>
+    npm run intake:prep -- report --log <log.json>
+
+- `flatten` (no database): `<dir>/chat.txt` lines `id date ↩reply text`,
+  grouped by sender, so each person is read in one pass. Dropped: the game
+  bot (`user1232884816` «Крокодил», `via_bot`, `--bot <id>,…`), service
+  messages, senders without `user…` id (posted as the group), media without
+  text, bare reactions («))», «Дякую»), and inside game windows (≥3 bot
+  messages, 5 min before to 10 min after) chatter under 100 characters without
+  digits. Short answers outside the game («Я Полтава») are kept: they are facts.
+  Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
+  `joined`; those who only joined appear with no lines. `senders.json` keeps
+  the chat id (link base `https://t.me/c/<id without -100>/`) and message dates.
+- `match` (read-only, the runner's `bootstrap()` with the inspector's rules):
+  searchId keys display name → @username → `idN`; each found id is resolved
+  as a card (`fetchUserById`) or an unpublished inspector draft
+  (`service.getDraft({operation:'create', cardId, createdBy})`). One card →
+  overlay; one card plus an inspector draft → the card, draft reported as a
+  duplicate (mark it in the card's note once, leave the draft unchanged); only
+  a draft → `draft-extend`, its `cardId` goes to `log.seed.json` (copy it into
+  the runner's log before the first run, otherwise the runner creates a
+  duplicate); none or several cards → new draft. The inspector's proposal
+  history is split into pending / accepted (on the card) / rejected (gone):
+  never re-propose rejected values. `notes.txt` holds per target the card's
+  fields, the overlay, decisions and only the `- …` lines and recorded
+  `telegramId` of the inspector's note — enough to skip facts already written.
+- `report`: one table from the runner's log (card, action, fields, errors).
+- Notes for this flow: quote lines `ДД.ММ.РРРР | #id | поле | «цитата»`, then
+  `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines; structured fields
+  only from a direct quote, guesses only in the note with «перевірити»;
+  `- telegramId: N (у telegram як idN).` only when the note lacks it;
+  only-joined contacts also get `- У партії лише вступ до чату ДД.ММ.РРРР,
+  повідомлень немає.`; no note when nothing is new.
+
 Claude Code session on `knowme-app/main`, attach the YAML: "Import
 telegram_intake.yaml per docs/telegram-chat-intake.md".
 

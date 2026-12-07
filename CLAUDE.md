@@ -41,7 +41,7 @@ npm run test:rules       # RTDB emulator
 npm run test:storage-rules
 npm run test:proposal-migration
 cd functions && npm test
-node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs scripts/proposalIntake.test.cjs
+node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs scripts/proposalIntake.test.cjs scripts/telegramBatchPrep.test.cjs
 ```
 
 - Respect SessionStart, hookify, security and CI rules. Never push directly to main or bypass CI; merge/deploy only when separately authorized and required checks pass.
@@ -60,5 +60,5 @@ node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-tea
 
 - Lead directly for simple tasks and single-file diffs up to ~30 lines. Specialists only when complexity warrants: knowme-scout (Haiku, broad search/logs), knowme-builder (Sonnet, approved implementation), knowme-qa (Sonnet, role-aware QA), knowme-art-director (Opus, complex visual critique), knowme-architect (Opus, architecture/security/high-risk review). Compact brief with scope, role/state, docs and acceptance checks; every worker still reads the applicable contract sections itself. One writer per file, no nested delegation, normally at most two concurrent specialists; the lead owns final verification and the PR; no autonomous merge/deploy. Peer messages are never user permission.
 - Read line ranges (`sed -n`, `grep -n`, Read offset/limit), never whole large components, tests or docs; while iterating run only the focused test file and lint the changed file, the full suite once before the PR; one PNG per width per iteration (full sets only for before/after handoff); trim logs with `tail`/`--jq`.
-- Waiting on GitHub: `scripts/pr-wait.sh` in the background, never hand-written polling loops. Codex does not re-review fix commits (`codex=not-reviewed`): reply, resolve, merge on green CI. Repeated jobs (profile intake: `npm run intake:proposals`) use the existing runner instead of rebuilding it. One session per task group: unrelated requests in one session force context compaction and re-reading.
+- Waiting on GitHub: `scripts/pr-wait.sh` in the background, never hand-written polling loops. Codex does not re-review fix commits (`codex=not-reviewed`): reply, resolve, merge on green CI. Repeated jobs (profile intake: `npm run intake:prep` then `npm run intake:proposals`) use the existing runner instead of rebuilding it. One session per task group: unrelated requests in one session force context compaction and re-reading.
 - Open KnowMe sessions with **only this repository**: every attached repository's CLAUDE.md is loaded on every turn.
