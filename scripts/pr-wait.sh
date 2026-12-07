@@ -18,7 +18,7 @@ deadline=$(( $(date +%s) + minutes * 60 ))
 codex_state() { # $1 = head sha → completed:<unresolved>|pending|none
   gh api "repos/$REPO/issues/$target/comments?per_page=100" \
     --jq '[.[]|select(.body|contains("codex-review-state:v1"))|.body]|last // ""' \
-  | grep -o 'codex-review-state:v1 {.*}' | sed 's/^codex-review-state:v1 //' \
+  | { grep -o 'codex-review-state:v1 {.*}' || true; } | sed 's/^codex-review-state:v1 //' \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
       if(!s.trim()){console.log("none");return}
       const c=JSON.parse(s).code_review||{};
