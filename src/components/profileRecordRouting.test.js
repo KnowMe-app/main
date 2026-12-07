@@ -30,6 +30,15 @@ describe('екрани адміна над чернеткою', () => {
     expect(remoteUpdate.slice(draftBranch, draftBranch + 400)).toContain('saveDraftProfileRecord({');
   });
 
+  it('видалена порожня чужа чернетка не проходить звичайне підтвердження збереження', () => {
+    const source = read('AddNewProfile.jsx');
+    const runSync = source.slice(indexOrFail(source, 'const runSync = async () => {'));
+    const deletedBranch = indexOrFail(runSync, 'if (syncResult?.deletedDraftCardId) {');
+    const branchEnd = indexOrFail(runSync.slice(deletedBranch), 'return;\n') + deletedBranch;
+    expect(runSync.slice(deletedBranch, branchEnd)).toContain('clearCardCache(deletedId)');
+    expect(deletedBranch).toBeLessThan(indexOrFail(runSync, 'updateCachedUser(localCardState'));
+  });
+
   it('AddNewProfile на відкритті перечитує чернетку з її адреси, а без вузлів шукає чернетку', () => {
     const source = read('AddNewProfile.jsx');
     expect(source).toContain("fetchProfileRecordById(activeUserId, { prefer: 'draft', creatorUid: getDraftRecordCreator(base) })");
