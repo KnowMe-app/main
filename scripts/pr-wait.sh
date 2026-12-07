@@ -49,9 +49,10 @@ if [ "$mode" = pr ]; then
     | while read -r line; do id=${line#[}; id=${id%%]*}
         gh api "repos/$REPO/pulls/$target/ccr/review_threads" --jq ".[]|select(.comment_ids[0]==$id and (.resolved|not))|1" | grep -q 1 && echo "$line" || true; done
 elif [ "$mode" = deploy ]; then
+  sha=$(gh api "repos/$REPO/commits/$target" --jq .sha)
   while :; do
-    runs=$(gh api "repos/$REPO/actions/runs?branch=main&per_page=10" \
-      --jq "[.workflow_runs[]|select(.head_sha|startswith(\"$target\"))|.name+\"=\"+(if .status==\"completed\" then .conclusion else .status end)]|join(\" \")")
+    runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" \
+      --jq "[.workflow_runs[]|.name+\"=\"+(if .status==\"completed\" then .conclusion else .status end)]|join(\" \")")
     case "$runs" in ""|*=queued*|*=in_progress*|*=waiting*|*=pending*) ;; *) break;; esac
     [ "$(date +%s)" -lt "$deadline" ] || { echo "TIMEOUT"; break; }
     sleep 30
