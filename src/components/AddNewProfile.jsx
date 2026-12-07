@@ -196,7 +196,7 @@ import {
   updateCachedUser,
   getCacheKey,
 } from 'utils/cache';
-import { updateCard, saveCard } from 'utils/cardsStorage';
+import { updateCard, saveCard, clearCardCache } from 'utils/cardsStorage';
 import {
   fetchProfileRecordById,
   getDraftRecordCreator,
@@ -1749,20 +1749,10 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         deletedKeys,
         actorUid: auth.currentUser?.uid,
       });
-      if (savedDraft?.deleted) {
-        // Стерто останнє значення чужої чернетки — її видалено цілком
-        // (`saveDraftProfileRecord`): картки більше немає ні в списку, ні у формі.
-        const deletedId = savedDraft.cardId;
-        setUsers(prevUsers => {
-          if (!prevUsers || typeof prevUsers !== 'object' || Array.isArray(prevUsers)) return prevUsers;
-          const updatedUsers = { ...prevUsers };
-          delete updatedUsers[deletedId];
-          return updatedUsers;
-        });
-        setState(prev => (prev?.userId === deletedId ? {} : prev));
-        toast.success('У чернетці не лишилось даних — її видалено');
-      }
-      return;
+      // Стерто останнє значення чужої чернетки — її видалено цілком
+      // (`saveDraftProfileRecord`). Результат іде в чергу (`runSync`), щоб та
+      // не підтверджувала звичайне збереження й не вертала картку в кеш.
+      return savedDraft?.deleted ? { deletedDraftCardId: savedDraft.cardId } : undefined;
     }
 
     let existingData = null;
@@ -1924,7 +1914,28 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     const pendingKey = pendingAt ? `${syncedState.userId}@${pendingAt}` : null;
     const runSync = async () => {
       try {
-        await remoteUpdate(params);
+        const syncResult = await remoteUpdate(params);
+        if (syncResult?.deletedDraftCardId) {
+          const deletedId = syncResult.deletedDraftCardId;
+          settlePendingCardSave(pendingUid, syncedState.userId, pendingAt);
+          deletedKeys.forEach(key => pendingDeletedKeysRef.current.delete(key));
+          clearCardCache(deletedId);
+          if (localStorage.getItem(EDIT_PROFILE_USER_ID_KEY) === deletedId) {
+            localStorage.removeItem(EDIT_PROFILE_USER_ID_KEY);
+          }
+          setUsers(prevUsers => {
+            if (!prevUsers || typeof prevUsers !== 'object' || Array.isArray(prevUsers)) return prevUsers;
+            if (!Object.prototype.hasOwnProperty.call(prevUsers, deletedId)) return prevUsers;
+            const updatedUsers = { ...prevUsers };
+            delete updatedUsers[deletedId];
+            return updatedUsers;
+          });
+          if (String((latestProfileSnapshotRef.current || {}).userId || '') === deletedId) {
+            setState({}, { source: 'saveResponse', caller: 'handleSubmit:finish', reason: 'foreign-draft-emptied-and-deleted' });
+          }
+          toast.success('У чернетці не лишилось даних — її видалено');
+          return;
+        }
         // База прийняла — правку з пристрою знімаємо (лише свою: новіша
         // правка тієї самої картки, що чекає далі, лишається).
         settlePendingCardSave(pendingUid, syncedState.userId, pendingAt);
