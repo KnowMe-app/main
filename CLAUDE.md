@@ -32,6 +32,7 @@ Public link metadata, /about/, search/AI discovery and illustrative artwork: con
 ```bash
 npm install
 npm start                # http://localhost:3000/
+npm run start:unified    # same, unified proposal storage as production (proposal QA)
 npm run lint:js
 CI=true npx react-scripts test --watchAll=false
 npm run build
@@ -39,7 +40,7 @@ npm run test:rules       # RTDB emulator
 npm run test:storage-rules
 npm run test:proposal-migration
 cd functions && npm test
-node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs
+node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs scripts/proposalIntake.test.cjs
 ```
 
 - Respect SessionStart, hookify, security and CI rules. Never push directly to main or bypass CI; merge/deploy only when separately authorized and required checks pass.
