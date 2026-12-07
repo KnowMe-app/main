@@ -98,3 +98,12 @@ Roles: project owner/lead and named development specialists. Preconditions: fres
 4. Reread this scenario, detailed relevant sections and agent policy; review actual diffs. Before merge require successful static tests plus real Claude Code agent/QA evidence; if blocked leave draft and document what remains. No production UI changes in this pilot.
 
 Run `node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs` for helper tests. Check configuration and actual model selection separately. Keep per-run results and blockers in docs/knowme-agent-workflow.md, not in the always-loaded prompt. Do not mark pilot ready or claim live QA before runtime verification.
+
+### Run record: Telegram intake and overlays (lead only, no specialists)
+
+Observed waste, no measured totals:
+- PR waits were hand-written polling loops each time (~10 variants); one queried a non-existent Codex route and returned an empty result after a 30-minute timeout, costing extra diagnostic calls. Fix: `scripts/pr-wait.sh`.
+- The intake writer (admin SDK + babel bootstrap + proposal service) was rebuilt and debugged in the chat. Fix: `npm run intake:proposals` with a `--dry` run.
+- The dev server was restarted repeatedly without unified storage, breaking QA logins. Fix: `npm run start:unified` started once in the background.
+- One long session handled about ten unrelated requests and was compacted; context was re-read afterwards. Start a new session per task group.
+
