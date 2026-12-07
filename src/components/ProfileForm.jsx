@@ -39,6 +39,7 @@ import { loadProfileMutationHistory } from 'utils/profileMutations';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
 import { areProposalValuesEqual } from 'utils/profileProposals';
+import { isTelegramMessageLink } from 'utils/profileFieldChanges';
 import { SCREEN_ACCESS_OPTIONS, encodeScreenAccess, isAdminUid, parseScreenAccess } from 'utils/accessLevel';
 import {
   PROFILE_DRAFT_SAVED_EVENT,
@@ -1507,10 +1508,13 @@ export const ProfileForm = ({
     }
 
     const existing = prevState[fieldName];
+    // Лінк на повідомлення групи — на початок (`isTelegramMessageLink`):
+    // видимим контактом лишається останній елемент.
+    const leading = fieldName === 'telegram' && isTelegramMessageLink(normalizedValue);
 
     if (Array.isArray(existing)) {
       if (existing.includes(normalizedValue)) return prevState;
-      return { ...prevState, [fieldName]: [...existing, normalizedValue] };
+      return { ...prevState, [fieldName]: leading ? [normalizedValue, ...existing] : [...existing, normalizedValue] };
     }
 
     if (existing === undefined || existing === null || existing === '') {
@@ -1521,7 +1525,7 @@ export const ProfileForm = ({
       return prevState;
     }
 
-    return { ...prevState, [fieldName]: [existing, normalizedValue] };
+    return { ...prevState, [fieldName]: leading ? [normalizedValue, existing] : [existing, normalizedValue] };
   };
 
   const collectEditorOverlayReplacements = useCallback(async () => {

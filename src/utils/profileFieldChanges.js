@@ -91,6 +91,14 @@ export const normalizeOverlayFields = fields => {
   }, {});
 };
 
+// Лінк на повідомлення в групі Telegram (`https://t.me/c/<група>/<повідомлення>`)
+// — довідка «звідки ми знаємо людину», а не контакт. Картка показує останній
+// елемент масиву `telegram`, тож прийнятий лінк стає на початок: видимим
+// контактом лишається нік чи `id<N>`.
+export const isTelegramMessageLink = value => /^https?:\/\/t\.me\/c\/\d+\/\d+/i.test(String(value ?? '').trim());
+
+const isLeadingAddition = (fieldName, value) => fieldName === 'telegram' && isTelegramMessageLink(value);
+
 export const applyOverlayToCard = (canonical, overlayFields = {}) => {
   const merged = { ...(canonical || {}) };
 
@@ -106,10 +114,14 @@ export const applyOverlayToCard = (canonical, overlayFields = {}) => {
     const removed = uniq(normalizeArray(change.removed));
     const added = uniq(normalizeArray(change.added));
 
-    const next = base.filter(item => !removed.includes(item));
+    const kept = base.filter(item => !removed.includes(item));
+    const leading = [];
+    const trailing = [];
     added.forEach(item => {
-      if (!next.includes(item)) next.push(item);
+      if (kept.includes(item) || leading.includes(item) || trailing.includes(item)) return;
+      (isLeadingAddition(fieldName, item) ? leading : trailing).push(item);
     });
+    const next = [...leading, ...kept, ...trailing];
 
     if (next.length === 0) {
       delete merged[fieldName];

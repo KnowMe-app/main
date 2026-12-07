@@ -230,6 +230,13 @@ telegram_intake.yaml per docs/telegram-chat-intake.md".
    `tg://openmessage?user_id=N` on Android, whose Telegram client does not
    handle `tg://user` (`CONTACT_LINK_BUILDERS.telegram`). Either opens the
    chat only if the account already knows that user. Search finds it as `idN`.
+   Message links into the group chat (`https://t.me/c/<chat>/<message>`) from
+   the export's `telegram` key are kept too, **first** in `telegram` (all of
+   them, also when no card was found): they say where the person was seen and
+   are indexed in `searchId`, but they are not a contact, so the visible last
+   element stays the username or `idN`. On a found card they go into the
+   inspector's proposal; accepting one puts it at the front of the array
+   (`applyOverlayToCard`, `isTelegramMessageLink`).
 3. Match: `searchId/{buildSearchIdValueKey('telegram', value)}` for each
    `telegram` value (display name first), then `phone`
    (`readSearchIdEntryIds`). Exactly one card → that card. Zero, or two and
