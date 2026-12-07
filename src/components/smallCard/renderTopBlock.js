@@ -1492,6 +1492,21 @@ export const TopBlock = ({
     return { ...userData, cycleStatus: getEffectiveCycleStatus(userData) };
   }, [userData]);
   const localMultiDataComments = extractMultiDataComments(cardData);
+  // Адмін бачить нотатки тих, хто пропонує дані цієї картки: автора чернетки
+  // й авторів доповнень. Інакше їхнє пояснення («звідки ця дата, що
+  // перевірити») лишалося видно лише їм самим — список доступу
+  // (`multiDataAccessUserIds`) про них нічого не знає. Показуються ці нотатки
+  // тим самим рядком «чужої нотатки», окремо від власної нотатки адміна.
+  const proposalContributorIdsKey = React.useMemo(() => {
+    if (!isAdmin || !cardData) return '';
+    const ids = new Set();
+    const creator = getDraftRecordCreator(cardData);
+    if (creator) ids.add(creator);
+    Object.values(overlayFieldAdditions || {}).forEach(entries => {
+      (entries || []).forEach(entry => { if (entry?.editorUserId) ids.add(String(entry.editorUserId)); });
+    });
+    return [...ids].sort().join(',');
+  }, [isAdmin, cardData, overlayFieldAdditions]);
   const multiDataComments = React.useMemo(() => {
     const fromLocal = localMultiDataComments.map(item => ({
       ...item,
@@ -1557,8 +1572,11 @@ export const TopBlock = ({
       // Власну нотатку читає й показує `FieldComment` під цим блоком, а тут
       // її однаково відкидає `otherAdminsComments` — тож питати її вдруге
       // означало зайвий запит на кожну картку списку.
-      const ownerIds = resolveMatchingMultiDataOwnerIds({ viewerId, profile: viewerProfile })
-        .filter(ownerId => ownerId !== viewerId);
+      const contributorIds = proposalContributorIdsKey ? proposalContributorIdsKey.split(',') : [];
+      const ownerIds = [...new Set([
+        ...resolveMatchingMultiDataOwnerIds({ viewerId, profile: viewerProfile }),
+        ...contributorIds,
+      ])].filter(ownerId => ownerId && ownerId !== viewerId);
       if (!ownerIds.length) return;
       const allByCard = await fetchAllCommentsByCardId(cardData.userId, ownerIds);
       if (!isMounted) return;
@@ -1568,7 +1586,7 @@ export const TopBlock = ({
     return () => {
       isMounted = false;
     };
-  }, [cardData?.userId]);
+  }, [cardData?.userId, proposalContributorIdsKey]);
 
   // Відгуки приїжджають разом із карткою, а не на окремий дотик: блок картки —
   // робоче місце адміністраторки, і «що про цю людину вже написали» вона мусить

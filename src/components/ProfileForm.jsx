@@ -125,6 +125,13 @@ const PROFILE_FORM_TECHNICAL_FIELDS = new Set([
   MULTI_DATA_ACCESS_FIELD,
 ]);
 
+// Пропозиція іншого користувача у формі: теплий бурштин, як і в верхньому
+// блоці (там — світлий жовтий на кольоровому тлі, тут — темний на світлому).
+export const FOREIGN_OVERLAY_COLORS = Object.freeze({
+  text: '#8a4b00',
+  background: '#fff6e0',
+});
+
 const buildOverlayPaths = cardUserId => {
   const normalizedCardId = String(cardUserId || '').trim();
   if (!normalizedCardId) return [];
@@ -2748,6 +2755,11 @@ ${entries.join('\n')}`;
               // рядка: ключ туди завів сам шар, і питання «а що там лежить»
               // виникає саме на цьому рядку.
               const draftValue = getOverlayEntryDraftValue(field.name, entry);
+              // Дані іншого користувача — своїм кольором (той самий бурштин,
+              // що й у верхньому блоці): адмін одразу відрізняє їх від даних
+              // картки, які стоять у рядку вище.
+              const isForeignOverlay = Boolean(entry.editorUserId)
+                && entry.editorUserId !== (auth.currentUser?.uid || '');
               return (
               <React.Fragment key={`overlay-${field.name}-${idx}`}>
               {/* Попередня версія правки — з журналу, а не з шару: читач її
@@ -2755,7 +2767,13 @@ ${entries.join('\n')}`;
                   рішення про поточну пропозицію. */}
               {entry.superseded && <OverlayVersionNote>Попередня версія правки</OverlayVersionNote>}
               <OverlayEntryRow>
-                <InputDiv $isOverlaySuggestion $isDeletedOverlay={entry.isDeleted}>
+                <InputDiv
+                  $isOverlaySuggestion
+                  $isForeignOverlay={isForeignOverlay}
+                  $isDeletedOverlay={entry.isDeleted}
+                  data-overlay-entry={isForeignOverlay ? 'foreign' : 'own'}
+                  title={isForeignOverlay ? 'Пропозиція іншого користувача — «ОК» прийме її в картку' : undefined}
+                >
                   <InputFieldContainer fieldName={field.name} value={draftValue}>
                     <InputField
                       fieldName={field.name}
@@ -2763,6 +2781,7 @@ ${entries.join('\n')}`;
                       aria-label={`Пропозиція: ${getFieldDisplayLabel(field)}`}
                       value={draftValue}
                       $isOverlaySuggestion
+                      $isForeignOverlay={isForeignOverlay}
                       $isDeletedOverlay={entry.isDeleted}
                       onFocus={() => handleFieldFocus && handleFieldFocus(field.name)}
                       onChange={e => setOverlayEntryDraftValue(field.name, entry, e.target.value)}
@@ -3154,7 +3173,8 @@ const InputDiv = styled.div`
   position: relative;
   margin: 0;
   padding: 0;
-  --field-bg: ${({ $isDeletedOverlay, $isOverlaySuggestion }) => {
+  --field-bg: ${({ $isDeletedOverlay, $isOverlaySuggestion, $isForeignOverlay }) => {
+    if ($isOverlaySuggestion && $isForeignOverlay) return FOREIGN_OVERLAY_COLORS.background;
     if ($isOverlaySuggestion) return uiTokens.colors.cardBg;
     if ($isDeletedOverlay) return uiTokens.colors.mutedBg;
     return uiTokens.colors.cardBg;
@@ -3219,7 +3239,11 @@ const InputField = styled.input`
   max-width: 100%;
   min-width: 0;
   pointer-events: auto;
-  color: ${({ $isDeletedOverlay }) => ($isDeletedOverlay ? uiTokens.colors.textSecondary : uiTokens.colors.textPrimary)};
+  color: ${({ $isDeletedOverlay, $isForeignOverlay }) => {
+    if ($isDeletedOverlay) return uiTokens.colors.textSecondary;
+    if ($isForeignOverlay) return FOREIGN_OVERLAY_COLORS.text;
+    return uiTokens.colors.textPrimary;
+  }};
   box-sizing: border-box;
   width: 100%;
   min-height: 36px;

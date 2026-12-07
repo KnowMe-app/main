@@ -91,3 +91,12 @@ it('звичайному читачеві не віддає нічого', async
   await waitFor(() => expect(onOverlayEntriesChange).toHaveBeenCalled());
   expect(onOverlayEntriesChange.mock.calls.at(-1)[0].fields).toEqual({});
 });
+
+it('у формі пропозиція іншого користувача позначена своїм кольором', async () => {
+  const { FOREIGN_OVERLAY_COLORS } = require('./ProfileForm');
+  const { screen } = require('@testing-library/react');
+  renderForm({ onOverlayEntriesChange: jest.fn() });
+  const foreign = await screen.findAllByTitle('Пропозиція іншого користувача — «ОК» прийме її в картку');
+  expect(foreign.length).toBeGreaterThan(0);
+  expect(FOREIGN_OVERLAY_COLORS.text).toBe('#8a4b00');
+});
