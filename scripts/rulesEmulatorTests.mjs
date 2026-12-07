@@ -3184,6 +3184,22 @@ await it('автори доповнюють окремі записи і чит�
   await assertFails(remove(ref(admin, `multiData/edits/${CARD}/${ORDINARY_VIEWER}`)));
 });
 
+await it('інспектор доповнює наявну картку без проєкції matchingCards, звичайний читач — ні', async () => {
+  await setProposalWriter('unified');
+  // Заготовка контакту: є лише контакт, полів для підбору немає, тож
+  // проєкції `matchingCards` не існує. Інспектор читає всі вузли анкет, тож
+  // і доповнити таку картку може; рішення про застосування лишається за адміном.
+  const stubCard = 'contactStubCard01';
+  await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), `profileContacts/${stubCard}`), { telegram: 'УК СМ Заготовка' }));
+  const proposal = { id: 'stub-overlay', revision: 1, createdAt: 1, originalValues: '{}', replacements: '{}' };
+  const overlayFor = editor => ({ ...proposalOverlay(stubCard, editor), proposal });
+  await assertSucceeds(set(ref(db(proposalInspector), liveUpdatePath(proposalInspector, stubCard)), overlayFor(proposalInspector)));
+  await assertFails(set(ref(db(ORDINARY_VIEWER), liveUpdatePath(ORDINARY_VIEWER, stubCard)), overlayFor(ORDINARY_VIEWER)));
+  // Ціль, якої немає в жодному вузлі анкети, інспектору не відкривається.
+  const missingCard = 'missingStubCard01';
+  await assertFails(set(ref(db(proposalInspector), liveUpdatePath(proposalInspector, missingCard)), { ...proposalOverlay(missingCard, proposalInspector), proposal }));
+});
+
 await it('спільний searchId приймає підставу тільки з активного сховища', async () => {
   await setProposalWriter('unified');
   const author = db(ORDINARY_VIEWER);
