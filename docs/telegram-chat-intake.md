@@ -226,8 +226,10 @@ telegram_intake.yaml per docs/telegram-chat-intake.md".
    (`tg://user?id=N` or bare `N`) → `idN` as the **first** element of
    `telegram`. The card shows only the last element, so with a display name
    or username after it the id stays hidden but indexed in `searchId`; when
-   it is the only value, the card links it to `tg://user?id=N`
-   (`CONTACT_LINK_BUILDERS.telegram`). Search finds it as `idN`.
+   it is the only value, the card links it to `tg://user?id=N`, or to
+   `tg://openmessage?user_id=N` on Android, whose Telegram client does not
+   handle `tg://user` (`CONTACT_LINK_BUILDERS.telegram`). Either opens the
+   chat only if the account already knows that user. Search finds it as `idN`.
 3. Match: `searchId/{buildSearchIdValueKey('telegram', value)}` for each
    `telegram` value (display name first), then `phone`
    (`readSearchIdEntryIds`). Exactly one card → that card. Zero, or two and

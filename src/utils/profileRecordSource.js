@@ -6,6 +6,8 @@ import {
   setOwnerStimulationSchedule,
   setOwnerWriter,
 } from 'components/config';
+import { canGrantProfilePrivileges } from 'utils/accessLevel';
+import { hasFilledProfileDraftData } from 'utils/profileDraftContent';
 import { OWNER_MULTI_DATA_FIELD_NAMES } from 'utils/profileNodeSchema';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
@@ -202,12 +204,36 @@ export const saveDraftProfileRecord = async ({ submitted, deletedKeys = [], acto
     .filter(([field]) => Object.prototype.hasOwnProperty.call(submitted, field) || removed.has(field))
     .map(([field, write]) => write(actorUid, cardId, removed.has(field) ? null : submitted[field])));
 
+  const nextData = buildDraftRecordData(current.data, submitted, deletedKeys);
+  // Адмін стер останнє значення **чужої** чернетки — у ній нікого немає, і
+  // порожній запис лише засмічує базу: чернетка видаляється разом із
+  // заявками на унікальність і `searchId` (`deleteDraft`). Власну чернетку
+  // автор так не втрачає: «Очистити все» лишає її з історією
+  // (`profileDraftContent`).
+  if (actorUid !== creatorUid && canGrantProfilePrivileges(actorUid) && !hasFilledProfileDraftData(nextData)) {
+    try {
+      if (auth.currentUser?.uid !== actorUid) throw new Error('PERMISSION_DENIED');
+      await profileProposalService.deleteDraft(
+        { operation: 'create', cardId, createdBy: creatorUid },
+        { expected: current },
+      );
+    } catch (error) {
+      if (error?.code === 'REVISION_CONFLICT') throw draftChangedElsewhere(error);
+      throw error;
+    }
+    knownDraftRevisions.delete(key);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(PROFILE_DRAFT_SAVED_EVENT, { detail: { cardId, revision: 0, deleted: true } }));
+    }
+    return { cardId, deleted: true };
+  }
+
   let saved;
   try {
     if (auth.currentUser?.uid !== actorUid) throw new Error('PERMISSION_DENIED');
     saved = await profileProposalService.saveDraft({
       ...current,
-      data: buildDraftRecordData(current.data, submitted, deletedKeys),
+      data: nextData,
     }, { expected: current });
   } catch (error) {
     if (error?.code === 'REVISION_CONFLICT') throw draftChangedElsewhere(error);

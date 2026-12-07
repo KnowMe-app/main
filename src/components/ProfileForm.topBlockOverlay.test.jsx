@@ -100,3 +100,17 @@ it('у формі пропозиція іншого користувача по�
   expect(foreign.length).toBeGreaterThan(0);
   expect(FOREIGN_OVERLAY_COLORS.text).toBe('#8a4b00');
 });
+
+it('хрестик пропозиції спершу зберігає незакінчену правку поля (blur)', async () => {
+  const { screen, fireEvent } = require('@testing-library/react');
+  const handleSubmit = jest.fn();
+  renderForm({ onOverlayEntriesChange: jest.fn(), handleSubmit, state: { ...CARD, blood: '' } });
+  const dismiss = await screen.findByRole('button', { name: /Відхилити пропозицію: .*крові/i });
+  const mainInput = screen.getAllByRole('textbox', { name: /крові/i })
+    .find(input => !/^Пропозиція/.test(input.getAttribute('aria-label') || ''));
+  mainInput.focus();
+  fireEvent.change(mainInput, { target: { value: '+' } });
+  fireEvent.mouseDown(dismiss);
+  fireEvent.click(dismiss);
+  await waitFor(() => expect(handleSubmit).toHaveBeenCalled());
+});

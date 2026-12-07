@@ -108,3 +108,18 @@ describe('безпечні схеми посилань контактів', () =
   });
 });
 /* eslint-enable no-script-url */
+
+describe('Telegram ID на Android', () => {
+  const originalUserAgent = navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: originalUserAgent, configurable: true });
+  });
+
+  it('веде на openmessage, бо Android не знає tg://user?id=', () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
+      configurable: true,
+    });
+    expect(CONTACT_LINK_BUILDERS.telegram('id5103869132')).toBe('tg://openmessage?user_id=5103869132');
+  });
+});
