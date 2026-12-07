@@ -156,9 +156,14 @@ export const fieldContacts = (data, parentKey = '') => {
       );
     }
 
+    const href = links[contactKey](processedValueForLink);
+    // Небезпечна схема (`isSafeContactHref`) — порожня адреса: такий контакт
+    // показується текстом, а не посиланням.
+    if (!href) return <span>{displayValue}</span>;
+
     return (
       <a
-        href={links[contactKey](processedValueForLink)}
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
         style={{ color: 'inherit', textDecoration: 'none' }}

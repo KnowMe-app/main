@@ -98,7 +98,26 @@ const buildTelegramUrl = value => {
   return `https://t.me/${stripAt(rawValue)}`;
 };
 
-export const CONTACT_LINK_BUILDERS = {
+// Посилання з контакту веде лише туди, куди веде контакт: веб, пошта,
+// телефон, месенджери. Значення пише людина (а доповнення — будь-який
+// редактор), і `javascript:` чи `data:` у полі «інше посилання» інакше
+// виконувались би в адмінці від дотику. Решта схем — порожня адреса, і
+// контакт показується текстом.
+const SAFE_LINK_SCHEMES = new Set(['http', 'https', 'mailto', 'tel', 'sms', 'tg', 'viber', 'whatsapp']);
+
+export const isSafeContactHref = href => {
+  const value = String(href ?? '').trim();
+  if (!value) return false;
+  const scheme = value.match(/^([a-z][a-z\d+\-.]*):/i);
+  return Boolean(scheme) && SAFE_LINK_SCHEMES.has(scheme[1].toLowerCase());
+};
+
+const withSafeHref = builder => value => {
+  const href = builder(value);
+  return isSafeContactHref(href) ? href : '';
+};
+
+const RAW_CONTACT_LINK_BUILDERS = {
   phone: value => `tel:${compactPhone(value)}`,
   email: value => `mailto:${String(value || '').trim()}`,
   telegram: buildTelegramUrl,
@@ -120,6 +139,10 @@ export const CONTACT_LINK_BUILDERS = {
   viberFromPhone: value => `viber://chat?number=%2B${digitsOnlyPhone(value)}`,
   whatsappFromPhone: value => `https://wa.me/${digitsOnlyPhone(value)}`,
 };
+
+export const CONTACT_LINK_BUILDERS = Object.fromEntries(
+  Object.entries(RAW_CONTACT_LINK_BUILDERS).map(([key, builder]) => [key, withSafeHref(builder)]),
+);
 
 export const isHiddenTelegramValue = value => String(value ?? '').trim().startsWith('УК СМ');
 

@@ -1,6 +1,7 @@
 import {
   CONTACT_FIELDS,
   CONTACT_LINK_BUILDERS,
+  isSafeContactHref,
   getAvailableContactFields,
   getContactEntries,
 } from './contactMethods';
@@ -91,3 +92,19 @@ it('builds a Telegram deep link from a phone with a leading plus', () => {
   expect(CONTACT_LINK_BUILDERS.telegramFromPhone('380 50 111 22 33')).toBe('https://t.me/+380501112233');
   expect(CONTACT_LINK_BUILDERS.telegramFromPhone('+380501112233')).toBe('https://t.me/+380501112233');
 });
+
+/* eslint-disable no-script-url */
+describe('безпечні схеми посилань контактів', () => {
+  it('javascript: і data: не стають посиланням', () => {
+    expect(CONTACT_LINK_BUILDERS.otherLink('javascript:alert(1)')).toBe('');
+    expect(CONTACT_LINK_BUILDERS.telegram('data:text/html,<b>x</b>')).toBe('');
+    expect(isSafeContactHref('JavaScript:alert(1)')).toBe(false);
+  });
+
+  it('звичайні контакти лишаються посиланнями', () => {
+    expect(CONTACT_LINK_BUILDERS.telegram('id5103869132')).toBe('tg://user?id=5103869132');
+    expect(CONTACT_LINK_BUILDERS.otherLink('https://example.com')).toBe('https://example.com');
+    expect(CONTACT_LINK_BUILDERS.phone('+380 67 000')).toMatch(/^tel:/);
+  });
+});
+/* eslint-enable no-script-url */

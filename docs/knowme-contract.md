@@ -2826,6 +2826,15 @@ Flow, `fetchNbuUahExchangeRatesByDate`). Оригінал показується
 картки; мʼятний `#a6f7c8` — власна; видалення — закреслене (`#ffb4b4` для
 стороннього). Рядок має `data-overlay-entry="foreign|own"`, `data-overlay-field`
 і підказку з назвою поля.
+**У списку карток те саме** (07.12, `utils/listOverlayAdditions`, `UsersList`):
+адміну кожна картка списку читає `heads/update/{картка}` (одне читання на картку,
+відповідь 60 с у памʼяті таба), нічого не пише, а пропозиції, які картка вже
+містить, і попередні версії просто не показує (`dropEntriesPresentInCard`);
+прибирає їх форма, коли картку відкривають. Не-адміну список нічого не читає.
+**Посилання контакту — лише безпечні схеми** (`isSafeContactHref` у
+`contactMethods`: http(s), mailto, tel, sms, tg, viber, whatsapp): значення
+пише людина, а доповнення — будь-який редактор, тож `javascript:`/`data:` дає
+порожню адресу, і контакт показується текстом.
 QA: інспектор, `/?userId=<картка з оверлеєм>`, 390 і 1280 px; локальний `npm start`
 запускати з `REACT_APP_PROFILE_PROPOSAL_STORAGE=unified`, як у збірці деплою, інакше
 клієнт читає legacy `multiData/edits` і форма логує `Permission denied`.
