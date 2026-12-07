@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { orderTelegram, missingValues, extendOverlayChanges } = require('./proposalIntake.cjs');
+const { orderTelegram, missingValues, extendOverlayChanges, mergeProposed } = require('./proposalIntake.cjs');
 
 test('telegram: лінки першими, tg://user → idN, без дублів', () => {
   assert.deepEqual(
@@ -24,4 +24,20 @@ test('допис у наявний оверлей не повертає розі
   assert.deepEqual(changes.ownKids, current.ownKids);
   assert.deepEqual(added, { telegram: 1 });
   assert.deepEqual(skipped, ['blood']);
+});
+
+test('відхилене адміном окреме значення не повертається', () => {
+  const current = { phone: { added: ['222'] } };
+  const { changes, added, proposed } = extendOverlayChanges(current, { phone: ['111', '222', '333'] }, {}, { phone: ['111', '222'] });
+  assert.deepEqual(changes.phone.added, ['222', '333']);
+  assert.deepEqual(added, { phone: 1 });
+  assert.deepEqual(mergeProposed({ phone: ['111', '222'] }, proposed), { phone: ['111', '222', '333'] });
+});
+
+test('скалярна заміна лишається, нове значення звітується як pending', () => {
+  const current = { city: { from: 'Kyiv', to: 'Lviv' } };
+  const { changes, added, pending } = extendOverlayChanges(current, { city: 'Odesa' }, { city: 'Kyiv' });
+  assert.deepEqual(changes.city, current.city);
+  assert.deepEqual(added, {});
+  assert.deepEqual(pending, ['city']);
 });

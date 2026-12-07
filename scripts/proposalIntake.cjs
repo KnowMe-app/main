@@ -58,23 +58,42 @@ const missingValues = (wanted, ...present) => {
 
 /**
  * Допис у наявний оверлей інспектора: лише нові значення полів, які в ньому
- * ще є (решту адмін уже прийняв чи відхилив — їх не повертаємо).
+ * ще є (решту адмін уже прийняв чи відхилив — їх не повертаємо). Значення,
+ * які раннер колись уже пропонував (`proposedBefore`, з логу), теж не
+ * повертаємо: їх відсутність в оверлеї означає окреме рішення адміна.
+ * Скалярну заміну `{from, to}` не чіпаємо й явно звітуємо в `pending`,
+ * щоб нове значення не зникло мовчки.
  */
-const extendOverlayChanges = (currentChanges, wanted, card) => {
+const extendOverlayChanges = (currentChanges, wanted, card, proposedBefore = {}) => {
   const next = { ...currentChanges };
   const added = {};
   const skipped = [];
+  const pending = [];
+  const proposed = {};
   Object.entries(wanted).forEach(([field, value]) => {
     const change = currentChanges[field];
     if (!change) { skipped.push(field); return; }
-    if (!('added' in change)) return;
-    const extra = missingValues(value, change.added, card?.[field]);
+    if (!Array.isArray(change.added)) {
+      if (missingValues(value, change.to, card?.[field], proposedBefore[field]).length) pending.push(field);
+      return;
+    }
+    proposed[field] = asList(change.added);
+    const extra = missingValues(value, change.added, card?.[field], proposedBefore[field]);
     if (!extra.length) return;
     const merged = field === 'telegram' ? orderTelegram([...extra, ...change.added]) : [...change.added, ...extra];
     next[field] = { ...change, added: merged };
     added[field] = extra.length;
+    proposed[field] = [...proposed[field], ...extra];
   });
-  return { changes: next, added, skipped };
+  return { changes: next, added, skipped, pending, proposed };
+};
+
+const mergeProposed = (before = {}, now = {}) => {
+  const out = { ...before };
+  Object.entries(now).forEach(([field, values]) => {
+    out[field] = [...new Set([...asList(before[field]), ...asList(values)].map(String))];
+  });
+  return out;
 };
 
 // ---------- запуск ----------
@@ -188,9 +207,11 @@ const runItem = async (ctx, item, logEntry, dry) => {
   const locator = { operation: 'update', cardId, createdBy: INSPECTOR_UID };
   const current = await service.getDraft(locator);
   if (current) {
-    const { changes: next, added, skipped } = extendOverlayChanges(current.changes || {}, changes, card);
+    const { changes: next, added, skipped, pending, proposed } = extendOverlayChanges(
+      current.changes || {}, changes, card, logEntry?.proposed,
+    );
     if (Object.keys(added).length && !dry) await service.saveDraft({ ...current, changes: next }, { expected: current });
-    return { action: 'overlay-extend', cardId, added, skipped };
+    return { action: 'overlay-extend', cardId, added, skipped, pending, proposed };
   }
   if (logEntry?.overlayCreated) {
     // Наш оверлей уже був і зник — адмін його розібрав. Нового не пропонуємо.
@@ -208,7 +229,7 @@ const runItem = async (ctx, item, logEntry, dry) => {
   const proposal = buildEditorProposal({ locator, expected: null, base: card, visible: card, rawBase: card }, edits);
   if (!proposal) return { action: 'card-has-all', cardId };
   await service.createDraft(proposal);
-  return { action: 'overlay-new', cardId, fields: Object.keys(edits), overlayCreated: true };
+  return { action: 'overlay-new', cardId, fields: Object.keys(edits), overlayCreated: true, proposed: wanted };
 };
 
 const main = async () => {
@@ -224,14 +245,29 @@ const main = async () => {
     try {
       // eslint-disable-next-line no-await-in-loop
       result = await runItem(ctx, item, previous, values.dry);
-      // eslint-disable-next-line no-await-in-loop
-      if (!values.dry && result.cardId) result.note = await appendNote(ctx, result.cardId, item.note);
     } catch (error) {
       result = { action: 'error', error: `${error.code || ''} ${error.message}`.trim() };
     }
+    if (!values.dry && result.cardId) {
+      // Нотатка окремо: її збій не має стерти cardId щойно створеної чернетки,
+      // інакше повторний запуск створить дублікат.
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        result.note = await appendNote(ctx, result.cardId, item.note);
+      } catch (error) {
+        result.noteError = `${error.code || ''} ${error.message}`.trim();
+        console.log(item.key, 'note failed:', result.noteError);
+      }
+    }
     summary[result.action] = (summary[result.action] || 0) + 1;
     if (!values.dry) {
-      log[item.key] = { ...previous, ...result, overlayCreated: previous.overlayCreated || result.overlayCreated || result.action === 'overlay-extend', at: Date.now() };
+      log[item.key] = {
+        ...previous,
+        ...result,
+        proposed: mergeProposed(previous.proposed, result.proposed),
+        overlayCreated: previous.overlayCreated || result.overlayCreated || result.action === 'overlay-extend',
+        at: Date.now(),
+      };
       fs.writeFileSync(values.log, JSON.stringify(log, null, 2));
     }
     if (result.action === 'error') console.log(item.key, result.error);
@@ -243,4 +279,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { orderTelegram, missingValues, extendOverlayChanges, isTelegramMessageLink, telegramIdLabel };
+module.exports = { orderTelegram, missingValues, extendOverlayChanges, mergeProposed, isTelegramMessageLink, telegramIdLabel };

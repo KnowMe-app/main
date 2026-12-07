@@ -235,6 +235,11 @@ Do not rebuild this by hand in a new chat.
   inspector's existing proposal was settled by an admin and is never
   re-proposed (`skipped` in the result); a proposal the log created that has
   since disappeared is reported as `overlay-settled-by-admin`.
+- The log keeps every value the runner proposed per field (`proposed`); a
+  value the admin rejected individually is never proposed again. A pending
+  scalar replacement (`{from, to}`) is left untouched and reported in
+  `pending` for manual review.
+- A failed note write is logged as `noteError` without losing the card id.
 - `telegram` is ordered by `orderTelegram`: message links first,
   `tg://user?id=N` stored as `idN`, no duplicates.
 - `note` is appended once to the inspector's note on the card.
