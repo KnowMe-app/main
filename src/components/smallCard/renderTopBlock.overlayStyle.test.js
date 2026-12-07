@@ -39,6 +39,12 @@ describe('formatOverlayEntryValue', () => {
     expect(text({ fieldName: 'csection', value: '-' })).toBe('кс -');
   });
 
+  it('група крові й сімейний стан — текстом, без плашок картки, що перебили б колір', () => {
+    expect(text({ fieldName: 'blood', value: '+' })).toBe('РК +');
+    expect(formatOverlayEntryValue({ fieldName: 'blood', value: '+' })).toBe('РК +');
+    expect(formatOverlayEntryValue({ fieldName: 'maritalStatus', value: 'no' })).toBe('Незаміжня');
+  });
+
   it('контакт — як контакт картки, з посиланням', () => {
     render(<div>{formatOverlayEntryValue({ fieldName: 'telegram', value: 'id5103869132' })}</div>);
     expect(screen.getByRole('link', { name: /id5103869132/ })).toHaveAttribute('href', 'tg://user?id=5103869132');

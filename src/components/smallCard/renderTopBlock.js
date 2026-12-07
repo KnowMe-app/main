@@ -33,7 +33,7 @@ import { compactDateButtonStyle } from './compactDateRowStyles';
 import { utilCalculateAge } from './utilCalculateAge';
 import { fieldBirth } from './fieldBirth';
 import { fieldBlood } from './fieldBlood';
-import { fieldMaritalStatus } from './fieldMaritalStatus';
+import { fieldMaritalStatus, formatMaritalStatus } from './fieldMaritalStatus';
 import { fieldIMT } from './fieldIMT';
 import { formatValueVersions } from './valueVersions';
 import { normalizeDisplayValue } from '../profileLayoutConfig';
@@ -799,8 +799,10 @@ export const formatOverlayEntryValue = entry => {
   if (value === null || value === undefined || value === '') return null;
   switch (entry.fieldName) {
     case 'birth': return <>{formatDateToDisplay(value)} {fieldBirth(value)}</>;
-    case 'blood': return fieldBlood(value) || String(value);
-    case 'maritalStatus': return fieldMaritalStatus(value) || String(value);
+    // Не `fieldBlood`: його чорний на жовтому перебив би колір пропозиції, і
+    // неприйнята група крові виглядала б як підтверджена.
+    case 'blood': return `РК ${value}`;
+    case 'maritalStatus': return formatMaritalStatus(value) || String(value);
     case 'region': return normalizeRegion(value) || String(value);
     case 'lastDelivery': return `${formatDateToDisplay(value)} пологи`;
     case 'ownKids': return `всього ${value}`;
@@ -1556,12 +1558,17 @@ export const TopBlock = ({
 
   React.useEffect(() => {
     // Компонент може бути перевикористаний для іншої картки: старі рядки не
-    // мають лишатися клікабельними, поки новий запит ще в дорозі.
-    setBackendMultiComments([]);
+    // мають лишатися клікабельними, поки новий запит ще в дорозі. Скидання
+    // відгуків — лише на зміну картки: доповнення приїжджають пізніше й
+    // перезапускають лише читання нотаток нижче, а відгуки наново не читаються.
     setPublicComments([]);
     setPublicCommentsFailed(false);
     setPublicCommentsLoading(false);
     publicCommentsRequestRef.current += 1;
+  }, [cardData?.userId]);
+
+  React.useEffect(() => {
+    setBackendMultiComments([]);
     if (!cardData?.userId) {
       return;
     }
