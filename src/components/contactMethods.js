@@ -84,6 +84,10 @@ const isPhoneLikeValue = value => {
   return /^\d{7,15}$/.test(digits);
 };
 
+const isAndroidClient = () => (
+  typeof navigator !== 'undefined' && /android/i.test(String(navigator.userAgent || ''))
+);
+
 const buildTelegramUrl = value => {
   const rawValue = String(value ?? '').trim();
   if (!rawValue) return '';
@@ -92,8 +96,16 @@ const buildTelegramUrl = value => {
   // би з телефоном, а t.me за id не відкриває. Мітку знімаємо й ведемо в
   // застосунок Telegram за id. Перевірка йде до телефонної, бо цифри з мітки
   // пройшли б як номер.
+  // Android-клієнт Telegram схеми `tg://user?id=` не знає (посилання там
+  // просто нічого не відкривало) — йому потрібна `tg://openmessage?user_id=`;
+  // iOS і десктоп відкривають `tg://user?id=`. В обох випадках Telegram
+  // покаже людину, лише якщо вона вже відома цьому акаунту.
   const telegramIdMatch = rawValue.match(/^id(\d{5,15})$/i);
-  if (telegramIdMatch) return `tg://user?id=${telegramIdMatch[1]}`;
+  if (telegramIdMatch) {
+    return isAndroidClient()
+      ? `tg://openmessage?user_id=${telegramIdMatch[1]}`
+      : `tg://user?id=${telegramIdMatch[1]}`;
+  }
   if (isPhoneLikeValue(rawValue)) return `https://t.me/+${compactPhone(rawValue).replace(/^\+/, '')}`;
   return `https://t.me/${stripAt(rawValue)}`;
 };

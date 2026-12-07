@@ -1744,11 +1744,24 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
           auth.currentUser?.uid,
         );
       }
-      await saveDraftProfileRecord({
+      const savedDraft = await saveDraftProfileRecord({
         submitted: syncedState,
         deletedKeys,
         actorUid: auth.currentUser?.uid,
       });
+      if (savedDraft?.deleted) {
+        // Стерто останнє значення чужої чернетки — її видалено цілком
+        // (`saveDraftProfileRecord`): картки більше немає ні в списку, ні у формі.
+        const deletedId = savedDraft.cardId;
+        setUsers(prevUsers => {
+          if (!prevUsers || typeof prevUsers !== 'object' || Array.isArray(prevUsers)) return prevUsers;
+          const updatedUsers = { ...prevUsers };
+          delete updatedUsers[deletedId];
+          return updatedUsers;
+        });
+        setState(prev => (prev?.userId === deletedId ? {} : prev));
+        toast.success('У чернетці не лишилось даних — її видалено');
+      }
       return;
     }
 

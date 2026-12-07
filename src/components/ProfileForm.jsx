@@ -1387,7 +1387,22 @@ export const ProfileForm = ({
     return queuedSettlement;
   }, [settleOverlayEntryInBackend]);
 
+  // Набране в полі зберігається на втрату фокуса (`handleBlur`). Хрестик і
+  // «ОК» рядка пропозиції фокуса не забирають (хрестик — навмисно, а на
+  // iPhone кнопка не фокусується взагалі), тож набране лишалось незаписаним
+  // аж до перезавантаження: «+» у групі крові потрапляв у базу вже після
+  // того, як нова сторінка прочитала старе значення. Перед рішенням про
+  // пропозицію незакінчена правка зберігається звичайним шляхом.
+  const flushFocusedFieldEdit = () => {
+    if (typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (!active || active === document.body || typeof active.blur !== 'function') return;
+    if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+    active.blur();
+  };
+
   const handleOverlayDismiss = async (fieldName, entry) => {
+    flushFocusedFieldEdit();
     // Рядок ховається до мережевого round trip. Сам запис іде в послідовну
     // чергу, а при відмові рядок повертається без перезавантаження сторінки.
     dismissOverlayEntry(fieldName, entry);
@@ -1421,6 +1436,7 @@ export const ProfileForm = ({
   // В анкету їде виправлене, а з шару й індексу знімається надіслане: у шарі
   // редактора лежить саме його значення, і ключ `searchId` заведено на нього ж.
   const handleOverlayApply = async (fieldName, entry) => {
+    flushFocusedFieldEdit();
     // Accepting a deletion removes the canonical value; accepting an addition
     // adopts it. Deletion suggestions therefore invert the usual row action.
     // Приймається при цьому виправлене в рядку значення, а не сире надіслане:
