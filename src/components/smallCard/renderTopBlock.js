@@ -2331,7 +2331,7 @@ export const TopBlock = ({
           </div>
         )}
         {renderOverlayEntries(['birth', 'maritalStatus', 'blood', 'height', 'weight'])}
-        {renderOverlayEntries(['lastDelivery', 'ownKids'])}
+        {renderOverlayEntries(['lastDelivery', 'ownKids', 'csection'])}
         {renderOverlayEntries('region')}
       </div>
       <div style={contactsSectionStyle}>

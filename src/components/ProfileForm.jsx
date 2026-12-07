@@ -825,6 +825,10 @@ export const ProfileForm = ({
   isAdmin = false,
   dataSource = '',
   overlayFieldAdditions = EMPTY_OVERLAY_FIELD_ADDITIONS,
+  // Чинні пропозиції редакторів, які адмін бачить біля полів, — для
+  // верхнього блоку картки (`TopBlock`): він зводить важливі дані з усіх
+  // джерел, тож доповнення мають стояти й там. Без другого читання бази.
+  onOverlayEntriesChange,
   refreshOverlayForEditor,
   deletingFieldsRef,
   // Batch 26 §8: whether the per-field backend-navigation arrows (SearchIdBackendButton) show at
@@ -1104,6 +1108,37 @@ export const ProfileForm = ({
       }) === idx;
     });
   };
+
+  // Верхньому блоку — ті самі рядки, що й біля полів, крім попередніх версій
+  // правок (`superseded`): блок показує, що пропонують зараз. Батьківський
+  // стан оновлюється лише тоді, коли набір справді змінився, інакше кожен
+  // рендер форми тягнув би за собою рендер сторінки.
+  const reportedOverlayEntriesRef = useRef('');
+  useEffect(() => {
+    if (typeof onOverlayEntriesChange !== 'function') return;
+    const cardId = String(state?.userId || '');
+    const fieldNames = new Set([
+      ...Object.keys(autoOverlayFieldAdditions || {}),
+      ...Object.keys(overlayFieldAdditions || {}),
+    ]);
+    const fields = {};
+    fieldNames.forEach(fieldName => {
+      const entries = getOverlayEntriesForField(fieldName).filter(entry => !entry?.superseded);
+      if (entries.length) fields[fieldName] = entries;
+    });
+    const signature = JSON.stringify([cardId, Object.entries(fields).map(([fieldName, entries]) => [
+      fieldName, entries.map(getOverlayEntrySignature),
+    ])]);
+    if (reportedOverlayEntriesRef.current === signature) return;
+    reportedOverlayEntriesRef.current = signature;
+    onOverlayEntriesChange({ cardId, fields });
+    // `getOverlayEntriesForField` — звичайна функція рендера; її входи
+    // перелічено тут явно, щоб ефект не спрацьовував на кожен рендер.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    onOverlayEntriesChange, isAdmin, state?.userId, autoOverlayFieldAdditions,
+    overlayFieldAdditions, dismissedOverlayEntries, authoritativeOverlayCardId,
+  ]);
 
   const dismissOverlayEntry = useCallback((fieldName, entry) => {
     const signature = getOverlayEntrySignature(entry);

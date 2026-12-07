@@ -2809,6 +2809,16 @@ Flow, `fetchNbuUahExchangeRatesByDate`). Оригінал показується
 списком у `to` (стара форма запису) читається як `added`/`removed`
 (`normalizeOverlayFields`): інакше два номери показувались склеєними «A,B» в одному полі.
 «Назад / Вперед» — `hooks/useProfileEditHistory`, верхній рядок — `ProfileEditTopBar`.
+**Доповнення редакторів стоять і у верхньому блоці картки** (07.12): `TopBlock`
+(`renderTopBlock`) зводить важливе з усіх джерел, тож рядки `blood`, `birth`,
+`lastDelivery`, `ownKids`, `csection`, `telegram` тощо з чинних пропозицій
+показуються там так само, як у формі. Друге читання бази не потрібне: `ProfileForm`
+віддає сторінці свій набір через `onOverlayEntriesChange` (`{cardId, fields}`, без
+попередніх версій `superseded`, той самий набір повторно не шле), а `AddNewProfile`
+передає його в `TopBlock` лише для тієї ж картки. Не-адмін отримує порожній набір.
+QA: інспектор, `/?userId=<картка з оверлеєм>`, 390 і 1280 px; локальний `npm start`
+запускати з `REACT_APP_PROFILE_PROPOSAL_STORAGE=unified`, як у збірці деплою, інакше
+клієнт читає legacy `multiData/edits` і форма логує `Permission denied`.
 **Фото, дочитані верхнім блоком, — не правка** (23.11, `utils/profilePhotoHydration`):
 картка з адреси стартує з `{ userId }`, і фото зі Storage часто приходять раніше за
 анкету. Поки `hydrateTopBlockPhotos` писав їх як `userChange`, лічильник стану
