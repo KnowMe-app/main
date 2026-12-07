@@ -3,6 +3,8 @@ import {
   auth, database, normalizeStoredDates, syncMatchingCardIndex, syncUserSearchIdIndex, syncUserSearchKeyIndex,
 } from 'components/config';
 import { canGrantProfilePrivileges } from './accessLevel';
+import { getCard } from './cardIndex';
+import { updateCard } from './cardsStorage';
 import { buildMatchingCardProjection, MATCHING_CARD_REVISION_FIELD } from './matchingCardIndex';
 import {
   claimOverlayValueForReview, getCanonicalCard, releaseOverlayValueReview,
@@ -109,6 +111,21 @@ const syncFieldProjection = async (cardId, fieldName, primaryField, previousCard
   await syncUserSearchKeyIndex(cardId, previousCard, latest);
 };
 
+// Відкрита картка (`/add?userId=…`, `/edit/…`) при перезавантаженні береться з
+// кеша карток, а не з бази. Прийняте «ОК» значення лягало лише в базу, тож
+// після оновлення сторінки картка показувала старе значення, а рядок
+// пропозиції вже зник: доповнення ніби пропадало. Кеш поправляємо тим самим
+// значенням, що записано в базу, — і лише коли картка там уже є: часткова
+// картка з одного поля підмінила б собою повну анкету.
+const refreshCachedCardField = (cardUserId, primaryField, value) => {
+  try {
+    if (!getCard(cardUserId)) return;
+    updateCard(cardUserId, { [primaryField]: value ?? null });
+  } catch (error) {
+    console.warn('[profileOverlayReview] cached card was not refreshed', error);
+  }
+};
+
 export const approveOverlayValue = async ({
   cardUserId, editorUserId, fieldName, value, acceptedValue = value, replacement,
   expectedCurrent, expectedDraft,
@@ -171,6 +188,7 @@ export const approveOverlayValue = async ({
     } else {
       await writeField(fieldRef, previous, desired);
       fieldApplied = true;
+      refreshCachedCardField(cardUserId, primary, desired);
       await syncUserSearchIdIndex(cardUserId, { [fieldName]: previous }, { [fieldName]: desired });
       await syncFieldProjection(cardUserId, fieldName, primary, { ...canonical, [primary]: previous });
     }

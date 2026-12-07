@@ -7,6 +7,11 @@ const {
 const { approveOverlayValue } = require('./profileOverlayReview');
 const { loadProfileMutation, saveCreateProfileMutation } = require('./profileMutations');
 const { createEditorSnapshot } = require('./profileProposalEditor');
+const { getCard } = require('./cardIndex');
+const { updateCard } = require('./cardsStorage');
+
+jest.mock('./cardIndex', () => ({ getCard: jest.fn() }));
+jest.mock('./cardsStorage', () => ({ updateCard: jest.fn() }));
 
 jest.mock('firebase/database', () => ({
   get: jest.fn(),
@@ -91,6 +96,20 @@ it('accepts only the selected value and keeps other phone numbers pending', asyn
     acceptedOriginal: { present: true, value },
     expectedCurrent: { ...overlay, reviewClaim: { fieldName: 'phone', value: input.value, acceptedValue: input.value } },
   }));
+});
+
+// Перезавантаження `/add?userId=…` бере картку з кеша: без цього прийняте
+// значення зникало зі сторінки разом із рядком пропозиції.
+it('refreshes the cached card with the accepted value so a reload shows it', async () => {
+  getCard.mockReturnValue({ userId: cardUserId, phone: originalPhone });
+  await approval();
+  expect(updateCard).toHaveBeenCalledWith(cardUserId, { phone: [originalPhone, input.value] });
+});
+
+it('does not create a partial cached card for a card that is not cached', async () => {
+  getCard.mockReturnValue(null);
+  await approval();
+  expect(updateCard).not.toHaveBeenCalled();
 });
 
 it('replaces a legacy scalar when its original value is current', async () => {
