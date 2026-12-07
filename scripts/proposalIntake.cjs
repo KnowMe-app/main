@@ -113,6 +113,25 @@ const proposedFromHistory = (entries, uid) => {
   return out;
 };
 
+/**
+ * Нові поля в наявний оверлей: зміна й база (`originalValues`) з
+ * buildEditorProposal — без бази перевірка конфлікту при схваленні
+ * порівнювала б із уже зміненою карткою.
+ */
+const mergeFreshChanges = (changes, originalValues, built, fresh) => {
+  const added = {};
+  const nextOriginal = { ...(originalValues || {}) };
+  Object.keys(fresh).forEach(field => {
+    if (!built?.changes?.[field]) return;
+    changes[field] = built.changes[field];
+    if (built.originalValues && Object.prototype.hasOwnProperty.call(built.originalValues, field)) {
+      nextOriginal[field] = built.originalValues[field];
+    }
+    added[field] = fresh[field].length;
+  });
+  return { originalValues: nextOriginal, added };
+};
+
 const mergeProposed = (before = {}, now = {}) => {
   const out = { ...before };
   Object.entries(now).forEach(([field, values]) => {
@@ -238,16 +257,16 @@ const runItem = async (ctx, item, logEntry, dry) => {
     const { changes: next, added, skipped, pending, proposed, fresh } = extendOverlayChanges(
       current.changes || {}, changes, card, before,
     );
+    let originalValues = current.originalValues;
     if (Object.keys(fresh).length) {
       const built = buildEditorProposal({ locator, expected: null, base: card, visible: card, rawBase: card }, editsFor(card, fresh));
-      Object.keys(fresh).forEach(field => {
-        if (!built?.changes?.[field]) return;
-        next[field] = built.changes[field];
-        added[field] = fresh[field].length;
-        proposed[field] = fresh[field];
-      });
+      const merged = mergeFreshChanges(next, originalValues, built, fresh);
+      originalValues = merged.originalValues;
+      Object.entries(merged.added).forEach(([field, count]) => { added[field] = count; proposed[field] = fresh[field]; });
     }
-    if (Object.keys(added).length && !dry) await service.saveDraft({ ...current, changes: next }, { expected: current });
+    if (Object.keys(added).length && !dry) {
+      await service.saveDraft({ ...current, changes: next, originalValues }, { expected: current });
+    }
     return { action: 'overlay-extend', cardId, added, skipped, pending, proposed };
   }
   const wanted = Object.fromEntries(Object.entries(changes)
@@ -318,4 +337,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

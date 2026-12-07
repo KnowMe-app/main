@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory } = require('./proposalIntake.cjs');
+const { mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory } = require('./proposalIntake.cjs');
 
 test('telegram: лінки першими, tg://user → idN, без дублів', () => {
   assert.deepEqual(
@@ -58,4 +58,16 @@ test('proposedFromHistory — лише значення інспектора', (
     b: { editorUserId: 'i', fieldName: 'birth', change: { from: 'x', to: '1990-01-01' } },
     c: { actorUid: 'admin', fieldName: 'city', change: { added: ['Київ'] } },
   }, 'i'), { telegram: ['id1', 'L'], birth: ['1990-01-01'] });
+});
+
+test('нове поле в наявному оверлеї зберігає свою базу originalValues', () => {
+  const changes = { telegram: { added: ['id5'] } };
+  const built = {
+    changes: { city: { added: ['Київ'] } },
+    originalValues: { city: { present: false } },
+  };
+  const { originalValues, added } = mergeFreshChanges(changes, { telegram: { present: true, value: 'Оля' } }, built, { city: ['Київ'] });
+  assert.deepEqual(changes.city, { added: ['Київ'] });
+  assert.deepEqual(originalValues, { telegram: { present: true, value: 'Оля' }, city: { present: false } });
+  assert.deepEqual(added, { city: 1 });
 });
