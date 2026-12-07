@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+/*
+ * Імпорт партії даних (Telegram-група тощо) як ПРОПОЗИЦІЙ інспектора.
+ *
+ * Пише справжнім кодом застосунку (profileProposalService, buildEditorProposal)
+ * у unified-сховище від імені інспектора: firebase-admin з
+ * databaseAuthVariableOverride, тож правила бази діють як для нього, а адмін
+ * бачить автора й вирішує сам. Правила й порядок — docs/telegram-chat-intake.md
+ * («Runner»). Персональні дані — лише у файлах плану й логу поза репозиторієм.
+ *
+ *   node scripts/proposalIntake.cjs --plan <plan.json> --log <log.json> [--dry]
+ *
+ * Потрібні змінні (значення не друкуються): FIREBASE_PRIVATE_KEY,
+ * FIREBASE_CLIENT_EMAIL, REACT_APP_PROJECT_ID, REACT_APP_DATABASE_URL.
+ *
+ * Пункт плану (масив):
+ *   { key, cardId?, changes: { поле: значення | [значення] }, note? }
+ *   cardId є  → доповнення наявної картки: новий оверлей або ДОПИС у наявний
+ *               оверлей інспектора (лише відсутні значення; поле, якого в
+ *               наявному оверлеї вже немає, тобто розібране адміном, — не
+ *               повертається, а потрапляє у звіт як skipped);
+ *   cardId нема → нова чернетка; повторний запуск дописує в неї ж (лог).
+ * telegram: лінки на повідомлення групи йдуть першими (orderTelegram).
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const { parseArgs } = require('node:util');
+
+const ROOT = path.resolve(__dirname, '..');
+const INSPECTOR_UID = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
+
+// ---------- чисті функції (тести: scripts/proposalIntake.test.cjs) ----------
+
+const asList = value => (Array.isArray(value) ? value : (value == null || value === '' ? [] : [value]));
+const isTelegramMessageLink = value => /^https?:\/\/t\.me\/c\/\d+\/\d+/i.test(String(value ?? '').trim());
+const telegramIdLabel = value => {
+  const match = String(value ?? '').trim().match(/^tg:\/\/user\?id=(\d{5,15})$/i);
+  return match ? `id${match[1]}` : String(value ?? '').trim();
+};
+
+/** Лінки першими, далі решта в поданому порядку; `tg://user?id=N` → `idN`; без дублів. */
+const orderTelegram = values => {
+  const seen = new Set();
+  const clean = asList(values).map(telegramIdLabel).filter(value => {
+    if (!value || seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  });
+  return [...clean.filter(isTelegramMessageLink), ...clean.filter(value => !isTelegramMessageLink(value))];
+};
+
+/** Чого з бажаного ще немає ні в картці, ні в наявній пропозиції. */
+const missingValues = (wanted, ...present) => {
+  const have = new Set(present.flatMap(asList).map(String));
+  return asList(wanted).filter(value => !have.has(String(value)));
+};
+
+/**
+ * Допис у наявний оверлей інспектора: лише нові значення полів, які в ньому
+ * ще є (решту адмін уже прийняв чи відхилив — їх не повертаємо).
+ */
+const extendOverlayChanges = (currentChanges, wanted, card) => {
+  const next = { ...currentChanges };
+  const added = {};
+  const skipped = [];
+  Object.entries(wanted).forEach(([field, value]) => {
+    const change = currentChanges[field];
+    if (!change) { skipped.push(field); return; }
+    if (!('added' in change)) return;
+    const extra = missingValues(value, change.added, card?.[field]);
+    if (!extra.length) return;
+    const merged = field === 'telegram' ? orderTelegram([...extra, ...change.added]) : [...change.added, ...extra];
+    next[field] = { ...change, added: merged };
+    added[field] = extra.length;
+  });
+  return { changes: next, added, skipped };
+};
+
+// ---------- запуск ----------
+
+const bootstrap = () => {
+  for (const name of ['FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL', 'REACT_APP_PROJECT_ID', 'REACT_APP_DATABASE_URL']) {
+    if (!process.env[name]) throw new Error(`Missing env ${name}`);
+  }
+  process.env.NODE_ENV = 'test';
+  process.env.BABEL_ENV = 'test';
+  process.env.REACT_APP_PROFILE_PROPOSAL_STORAGE = 'unified';
+  const fnReq = Module.createRequire(path.join(ROOT, 'functions/package.json'));
+  const rootReq = Module.createRequire(path.join(ROOT, 'package.json'));
+  const { initializeApp, cert } = fnReq('firebase-admin/app');
+  const { getDatabase } = fnReq('firebase-admin/database');
+  const adminDbModule = fnReq('@firebase/database');
+  const app = initializeApp({
+    credential: cert({
+      projectId: process.env.REACT_APP_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    }),
+    databaseURL: process.env.REACT_APP_DATABASE_URL,
+    databaseAuthVariableOverride: { uid: INSPECTOR_UID },
+  }, 'proposal-intake');
+  const db = getDatabase(app)._delegate;
+  const user = { uid: INSPECTOR_UID };
+  const realAuth = rootReq('firebase/auth');
+  const overrides = {
+    'firebase/database': { ...adminDbModule, getDatabase: () => db },
+    'firebase/auth': {
+      ...realAuth,
+      getAuth: () => ({ currentUser: user, onAuthStateChanged: () => () => {} }),
+      onAuthStateChanged: (auth, callback) => { if (callback) callback(user); return () => {}; },
+    },
+  };
+  const originalLoad = Module._load;
+  Module._load = function load(request, ...rest) {
+    return overrides[request] || originalLoad.call(this, request, ...rest);
+  };
+  for (const ext of ['.css', '.scss', '.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.mp3']) {
+    require.extensions[ext] = (module, file) => { module.exports = path.basename(file); };
+  }
+  process.env.NODE_PATH = path.join(ROOT, 'src');
+  Module._initPaths();
+  rootReq('@babel/register')({
+    presets: [rootReq.resolve('babel-preset-react-app')],
+    extensions: ['.js', '.jsx'],
+    only: [file => file.startsWith(path.join(ROOT, 'src'))],
+    cache: false,
+  });
+  const src = file => require(path.join(ROOT, 'src', file));
+  return {
+    db,
+    adminDbModule,
+    fetchUserById: src('components/config').fetchUserById,
+    service: src('utils/profileProposalRepository').profileProposalService,
+    buildEditorProposal: src('utils/profileProposalEditor').buildEditorProposal,
+    reserveProfileCardId: src('utils/profileMutations').reserveProfileCardId,
+  };
+};
+
+const appendNote = async ({ db, adminDbModule }, cardId, note) => {
+  if (!note) return 'none';
+  const noteRef = adminDbModule.ref(db, `multiData/comments/${INSPECTOR_UID}/${cardId}`);
+  const current = (await adminDbModule.get(noteRef)).val();
+  const previous = typeof current?.text === 'string' ? current.text.trim() : '';
+  if (previous.includes(note.trim())) return 'present';
+  await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${note}` : note, updatedAt: Date.now() });
+  return previous ? 'appended' : 'created';
+};
+
+const withTelegramOrder = changes => (
+  changes.telegram ? { ...changes, telegram: orderTelegram(changes.telegram) } : changes
+);
+
+const runItem = async (ctx, item, logEntry, dry) => {
+  const { service, fetchUserById, buildEditorProposal, reserveProfileCardId } = ctx;
+  const changes = withTelegramOrder(item.changes || {});
+  const cardId = item.cardId || logEntry?.cardId;
+
+  if (!item.cardId) {
+    if (cardId) {
+      const draft = await service.getDraft({ operation: 'create', cardId, createdBy: INSPECTOR_UID });
+      if (draft && draft.status !== 'accepted') {
+        const data = { ...draft.data };
+        const added = {};
+        Object.entries(changes).forEach(([field, value]) => {
+          const extra = missingValues(value, data[field]);
+          if (!extra.length) return;
+          data[field] = field === 'telegram' ? orderTelegram([...extra, ...asList(data[field])]) : [...asList(data[field]), ...extra];
+          if (data[field].length === 1) [data[field]] = data[field];
+          added[field] = extra.length;
+        });
+        if (Object.keys(added).length && !dry) await service.saveDraft({ ...draft, data }, { expected: draft });
+        return { action: 'draft-extend', cardId, added };
+      }
+      if (!draft) throw new Error(`logged draft ${cardId} is gone — check before recreating`);
+      return runItem(ctx, { ...item, cardId }, logEntry, dry); // опубліковано → оверлей
+    }
+    if (dry) return { action: 'draft-new', fields: Object.keys(changes) };
+    const newId = reserveProfileCardId();
+    const locator = { operation: 'create', cardId: newId, createdBy: INSPECTOR_UID };
+    const proposal = buildEditorProposal({ locator, expected: null, base: {}, visible: {} }, changes);
+    await service.createDraft(proposal);
+    return { action: 'draft-new', cardId: newId, fields: Object.keys(changes) };
+  }
+
+  const card = await fetchUserById(cardId, { includePhotos: false });
+  if (!card) throw new Error('card not readable');
+  const locator = { operation: 'update', cardId, createdBy: INSPECTOR_UID };
+  const current = await service.getDraft(locator);
+  if (current) {
+    const { changes: next, added, skipped } = extendOverlayChanges(current.changes || {}, changes, card);
+    if (Object.keys(added).length && !dry) await service.saveDraft({ ...current, changes: next }, { expected: current });
+    return { action: 'overlay-extend', cardId, added, skipped };
+  }
+  if (logEntry?.overlayCreated) {
+    // Наш оверлей уже був і зник — адмін його розібрав. Нового не пропонуємо.
+    return { action: 'overlay-settled-by-admin', cardId, skipped: Object.keys(changes) };
+  }
+  const wanted = Object.fromEntries(Object.entries(changes)
+    .map(([field, value]) => [field, missingValues(value, card[field])])
+    .filter(([, values]) => values.length));
+  if (!Object.keys(wanted).length) return { action: 'card-has-all', cardId };
+  const edits = Object.fromEntries(Object.entries(wanted).map(([field, values]) => [
+    field,
+    field === 'telegram' ? orderTelegram([...values, ...asList(card.telegram)]) : [...asList(card[field]), ...values],
+  ]));
+  if (dry) return { action: 'overlay-new', cardId, fields: Object.keys(edits) };
+  const proposal = buildEditorProposal({ locator, expected: null, base: card, visible: card, rawBase: card }, edits);
+  if (!proposal) return { action: 'card-has-all', cardId };
+  await service.createDraft(proposal);
+  return { action: 'overlay-new', cardId, fields: Object.keys(edits), overlayCreated: true };
+};
+
+const main = async () => {
+  const { values } = parseArgs({ options: { plan: { type: 'string' }, log: { type: 'string' }, dry: { type: 'boolean' } } });
+  if (!values.plan || !values.log) throw new Error('Usage: --plan <plan.json> --log <log.json> [--dry]');
+  const plan = JSON.parse(fs.readFileSync(values.plan, 'utf8'));
+  const log = fs.existsSync(values.log) ? JSON.parse(fs.readFileSync(values.log, 'utf8')) : {};
+  const ctx = bootstrap();
+  const summary = {};
+  for (const item of plan) {
+    const previous = log[item.key] || {};
+    let result;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      result = await runItem(ctx, item, previous, values.dry);
+      // eslint-disable-next-line no-await-in-loop
+      if (!values.dry && result.cardId) result.note = await appendNote(ctx, result.cardId, item.note);
+    } catch (error) {
+      result = { action: 'error', error: `${error.code || ''} ${error.message}`.trim() };
+    }
+    summary[result.action] = (summary[result.action] || 0) + 1;
+    if (!values.dry) {
+      log[item.key] = { ...previous, ...result, overlayCreated: previous.overlayCreated || result.overlayCreated || result.action === 'overlay-extend', at: Date.now() };
+      fs.writeFileSync(values.log, JSON.stringify(log, null, 2));
+    }
+    if (result.action === 'error') console.log(item.key, result.error);
+  }
+  console.log(values.dry ? 'DRY' : 'WRITE', JSON.stringify(summary));
+};
+
+if (require.main === module) {
+  main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
+}
+
+module.exports = { orderTelegram, missingValues, extendOverlayChanges, isTelegramMessageLink, telegramIdLabel };

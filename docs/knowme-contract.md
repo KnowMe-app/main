@@ -2846,8 +2846,8 @@ Flow, `fetchNbuUahExchangeRatesByDate`). Оригінал показується
 `contactMethods`: http(s), mailto, tel, sms, tg, viber, whatsapp): значення
 пише людина, а доповнення — будь-який редактор, тож `javascript:`/`data:` дає
 порожню адресу, і контакт показується текстом.
-QA: інспектор, `/?userId=<картка з оверлеєм>`, 390 і 1280 px; локальний `npm start`
-запускати з `REACT_APP_PROFILE_PROPOSAL_STORAGE=unified`, як у збірці деплою, інакше
+QA: інспектор, `/?userId=<картка з оверлеєм>`, 390 і 1280 px; локально — `npm run
+start:unified` (`REACT_APP_PROFILE_PROPOSAL_STORAGE=unified`, як у збірці деплою), інакше
 клієнт читає legacy `multiData/edits` і форма логує `Permission denied`.
 **Фото, дочитані верхнім блоком, — не правка** (23.11, `utils/profilePhotoHydration`):
 картка з адреси стартує з `{ userId }`, і фото зі Storage часто приходять раніше за

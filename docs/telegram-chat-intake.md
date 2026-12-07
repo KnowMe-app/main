@@ -217,6 +217,31 @@ myComment: |
 
 ## Phase 2 — write to KnowMe
 
+### Runner (`npm run intake:proposals`)
+
+`scripts/proposalIntake.cjs` writes a prepared plan as the **inspector's
+proposals** with the app's own code (`profileProposalService`,
+`buildEditorProposal`) in unified storage, through firebase-admin with
+`databaseAuthVariableOverride` so database rules apply as for the inspector.
+Do not rebuild this by hand in a new chat.
+
+    npm run intake:proposals -- --plan <plan.json> --log <log.json> --dry
+    npm run intake:proposals -- --plan <plan.json> --log <log.json>
+
+- Plan item: `{ key, cardId?, changes, note? }`. With `cardId` — a proposal to
+  the card; without — a new draft (the log remembers its id, so a rerun
+  extends the same draft).
+- Reruns only **add** missing values. A field that is gone from the
+  inspector's existing proposal was settled by an admin and is never
+  re-proposed (`skipped` in the result); a proposal the log created that has
+  since disappeared is reported as `overlay-settled-by-admin`.
+- `telegram` is ordered by `orderTelegram`: message links first,
+  `tg://user?id=N` stored as `idN`, no duplicates.
+- `note` is appended once to the inspector's note on the card.
+- Plan and log contain personal data: keep them outside the repository.
+- Local QA of the result: `npm run start:unified`, login via
+  `scripts/qa-login.mjs`.
+
 Claude Code session on `knowme-app/main`, attach the YAML: "Import
 telegram_intake.yaml per docs/telegram-chat-intake.md".
 
