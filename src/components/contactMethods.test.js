@@ -6,6 +6,15 @@ import {
 } from './contactMethods';
 
 describe('contactMethods', () => {
+  it('builds a Telegram app link from an id<number> label, not a phone link', () => {
+    expect(CONTACT_LINK_BUILDERS.telegram('id928529981')).toBe('tg://user?id=928529981');
+    expect(getContactEntries({ telegram: 'id928529981' }))
+      .toEqual([expect.objectContaining({ key: 'telegram', href: 'tg://user?id=928529981' })]);
+    // Мітка першою версією, нік останньою: показується нік.
+    expect(getContactEntries({ telegram: ['id928529981', 'Anna_FlyArt'] }))
+      .toEqual([expect.objectContaining({ value: 'Anna_FlyArt', href: 'https://t.me/Anna_FlyArt' })]);
+  });
+
   it('filters internal УК СМ telegram values', () => {
     expect(getContactEntries({ telegram: ['УК СМ internal', '@public'] }))
       .toEqual(expect.arrayContaining([expect.objectContaining({ key: 'telegram', value: '@public' })]));
