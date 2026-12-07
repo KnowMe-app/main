@@ -57,10 +57,11 @@ const missingValues = (wanted, ...present) => {
 };
 
 /**
- * Допис у наявний оверлей інспектора: лише нові значення полів, які в ньому
- * ще є (решту адмін уже прийняв чи відхилив — їх не повертаємо). Значення,
- * які раннер колись уже пропонував (`proposedBefore`, з логу), теж не
- * повертаємо: їх відсутність в оверлеї означає окреме рішення адміна.
+ * Допис у наявний оверлей інспектора: лише нові значення. Значення, які
+ * інспектор колись уже пропонував (`proposedBefore`: лог + історія картки),
+ * не повертаємо: їх відсутність в оверлеї означає рішення адміна. Поле, якого
+ * в оверлеї немає, але значення в ньому нові (нова партія), повертається у
+ * `fresh` — раннер будує для нього зміну так само, як для нового оверлея.
  * Скалярну заміну `{from, to}` не чіпаємо й явно звітуємо в `pending`,
  * щоб нове значення не зникло мовчки.
  */
@@ -70,9 +71,16 @@ const extendOverlayChanges = (currentChanges, wanted, card, proposedBefore = {})
   const skipped = [];
   const pending = [];
   const proposed = {};
+  const fresh = {};
   Object.entries(wanted).forEach(([field, value]) => {
     const change = currentChanges[field];
-    if (!change) { skipped.push(field); return; }
+    if (!change) {
+      // Поля немає в оверлеї: або адмін його розібрав (значення пропонувались
+      // раніше — не повертаємо), або це нові дані партії — їх додаємо.
+      const extra = missingValues(value, card?.[field], proposedBefore[field]);
+      if (extra.length) fresh[field] = extra; else skipped.push(field);
+      return;
+    }
     if (!Array.isArray(change.added)) {
       if (missingValues(value, change.to, card?.[field], proposedBefore[field]).length) pending.push(field);
       return;
@@ -85,7 +93,24 @@ const extendOverlayChanges = (currentChanges, wanted, card, proposedBefore = {})
     added[field] = extra.length;
     proposed[field] = [...proposed[field], ...extra];
   });
-  return { changes: next, added, skipped, pending, proposed };
+  return { changes: next, added, skipped, pending, proposed, fresh };
+};
+
+/** Значення поля для buildEditorProposal: картка + нові, telegram — лінки першими. */
+const editsFor = (card, wanted) => Object.fromEntries(Object.entries(wanted).map(([field, values]) => [
+  field,
+  field === 'telegram' ? orderTelegram([...values, ...asList(card?.[field])]) : [...asList(card?.[field]), ...values],
+]));
+
+/** Значення, які інспектор уже пропонував картці, з журналу історії. */
+const proposedFromHistory = (entries, uid) => {
+  const out = {};
+  Object.values(entries || {}).forEach(entry => {
+    if ((entry?.actorUid ?? entry?.editorUserId) !== uid || !entry.fieldName) return;
+    const change = entry.change || {};
+    out[entry.fieldName] = [...new Set([...asList(out[entry.fieldName]), ...asList(change.added), ...asList(change.to)].map(String))];
+  });
+  return out;
 };
 
 const mergeProposed = (before = {}, now = {}) => {
@@ -153,6 +178,7 @@ const bootstrap = () => {
     service: src('utils/profileProposalRepository').profileProposalService,
     buildEditorProposal: src('utils/profileProposalEditor').buildEditorProposal,
     reserveProfileCardId: src('utils/profileMutations').reserveProfileCardId,
+    updateHistoryPath: src('utils/profileProposalStoragePaths').UNIFIED_PROFILE_PROPOSAL_PATHS.updateHistory,
   };
 };
 
@@ -205,26 +231,35 @@ const runItem = async (ctx, item, logEntry, dry) => {
   const card = await fetchUserById(cardId, { includePhotos: false });
   if (!card) throw new Error('card not readable');
   const locator = { operation: 'update', cardId, createdBy: INSPECTOR_UID };
+  const history = (await ctx.adminDbModule.get(ctx.adminDbModule.ref(ctx.db, `${ctx.updateHistoryPath}/${cardId}`))).val();
+  const before = mergeProposed(proposedFromHistory(history, INSPECTOR_UID), logEntry?.proposed);
   const current = await service.getDraft(locator);
   if (current) {
-    const { changes: next, added, skipped, pending, proposed } = extendOverlayChanges(
-      current.changes || {}, changes, card, logEntry?.proposed,
+    const { changes: next, added, skipped, pending, proposed, fresh } = extendOverlayChanges(
+      current.changes || {}, changes, card, before,
     );
+    if (Object.keys(fresh).length) {
+      const built = buildEditorProposal({ locator, expected: null, base: card, visible: card, rawBase: card }, editsFor(card, fresh));
+      Object.keys(fresh).forEach(field => {
+        if (!built?.changes?.[field]) return;
+        next[field] = built.changes[field];
+        added[field] = fresh[field].length;
+        proposed[field] = fresh[field];
+      });
+    }
     if (Object.keys(added).length && !dry) await service.saveDraft({ ...current, changes: next }, { expected: current });
     return { action: 'overlay-extend', cardId, added, skipped, pending, proposed };
   }
-  if (logEntry?.overlayCreated) {
-    // Наш оверлей уже був і зник — адмін його розібрав. Нового не пропонуємо.
-    return { action: 'overlay-settled-by-admin', cardId, skipped: Object.keys(changes) };
-  }
   const wanted = Object.fromEntries(Object.entries(changes)
-    .map(([field, value]) => [field, missingValues(value, card[field])])
+    .map(([field, value]) => [field, missingValues(value, card[field], before[field])])
     .filter(([, values]) => values.length));
-  if (!Object.keys(wanted).length) return { action: 'card-has-all', cardId };
-  const edits = Object.fromEntries(Object.entries(wanted).map(([field, values]) => [
-    field,
-    field === 'telegram' ? orderTelegram([...values, ...asList(card.telegram)]) : [...asList(card[field]), ...values],
-  ]));
+  // Оверлей зник (адмін розібрав) — новий лише з тим, чого ще не пропонували.
+  if (!Object.keys(wanted).length) {
+    return logEntry?.overlayCreated || Object.keys(before).length
+      ? { action: 'overlay-settled-by-admin', cardId, skipped: Object.keys(changes) }
+      : { action: 'card-has-all', cardId };
+  }
+  const edits = editsFor(card, wanted);
   if (dry) return { action: 'overlay-new', cardId, fields: Object.keys(edits) };
   const proposal = buildEditorProposal({ locator, expected: null, base: card, visible: card, rawBase: card }, edits);
   if (!proposal) return { action: 'card-has-all', cardId };
@@ -271,6 +306,10 @@ const main = async () => {
       fs.writeFileSync(values.log, JSON.stringify(log, null, 2));
     }
     if (result.action === 'error') console.log(item.key, result.error);
+    else if (values.dry) {
+      const { action, cardId: id, added: add, fields, skipped, pending } = result;
+      console.log(item.key, action, id || '', JSON.stringify({ add: add || fields, skipped, pending }));
+    }
   }
   console.log(values.dry ? 'DRY' : 'WRITE', JSON.stringify(summary));
 };
@@ -279,4 +318,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { orderTelegram, missingValues, extendOverlayChanges, mergeProposed, isTelegramMessageLink, telegramIdLabel };
+module.exports = { orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

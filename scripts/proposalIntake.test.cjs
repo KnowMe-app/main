@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { orderTelegram, missingValues, extendOverlayChanges, mergeProposed } = require('./proposalIntake.cjs');
+const { orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory } = require('./proposalIntake.cjs');
 
 test('telegram: лінки першими, tg://user → idN, без дублів', () => {
   assert.deepEqual(
@@ -18,7 +18,7 @@ test('допис у наявний оверлей не повертає розі
   const { changes, added, skipped } = extendOverlayChanges(current, {
     telegram: ['https://t.me/c/1/2', 'id5'],
     blood: ['+'],
-  }, { telegram: 'УК СМ Оля' });
+  }, { telegram: 'УК СМ Оля' }, { blood: ['+'] });
   assert.deepEqual(changes.telegram.added, ['https://t.me/c/1/2', 'id5']);
   assert.equal(changes.blood, undefined);
   assert.deepEqual(changes.ownKids, current.ownKids);
@@ -40,4 +40,22 @@ test('скалярна заміна лишається, нове значенн�
   assert.deepEqual(changes.city, current.city);
   assert.deepEqual(added, {});
   assert.deepEqual(pending, ['city']);
+});
+
+test('нове поле з нової партії додається, навіть якщо його немає в оверлеї', () => {
+  const current = { telegram: { added: ['id5'] } };
+  const { changes, fresh, skipped } = extendOverlayChanges(current, {
+    city: 'Київ', region: 'Київська', ownKids: '2',
+  }, { ownKids: '2' }, { region: ['Київська'] });
+  assert.deepEqual(fresh, { city: ['Київ'] });
+  assert.deepEqual(skipped, ['region', 'ownKids']);
+  assert.equal(changes.city, undefined);
+});
+
+test('proposedFromHistory — лише значення інспектора', () => {
+  assert.deepEqual(proposedFromHistory({
+    a: { actorUid: 'i', fieldName: 'telegram', change: { added: ['id1', 'L'] } },
+    b: { editorUserId: 'i', fieldName: 'birth', change: { from: 'x', to: '1990-01-01' } },
+    c: { actorUid: 'admin', fieldName: 'city', change: { added: ['Київ'] } },
+  }, 'i'), { telegram: ['id1', 'L'], birth: ['1990-01-01'] });
 });
