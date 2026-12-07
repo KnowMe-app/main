@@ -33,7 +33,7 @@ import { compactDateButtonStyle } from './compactDateRowStyles';
 import { utilCalculateAge } from './utilCalculateAge';
 import { fieldBirth } from './fieldBirth';
 import { fieldBlood } from './fieldBlood';
-import { fieldMaritalStatus } from './fieldMaritalStatus';
+import { fieldMaritalStatus, formatMaritalStatus } from './fieldMaritalStatus';
 import { fieldIMT } from './fieldIMT';
 import { formatValueVersions } from './valueVersions';
 import { normalizeDisplayValue } from '../profileLayoutConfig';
@@ -266,23 +266,38 @@ const compactReactionButtonStyle = {
   boxShadow: '0 2px 5px rgba(17, 24, 39, 0.18)',
 };
 
-const addedOverlayEntryStyle = {
-  color: '#2e7d32',
-  fontSize: '12px',
-  lineHeight: 1.2,
-};
-
-const deletedOverlayEntryStyle = {
-  ...addedOverlayEntryStyle,
-  color: '#e53935',
-};
-
 const identityMetaStyle = {
   whiteSpace: 'pre-wrap',
   display: 'flex',
   alignItems: 'center',
   gap: '2px',
   flexWrap: 'wrap',
+};
+
+// Доповнення редакторів стоять у тих самих рядках і в тому самому форматі,
+// що й значення картки (дата крапками з віком, «Rh+», «пологи», іконка
+// контакту) — відрізняє їх лише колір тексту. Світлі відтінки, бо тло блоку
+// завжди кольорове (`needsOwnSurface`): жовтий — пропозиція іншого
+// користувача (її адмін приймає у формі картки), мʼятний — власна.
+const OVERLAY_TEXT_COLOR = Object.freeze({
+  foreign: '#ffe27a',
+  own: '#a6f7c8',
+  deleted: '#ffb4b4',
+});
+
+export const isForeignOverlayEntry = (entry, viewerUid = '') => (
+  Boolean(entry?.editorUserId) && entry.editorUserId !== viewerUid
+);
+
+export const getOverlayEntryStyle = (entry, viewerUid = '') => {
+  const isForeign = isForeignOverlayEntry(entry, viewerUid);
+  if (entry?.isDeleted) {
+    return {
+      color: isForeign ? OVERLAY_TEXT_COLOR.deleted : OVERLAY_TEXT_COLOR.own,
+      textDecoration: 'line-through',
+    };
+  }
+  return { color: isForeign ? OVERLAY_TEXT_COLOR.foreign : OVERLAY_TEXT_COLOR.own };
 };
 
 const cardHeaderStyle = {
@@ -770,6 +785,36 @@ const renderIdentityMeta = data => {
   if (weight) parts.push(`${weight}-`);
   if (weight && height) parts.push(fieldIMT(data.weight, data.height));
   return parts.map((part, index) => <React.Fragment key={index}>{part}</React.Fragment>);
+};
+
+const OVERLAY_CONTACT_FIELDS = Object.freeze([
+  'phone', 'phone2', 'phone3', 'telegram', 'email', 'facebook', 'instagram', 'ameblo',
+  'tiktok', 'linkedin', 'youtube', 'twitter', 'line', 'otherLink', 'vk',
+]);
+const OVERLAY_CONTACT_LINK_FIELD = Object.freeze({ phone2: 'phone', phone3: 'phone' });
+
+/** Значення доповнення у форматі, яким блок показує саме це поле картки. */
+export const formatOverlayEntryValue = entry => {
+  const value = entry?.value;
+  if (value === null || value === undefined || value === '') return null;
+  switch (entry.fieldName) {
+    case 'birth': return <>{formatDateToDisplay(value)} {fieldBirth(value)}</>;
+    // Не `fieldBlood`: його чорний на жовтому перебив би колір пропозиції, і
+    // неприйнята група крові виглядала б як підтверджена.
+    case 'blood': return `РК ${value}`;
+    case 'maritalStatus': return formatMaritalStatus(value) || String(value);
+    case 'region': return normalizeRegion(value) || String(value);
+    case 'lastDelivery': return `${formatDateToDisplay(value)} пологи`;
+    case 'ownKids': return `всього ${value}`;
+    case 'csection': return `кс ${value}`;
+    default: break;
+  }
+  if (OVERLAY_CONTACT_FIELDS.includes(entry.fieldName)) {
+    const contactKey = OVERLAY_CONTACT_LINK_FIELD[entry.fieldName] || entry.fieldName;
+    const rendered = fieldContacts({ [contactKey]: value });
+    if (Array.isArray(rendered) && rendered.some(Boolean)) return rendered;
+  }
+  return String(value);
 };
 
 const getParentBackground = element => {
@@ -1449,6 +1494,21 @@ export const TopBlock = ({
     return { ...userData, cycleStatus: getEffectiveCycleStatus(userData) };
   }, [userData]);
   const localMultiDataComments = extractMultiDataComments(cardData);
+  // Адмін бачить нотатки тих, хто пропонує дані цієї картки: автора чернетки
+  // й авторів доповнень. Інакше їхнє пояснення («звідки ця дата, що
+  // перевірити») лишалося видно лише їм самим — список доступу
+  // (`multiDataAccessUserIds`) про них нічого не знає. Показуються ці нотатки
+  // тим самим рядком «чужої нотатки», окремо від власної нотатки адміна.
+  const proposalContributorIdsKey = React.useMemo(() => {
+    if (!isAdmin || !cardData) return '';
+    const ids = new Set();
+    const creator = getDraftRecordCreator(cardData);
+    if (creator) ids.add(creator);
+    Object.values(overlayFieldAdditions || {}).forEach(entries => {
+      (entries || []).forEach(entry => { if (entry?.editorUserId) ids.add(String(entry.editorUserId)); });
+    });
+    return [...ids].sort().join(',');
+  }, [isAdmin, cardData, overlayFieldAdditions]);
   const multiDataComments = React.useMemo(() => {
     const fromLocal = localMultiDataComments.map(item => ({
       ...item,
@@ -1498,12 +1558,17 @@ export const TopBlock = ({
 
   React.useEffect(() => {
     // Компонент може бути перевикористаний для іншої картки: старі рядки не
-    // мають лишатися клікабельними, поки новий запит ще в дорозі.
-    setBackendMultiComments([]);
+    // мають лишатися клікабельними, поки новий запит ще в дорозі. Скидання
+    // відгуків — лише на зміну картки: доповнення приїжджають пізніше й
+    // перезапускають лише читання нотаток нижче, а відгуки наново не читаються.
     setPublicComments([]);
     setPublicCommentsFailed(false);
     setPublicCommentsLoading(false);
     publicCommentsRequestRef.current += 1;
+  }, [cardData?.userId]);
+
+  React.useEffect(() => {
+    setBackendMultiComments([]);
     if (!cardData?.userId) {
       return;
     }
@@ -1514,8 +1579,11 @@ export const TopBlock = ({
       // Власну нотатку читає й показує `FieldComment` під цим блоком, а тут
       // її однаково відкидає `otherAdminsComments` — тож питати її вдруге
       // означало зайвий запит на кожну картку списку.
-      const ownerIds = resolveMatchingMultiDataOwnerIds({ viewerId, profile: viewerProfile })
-        .filter(ownerId => ownerId !== viewerId);
+      const contributorIds = proposalContributorIdsKey ? proposalContributorIdsKey.split(',') : [];
+      const ownerIds = [...new Set([
+        ...resolveMatchingMultiDataOwnerIds({ viewerId, profile: viewerProfile }),
+        ...contributorIds,
+      ])].filter(ownerId => ownerId && ownerId !== viewerId);
       if (!ownerIds.length) return;
       const allByCard = await fetchAllCommentsByCardId(cardData.userId, ownerIds);
       if (!isMounted) return;
@@ -1525,7 +1593,7 @@ export const TopBlock = ({
     return () => {
       isMounted = false;
     };
-  }, [cardData?.userId]);
+  }, [cardData?.userId, proposalContributorIdsKey]);
 
   // Відгуки приїжджають разом із карткою, а не на окремий дотик: блок картки —
   // робоче місце адміністраторки, і «що про цю людину вже написали» вона мусить
@@ -1643,22 +1711,32 @@ export const TopBlock = ({
     }
   };
 
-  const renderOverlayEntries = fieldNames => {
+  const overlayViewerUid = auth.currentUser?.uid || '';
+  // Факти-доповнення для рядків блоку: той самий `factChipStyle`, що й у
+  // значень картки, інший лише колір (`getOverlayEntryStyle`).
+  const getOverlayFacts = fieldNames => {
     const normalizedFieldNames = Array.isArray(fieldNames) ? fieldNames : [fieldNames];
-    const entries = normalizedFieldNames.flatMap(fieldName =>
-      (overlayFieldAdditions?.[fieldName] || []).map(entry => ({ ...entry, fieldName }))
-    );
-
-    if (!entries.length) return null;
-
-    return entries.map((entry, idx) => (
-      <div
-        key={`${entry.fieldName}-${entry.editorUserId || 'unknown'}-${entry.value}-${idx}`}
-        style={entry.isDeleted ? deletedOverlayEntryStyle : addedOverlayEntryStyle}
-      >
-        <strong>{entry.fieldName}:</strong> {entry.value}
-      </div>
-    ));
+    return normalizedFieldNames
+      .flatMap(fieldName => (overlayFieldAdditions?.[fieldName] || []).map(entry => ({ ...entry, fieldName })))
+      .map((entry, idx) => {
+        const content = formatOverlayEntryValue(entry);
+        if (!content) return null;
+        const isForeign = isForeignOverlayEntry(entry, overlayViewerUid);
+        return (
+          <span
+            key={`overlay-${entry.fieldName}-${entry.editorUserId || 'unknown'}-${String(entry.value)}-${idx}`}
+            style={{ ...factChipStyle, ...getOverlayEntryStyle(entry, overlayViewerUid) }}
+            data-overlay-entry={isForeign ? 'foreign' : 'own'}
+            data-overlay-field={entry.fieldName}
+            title={isForeign
+              ? `${entry.fieldName}: пропозиція іншого користувача — прийміть або відхиліть у формі картки`
+              : `${entry.fieldName}: ваша пропозиція`}
+          >
+            {content}
+          </span>
+        );
+      })
+      .filter(Boolean);
   };
 
   const submitOptions = { onSubmitHistorySnapshot };
@@ -1892,6 +1970,8 @@ export const TopBlock = ({
   const cardRole = cardData.role || cardData.userRole;
   const displayRole = cardRole || 'role';
   const identityMeta = renderIdentityMeta(cardData);
+  const overlayIdentityFacts = getOverlayFacts(['birth', 'maritalStatus', 'blood', 'height', 'weight']);
+  const overlayDeliveryFacts = getOverlayFacts(['lastDelivery', 'ownKids', 'csection', 'region']);
   const updateContext = {
     mode: isFromListOfUsers ? 'list' : 'single',
     userId: cardData.userId,
@@ -2218,7 +2298,10 @@ export const TopBlock = ({
                 {fieldRole({ userData: cardData, setUsers, setState, submitOptions, updateContext })}
               </div>
             )}
-            {renderOverlayEntries(['surname', 'name', 'fathersname'])}
+            {(() => {
+              const nameFacts = getOverlayFacts(['surname', 'name', 'fathersname']);
+              return nameFacts.length ? <div style={bioRowStyle}>{nameFacts}</div> : null;
+            })()}
             <div style={cardIdRowStyle}>
               {cardData.lastAction && <span>{formatDateToDisplay(normalizeLastAction(cardData.lastAction))}</span>}
               {cardData.lastAction && cardData.userId && <span>·</span>}
@@ -2320,23 +2403,22 @@ export const TopBlock = ({
             identityMeta.length > 0 && (
               <div key="identity" style={{ ...factChipStyle, ...identityMetaStyle }}>{identityMeta}</div>
             ),
+            ...overlayIdentityFacts,
           ])}
         </div>
-        {(deliveryInfo || region) && (
+        {(deliveryInfo || region || overlayDeliveryFacts.length > 0) && (
           <div style={bioRowStyle}>
             {joinBioFacts([
               deliveryInfo && <div key="delivery" style={factChipStyle}>{deliveryInfo}</div>,
               region && <div key="region" style={factChipStyle}>{region}</div>,
+              ...overlayDeliveryFacts,
             ])}
           </div>
         )}
-        {renderOverlayEntries(['birth', 'maritalStatus', 'blood', 'height', 'weight'])}
-        {renderOverlayEntries(['lastDelivery', 'ownKids'])}
-        {renderOverlayEntries('region')}
       </div>
       <div style={contactsSectionStyle}>
         {fieldContacts(cardData)}
-        {renderOverlayEntries(['phone', 'phone2', 'phone3', 'telegram', 'email', 'facebook', 'instagram', 'ameblo', 'tiktok', 'linkedin', 'youtube', 'twitter', 'line', 'otherLink', 'vk'])}
+        {getOverlayFacts(OVERLAY_CONTACT_FIELDS)}
       </div>
       <div style={commentsSectionStyle}>
         {fieldWriter({ userData: cardData, setUsers, setState, submitOptions, updateContext })}

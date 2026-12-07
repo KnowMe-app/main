@@ -523,6 +523,10 @@ const LONG_PRESS_MS = 600;
 // завантажувачами — тепер це запити «Списку» (`utils/cardListQuery`).
 const OVERLAY_REVIEW_FILTER = 'OVERLAY_REVIEW';
 
+// Один і той самий порожній обʼєкт: новий `{}` на кожен рендер змушував би
+// `TopBlock` вважати доповнення зміненими.
+const EMPTY_TOP_BLOCK_OVERLAY = Object.freeze({});
+
 // Роботи індексації, згруповані за тим, **що вони роблять**, а не за тим, коли
 // їх дописали. Локальні читають вибрані JSON-файли й лишають результат у
 // браузері; бекендні переписують вузол на всю колекцію, і саме тому стоять
@@ -1193,6 +1197,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const [isExcelImporting, setIsExcelImporting] = useState(false);
   const [downloadSizeToastsEnabled, setDownloadSizeToastsEnabled] = useState(() => getBackendDownloadToastsEnabled());
   const [extendedMode, setExtendedMode] = useState(readBackendLinksEnabled);
+  // Пропозиції редакторів до відкритої картки — їх читає `ProfileForm`, а
+  // верхній блок показує ті самі значення поруч із даними анкети.
+  const [topBlockOverlay, setTopBlockOverlay] = useState({ cardId: '', fields: EMPTY_TOP_BLOCK_OVERLAY });
   const excelImportInputRef = useRef(null);
   const [showSearchKeyIndexPanel, setShowSearchKeyIndexPanel] = useState(false);
   const [showLocalIndexModal, setShowLocalIndexModal] = useState(false);
@@ -5897,7 +5904,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                     </svg>
                   ),
                 }}
-                overlayFieldAdditions={{}}
+                overlayFieldAdditions={topBlockOverlay.cardId && topBlockOverlay.cardId === state?.userId
+                  ? topBlockOverlay.fields
+                  : EMPTY_TOP_BLOCK_OVERLAY}
                 onSubmitHistorySnapshot={handleTopBlockSubmitHistorySnapshot}
                 stimulationScheduleToggle={shouldShowSchedule
                   ? {
@@ -5977,6 +5986,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               dataSource={profileSource}
               isAdmin={isAdmin}
               extendedMode={extendedMode}
+              onOverlayEntriesChange={setTopBlockOverlay}
             />
           </>
         ) : (
