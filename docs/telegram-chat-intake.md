@@ -231,12 +231,19 @@ Do not rebuild this by hand in a new chat.
 - Plan item: `{ key, cardId?, changes, note? }`. With `cardId` — a proposal to
   the card; without — a new draft (the log remembers its id, so a rerun
   extends the same draft).
-- Reruns only **add** missing values. A field that is gone from the
-  inspector's existing proposal was settled by an admin and is never
-  re-proposed (`skipped` in the result); a proposal the log created that has
-  since disappeared is reported as `overlay-settled-by-admin`.
-- The log keeps every value the runner proposed per field (`proposed`); a
-  value the admin rejected individually is never proposed again. A pending
+- Reruns and later batches only **add** values that are neither on the card
+  nor proposed by the inspector before. "Proposed before" is the log's
+  `proposed` plus the card's proposal history
+  (`multiData/profileProposals/live/history/update/{cardId}`, inspector
+  entries), so it also works without the earlier batch's log. A value proposed
+  before and now absent from the proposal was settled by an admin and is never
+  re-proposed (`skipped`). A field missing from the existing proposal but
+  carrying new values from a new batch is added to it. If the whole proposal
+  is gone, a new one is created only with such new values; if none are left,
+  the result is `overlay-settled-by-admin`.
+- Facts already on the card are not repeated, neither in the proposal nor in
+  the note. Weak facts (guesses) go only to the note, each with the original
+  phrase it came from and «перевірити». A pending
   scalar replacement (`{from, to}`) is left untouched and reported in
   `pending` for manual review.
 - A failed note write is logged as `noteError` without losing the card id.
