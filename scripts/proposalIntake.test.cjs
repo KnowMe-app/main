@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory } = require('./proposalIntake.cjs');
+const { capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory } = require('./proposalIntake.cjs');
 
 test('telegram: лінки першими, tg://user → idN, без дублів', () => {
   assert.deepEqual(
@@ -70,4 +70,26 @@ test('нове поле в наявному оверлеї зберігає св
   assert.deepEqual(changes.city, { added: ['Київ'] });
   assert.deepEqual(originalValues, { telegram: { present: true, value: 'Оля' }, city: { present: false } });
   assert.deepEqual(added, { city: 1 });
+});
+
+const links = (from, count) => Array.from({ length: count }, (_, index) => `https://t.me/c/1/${from + index}`);
+
+test('capTelegramLinks — не більше 10 лінків, решта значень без ліміту', () => {
+  const { values, dropped } = capTelegramLinks([...links(100, 3), 'id5', '@nick'], links(1, 8));
+  assert.deepEqual(values, [...links(100, 2), 'id5', '@nick']);
+  assert.equal(dropped, 1);
+  assert.deepEqual(capTelegramLinks([...links(100, 2), 'id5'], links(1, 12)), { values: ['id5'], dropped: 2 });
+  assert.deepEqual(capTelegramLinks(links(1, 2), links(1, 12)).dropped, 0);
+});
+
+test('extendOverlayChanges рахує лінки картки й оверлея разом', () => {
+  const current = { telegram: { added: links(1, 4) } };
+  const { changes, added, linksDropped } = extendOverlayChanges(current, { telegram: [...links(50, 3), 'id7'] }, { telegram: links(20, 5) });
+  assert.equal(added.telegram, 2);
+  assert.equal(linksDropped, 2);
+  assert.equal(changes.telegram.added.filter(value => value.includes('t.me/c/')).length, 5);
+  const fresh = extendOverlayChanges({}, { telegram: links(50, 3) }, { telegram: links(20, 10) });
+  assert.deepEqual(fresh.fresh, {});
+  assert.deepEqual(fresh.skipped, []);
+  assert.equal(fresh.linksDropped, 3);
 });
