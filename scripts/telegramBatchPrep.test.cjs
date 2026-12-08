@@ -4,6 +4,7 @@ const {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
+  hasContact, lineFlags, contactText, nameLetters, estimateDue,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -148,4 +149,54 @@ test('compactDecisions і notesBlocks економлять вивід', () => {
   assert.equal(compactDecisions([]), '—');
   const text = '== AA1 (card)\n- коротко\n\n== AA2 (card)\n- ' + 'x'.repeat(10);
   assert.equal(notesBlocks(text, ['AA2'], 5), '== AA…\n- xxx…');
+});
+
+test('decideTarget: чернетка за точним id важливіша за картку лише за іменем', () => {
+  const hits = [{ kind: 'name', value: 'Оля', ids: ['AA9'] }, { kind: 'id', value: 'id1', ids: ['-D1'] }];
+  assert.deepEqual(decideTarget(hits, { AA9: 'card', '-D1': 'draft' }),
+    { action: 'draft-extend', draftId: '-D1', by: 'exact', nameCandidates: ['AA9'] });
+});
+
+test('decideTarget: імʼя з 1–2 літер — не ідентифікація, нова чернетка', () => {
+  const decision = decideTarget([{ kind: 'name', value: 'S', ids: ['AA9'] }, { kind: 'id', value: 'id1', ids: [] }], { AA9: 'card' });
+  assert.equal(decision.action, 'new');
+  assert.deepEqual(decision.nameCandidates, ['AA9']);
+  assert.equal(nameLetters('УК СМ Оля @olya_test'), 3);
+  assert.equal(nameLetters('🌹 S 🥰'), 1);
+  assert.equal(decideTarget([{ kind: 'name', value: 'УК СМ Оля', ids: ['AA2'] }], { AA2: 'card' }).action, 'overlay');
+});
+
+test('контакти не губляться: контакт-картка, @нік і телефон у грі', () => {
+  const bot = minute => ({ id: 100 + minute, type: 'message', date: `2023-05-11T20:${String(minute).padStart(2, '0')}:00`, text: 'слово', from: 'Крокодил 3 🐊', from_id: 'user1232884816' });
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    bot(10), bot(15), bot(20),
+    { id: 1, type: 'message', date: '2023-05-11T20:12:00', text: 'пиши @test_curator', from: 'Оля', from_id: 'user111' },
+    { id: 2, type: 'message', date: '2023-05-11T21:00:00', text: '', contact_information: { first_name: 'Куратор', phone_number: '+380000000000' }, from: 'Оля', from_id: 'user111' },
+    { id: 3, type: 'message', date: '2023-05-11T21:01:00', text: '@abcd', from: 'Оля', from_id: 'user111' },
+  ] }] });
+  assert.deepEqual(flat.lines.map(line => line.msg), [1, 2, 3]);
+  assert.equal(flat.lines[1].text, '[контакт: Куратор, +380000000000]');
+  assert.equal(contactText({}), '');
+  const posted = flattenExport({ chats: [{ id: -1001, messages: [
+    { id: 5, type: 'message', date: '2023-05-11T21:02:00', text: 'Агенція шукає СМ, тел. 0991234567', from: 'Чат', from_id: 'channel1' },
+    { id: 6, type: 'message', date: '2023-05-11T21:03:00', text: 'Анонімне питання без контактів', from: 'Чат', from_id: 'channel1' },
+  ] }] });
+  assert.deepEqual(posted.groupLines.map(line => line.msg), [5]);
+  assert.match(groupBySender(posted), /## група \(без відправника\)[^\n]*\n5 2023-05-11T21:02 Агенція шукає СМ, тел\. 0991234567 ⚑контакт/);
+  assert.equal(hasContact('мій номер 0991234567'), true);
+  assert.equal(hasContact('Я з Полтави'), false);
+});
+
+test('lineFlags: вагітність, діти, контакт', () => {
+  assert.deepEqual(lineFlags('В мене 18 тиж., ХГЧ ок'), ['⚑вагітність']);
+  assert.deepEqual(lineFlags('Синові 2 роки'), ['⚑діти']);
+  assert.deepEqual(lineFlags('Погода гарна'), []);
+});
+
+test('estimateDue: 40 тиж. від терміну на дату або від переносу', () => {
+  assert.equal(estimateDue({ at: '2023-10-05', weeks: 18 }), '2024-03-07');
+  assert.equal(estimateDue({ at: '2023-10-05', weeks: 18, days: 3 }), '2024-03-04');
+  assert.equal(estimateDue({ transfer: '2023-09-21' }), '2024-06-08');
+  assert.equal(estimateDue({ transfer: '2023-09-21', embryoDay: 3 }), '2024-06-10');
+  assert.equal(estimateDue({ at: '2023-10-05' }), '');
 });
