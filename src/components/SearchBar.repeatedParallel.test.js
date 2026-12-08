@@ -143,4 +143,40 @@ describe('список id у пошуку', () => {
     expect(searchFunc.mock.calls.length).toBeGreaterThan(firstRunCalls);
     await cleanup();
   });
+
+  it('збій одного значення не пускає решту відповідей на екран поштучно', async () => {
+    const pending = [];
+    const searchFunc = jest.fn(params => new Promise((resolve, reject) => {
+      pending.push({ params, resolve, reject });
+    }));
+    const props = {
+      setSearch: jest.fn(),
+      setUsers: jest.fn(),
+      setState: jest.fn(),
+      setUserNotFound: jest.fn(),
+      searchFunc,
+      searchOptions: { searchIdPrefixScan: true },
+    };
+    const { container, root, cleanup } = mount();
+    await runSearch(root, container, props, '[id111, id222, id333]');
+    props.setUsers.mockClear();
+    props.setState.mockClear();
+
+    // eslint-disable-next-line testing-library/no-unnecessary-act
+    await act(async () => {
+      const [first, ...rest] = pending;
+      first.reject(new Error('boom'));
+      await flush();
+      rest.forEach(({ params, resolve }) => resolve(cardFor(params)));
+      await flush();
+    });
+
+    const published = [...props.setUsers.mock.calls, ...props.setState.mock.calls]
+      .map(([value]) => value)
+      .filter(value => value && typeof value === 'object' && (value.userId || Object.keys(value).length));
+    published.forEach(value => {
+      expect(value.userId).toBeUndefined();
+    });
+    await cleanup();
+  });
 });

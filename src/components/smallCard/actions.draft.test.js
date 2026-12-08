@@ -119,6 +119,17 @@ describe('швидкі поля картки списку для чернетк�
     expect(last.deletedKeys).not.toContain('phone.1');
   });
 
+  it('правка лише адресою чернетки й зміненими полями не тягне старих позначок', async () => {
+    const { userId, __profileMutationOperation, __profileMutationCreatedBy, __profileMutationRevision } = draftCard();
+    await handleSubmit({
+      userId, __profileMutationOperation, __profileMutationCreatedBy, __profileMutationRevision,
+      lastCycle: '2026-12-01',
+    }, 'overwrite');
+
+    const [{ fields }] = saveDraftProfileFields.mock.calls[0];
+    expect(Object.keys(fields).sort()).toEqual(['lastCycle', 'userId']);
+  });
+
   it('готова картка й далі пишеться у свої вузли', async () => {
     await handleSubmit({ userId: 'AB1', role: 'ed' }, 'overwrite');
     expect(saveDraftProfileFields).not.toHaveBeenCalled();

@@ -53,3 +53,21 @@ describe('памʼять пошуку за контактом', () => {
     expect(readLiveSearchMemo('k', 1000).hit).toBe(false);
   });
 });
+
+describe('які записи скидають памʼять', () => {
+  // Пошук віддає й позначки власника, тож записи всіх цих місць мусять її скидати.
+  const fs = require('fs');
+  const path = require('path');
+  const config = fs.readFileSync(path.join(__dirname, '../../components/config.js'), 'utf8');
+
+  it.each([
+    'updateDataInRealtimeDB', 'updateProfileNodesInRTDB', 'updateSearchId',
+    'removeSearchId', 'removeSpecificSearchId', 'removeCardAndSearchId',
+  ])('%s', name => {
+    expect(config).toContain(`export const ${name} = invalidatingLiveSearchMemo(async `);
+  });
+
+  it('позначки власника (зокрема перенесені з таблиці порівняння)', () => {
+    expect(config).toContain('invalidatingLiveSearchMemo(writeOwnerValue)');
+  });
+});

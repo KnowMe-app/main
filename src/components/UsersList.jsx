@@ -119,7 +119,12 @@ const UserCard = ({
             // готової анкети (так само, як у відкритій картці `AddNewProfile`).
             onPersistProfileUpdate={isDraftProfileRecord(scheduleUserData)
               ? (updates, removedKeys = []) => {
-                  const next = { ...scheduleUserData, ...updates };
+                  // Лише адреса чернетки й змінені поля: знімок картки несе
+                  // старий графік, і другий виклик з того самого жесту (нова
+                  // дата циклу після перебудови графіка) повернув би його.
+                  const draftAddress = Object.fromEntries(Object.entries(scheduleUserData)
+                    .filter(([key]) => key.startsWith('__profileMutation')));
+                  const next = { ...draftAddress, userId: scheduleUserData.userId, ...updates };
                   removedKeys.forEach(key => delete next[key]);
                   return submitCardFields(next, 'overwrite', removedKeys).catch(() => undefined);
                 }

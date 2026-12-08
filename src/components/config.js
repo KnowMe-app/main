@@ -5651,7 +5651,14 @@ const invalidateOwnerValueMap = (path, ownerId) => {
  * Один запис в одну адресу: значення лежить значенням, тож зміна позначки —
  * це запис, а не переїзд між ключами. Зняття — `null` у тій самій адресі.
  */
-const setOwnerValue = async (path, ownerId, profileId, value, { stringOnly = false } = {}) => {
+// Позначка власника (`writer`, `getInTouch`, графік) теж міняє те, що віддає
+// пошук за контактом, — памʼять такого пошуку (`utils/liveSearchMemo`)
+// скидається й на неї, зокрема на перенесення з таблиці порівняння.
+const setOwnerValue = async (path, ownerId, profileId, value, options = {}) => (
+  invalidatingLiveSearchMemo(writeOwnerValue)(path, ownerId, profileId, value, options)
+);
+
+const writeOwnerValue = async (path, ownerId, profileId, value, { stringOnly = false } = {}) => {
   const owner = String(ownerId || '').trim();
   const id = String(profileId || '').trim();
   if (!owner || !id) return false;

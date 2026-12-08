@@ -2428,22 +2428,32 @@ const SearchBar = ({
           collector.searchContexts[index] = buildRepeatedSearchContext(value);
         });
         let nextIndex = 0;
+        let failure = null;
+        // Збій одного значення зупиняє решту: нових прогонів не починаємо, а
+        // ті, що вже летять, дописують у свій кошик, поки кошики ще стоять.
+        // Інакше `Promise.all` зняв би їх одразу, і запізнілі відповіді
+        // лягали б на екран поштучно поверх повідомлення про помилку.
         const runNext = async () => {
-          while (nextIndex < repeatedValues.length && !isStaleRequest()) {
+          while (!failure && nextIndex < repeatedValues.length && !isStaleRequest()) {
             const index = nextIndex;
             nextIndex += 1;
-            // eslint-disable-next-line no-await-in-loop
-            await executeWriteData(repeatedValues[index], {
-              requestId: { base: requestId, slot: index },
-              suppressHistory: true,
-              suppressSearchExecuted: true,
-            });
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              await executeWriteData(repeatedValues[index], {
+                requestId: { base: requestId, slot: index },
+                suppressHistory: true,
+                suppressSearchExecuted: true,
+              });
+            } catch (error) {
+              failure = failure || error;
+            }
           }
         };
         await Promise.all(Array.from(
           { length: Math.min(REPEATED_SEARCH_CONCURRENCY, repeatedValues.length) },
           runNext,
         ));
+        if (failure) throw failure;
         if (isStaleRequest()) return;
 
         repeatedValues.forEach((value, index) => {
