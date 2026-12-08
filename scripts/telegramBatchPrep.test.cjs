@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
+  idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -121,4 +122,30 @@ test('telegramLinkCount — різні лінки t.me/c з картки й ов
   assert.equal(telegramLinkCount(['https://t.me/c/1/2', '@nick', 'id5'], ['https://t.me/c/1/2', 'https://t.me/c/1/3'], undefined), 2);
   assert.equal(telegramLinkCount('https://t.me/c/1/9'), 1);
   assert.equal(telegramLinkCount(undefined), 0);
+});
+
+test('decideTarget: точний ключ важливіший за сотні збігів за іменем', () => {
+  const manyNames = Array.from({ length: 40 }, (_, i) => `N${i}`);
+  const hits = [{ kind: 'name', ids: manyNames }, { kind: 'id', ids: ['-D1'] }];
+  assert.deepEqual(idsToDescribe(hits), ['-D1']);
+  assert.deepEqual(decideTarget(hits, { '-D1': 'draft' }), { action: 'draft-extend', draftId: '-D1', by: 'exact' });
+  assert.deepEqual(decideTarget([{ kind: 'name', ids: manyNames }, { kind: 'id', ids: [] }], {}),
+    { action: 'new', reason: 'кілька карток за іменем: 40' });
+});
+
+test('decideTarget: картка за id, чернетка поруч — дубль; одна картка лише за іменем позначена', () => {
+  const hits = [{ kind: 'name', ids: ['AA1'] }, { kind: 'id', ids: ['AA1', '-D1'] }];
+  assert.deepEqual(decideTarget(hits, { AA1: 'card', '-D1': 'draft' }),
+    { action: 'overlay', cardId: 'AA1', duplicates: ['-D1'], by: 'exact' });
+  assert.equal(decideTarget([{ kind: 'name', ids: ['AA2'] }, { kind: 'id', ids: [] }], { AA2: 'card' }).by, 'name');
+  assert.equal(decideTarget([{ kind: 'id', ids: ['AA1', 'AA2'] }], { AA1: 'card', AA2: 'card' }).action, 'new');
+  assert.ok(NAME_DESCRIBE_LIMIT >= 1);
+});
+
+test('compactDecisions і notesBlocks економлять вивід', () => {
+  assert.equal(compactDecisions(['telegram=https://t.me/c/1/2', 'telegram=https://t.me/c/1/3', 'city=Київ']),
+    'city=Київ, telegram: 2 лінк(и) t.me/c');
+  assert.equal(compactDecisions([]), '—');
+  const text = '== AA1 (card)\n- коротко\n\n== AA2 (card)\n- ' + 'x'.repeat(10);
+  assert.equal(notesBlocks(text, ['AA2'], 5), '== AA…\n- xxx…');
 });

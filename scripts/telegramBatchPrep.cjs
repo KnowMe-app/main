@@ -6,6 +6,7 @@
  *
  *   node scripts/telegramBatchPrep.cjs flatten --export <batch.json> --out <dir> [--bot <id>,…]
  *   node scripts/telegramBatchPrep.cjs match   --out <dir>
+ *   node scripts/telegramBatchPrep.cjs notes   --out <dir> [--ids A,B] [--width 200]
  *   node scripts/telegramBatchPrep.cjs report  --log <log.json>
  *
  * flatten — без бази: <dir>/chat.txt (рядки «id дата ↩reply текст», згруповані
@@ -16,6 +17,9 @@
  *   неопублікована чернетка інспектора), оверлей, рішення адміна з історії й
  *   стислий витяг нотатки. Пише <dir>/match.json, <dir>/notes.txt і
  *   <dir>/log.seed.json (cardId чернеток для раннера); друкує одну таблицю.
+ *   Пріоритет ключів: idN і @username → імʼя; збіги за іменем понад
+ *   NAME_DESCRIBE_LIMIT не розкриваються (лише кількість).
+ * notes — блоки notes.txt лише для вказаних цілей, рядки обрізані.
  * report — таблиця з логу раннера після запису.
  *
  * Правила зіставлення й запису — docs/telegram-chat-intake.md («Batch prep»).
@@ -150,6 +154,52 @@ const pickTarget = hits => {
   return { id: null, by: hits.some(hit => hit.ids.length > 1) ? 'ambiguous' : 'none' };
 };
 
+/** «поле=значення» стисло: відхилені/прийняті лінки t.me/c — лише кількістю. */
+const compactDecisions = values => {
+  const links = values.filter(value => /t\.me\/c\//.test(value)).length;
+  const rest = values.filter(value => !/t\.me\/c\//.test(value));
+  return [...rest, ...(links ? [`telegram: ${links} лінк(и) t.me/c`] : [])].join(', ') || '—';
+};
+
+/** Збіги за іменем понад цю кількість не розкриваємо: це не ідентифікація, лише шум і токени. */
+const NAME_DESCRIBE_LIMIT = 3;
+
+/** Які id варто розкривати (картка чи чернетка): усі за id/@username, за іменем — лише кілька. */
+const idsToDescribe = hits => [...new Set(hits
+  .filter(hit => hit.kind !== 'name' || hit.ids.length <= NAME_DESCRIBE_LIMIT)
+  .flatMap(hit => hit.ids))];
+
+/**
+ * Ціль відправника. Пріоритет: idN і @username (точні ключі) → імʼя.
+ * Одна картка за точним ключем → overlay; інакше одна картка за іменем →
+ * overlay; інакше одна чернетка інспектора (спершу за точним ключем) →
+ * draft-extend; інакше нова чернетка. Інші чернетки поруч з карткою — дублі.
+ * `kinds`: id → 'card' | 'draft' | 'unreadable'.
+ */
+const decideTarget = (hits, kinds) => {
+  const of = (filter, kind) => [...new Set(hits.filter(filter).flatMap(hit => hit.ids))]
+    .filter(id => kinds[id] === kind);
+  const strong = hit => hit.kind !== 'name';
+  const byName = hit => hit.kind === 'name' && hit.ids.length <= NAME_DESCRIBE_LIMIT;
+  const strongCards = of(strong, 'card');
+  const strongDrafts = of(strong, 'draft');
+  const nameCards = of(byName, 'card');
+  const nameDrafts = of(byName, 'draft');
+  const nameCount = hits.find(hit => hit.kind === 'name')?.ids.length || 0;
+  const drafts = [...new Set([...strongDrafts, ...nameDrafts])];
+  if (strongCards.length === 1 || (!strongCards.length && nameCards.length === 1)) {
+    const cardId = strongCards[0] || nameCards[0];
+    return { action: 'overlay', cardId, duplicates: drafts, by: strongCards.length ? 'exact' : 'name' };
+  }
+  if (strongCards.length > 1) return { action: 'new', reason: `кілька карток за id/@username: ${strongCards.length}` };
+  if (strongDrafts.length === 1) return { action: 'draft-extend', draftId: strongDrafts[0], by: 'exact' };
+  if (!nameCards.length && nameDrafts.length === 1 && !strongDrafts.length) {
+    return { action: 'draft-extend', draftId: nameDrafts[0], by: 'name' };
+  }
+  if (nameCount > 1) return { action: 'new', reason: `кілька карток за іменем: ${nameCount}` };
+  return { action: 'new', reason: 'none' };
+};
+
 /**
  * Значення, які інспектор пропонував картці: досі в оверлеї → pending,
  * немає в оверлеї, але є на картці → accepted, немає ніде → rejected.
@@ -259,6 +309,7 @@ const runMatch = async ({ out }) => {
   };
   const result = {};
   const seed = {};
+  const used = new Set();
   const rows = [];
   for (const sender of Object.values(senders)) {
     const name = sender.names[0] || '';
@@ -269,27 +320,35 @@ const runMatch = async ({ out }) => {
       const entry = key ? await read(`searchId/${key}`) : null;
       hits.push({ kind, value, ids: [...new Set(entry ? searchKeys.readSearchIdEntryIds(entry) : [])] });
     }
-    const allIds = [...new Set(hits.flatMap(hit => hit.ids))];
     // eslint-disable-next-line no-await-in-loop
-    const described = await Promise.all(allIds.map(async id => [id, (await describe(id)).kind]));
-    const cards = described.filter(([, kind]) => kind === 'card').map(([id]) => id);
-    const drafts = described.filter(([, kind]) => kind === 'draft').map(([id]) => id);
+    const described = await Promise.all(idsToDescribe(hits).map(async id => [id, (await describe(id)).kind]));
+    const decision = decideTarget(hits, Object.fromEntries(described));
     let action;
     let cardId = null;
-    if (cards.length === 1) {
-      cardId = cards[0];
-      action = drafts.length ? `overlay; дубль-чернетка ${drafts.join(',')}` : 'overlay';
-    } else if (cards.length === 0 && drafts.length === 1) {
-      action = `draft-extend ${drafts[0]}`;
-      seed[`id${sender.id}`] = { cardId: drafts[0] };
+    if (decision.action === 'overlay') {
+      cardId = decision.cardId;
+      decision.duplicates.forEach(id => used.add(id));
+      action = decision.duplicates.length ? `overlay; дубль-чернетка ${decision.duplicates.join(',')}` : 'overlay';
+      if (decision.by === 'name') action += ' (лише за іменем — перевірити)';
+    } else if (decision.action === 'draft-extend') {
+      action = `draft-extend ${decision.draftId}`;
+      seed[`id${sender.id}`] = { cardId: decision.draftId };
     } else {
-      const pick = pickTarget(hits);
-      action = cards.length > 1 ? `new draft (кілька карток: ${cards.join(',')})` : `new draft (${pick.by})`;
+      action = `new draft (${decision.reason})`;
     }
-    const by = hits.filter(hit => hit.ids.length).map(hit => hit.kind).join('+') || '—';
-    result[`id${sender.id}`] = { name, joined: sender.joined, messages: sender.messages, kept: sender.kept, hits, cardId, action };
-    rows.push([`id${sender.id}`, name || '—', cardId || drafts.join(',') || '—', by, action, sender.kept]);
+    const targetId = cardId || decision.draftId;
+    if (targetId) used.add(targetId);
+    const compactHits = hits.map(hit => (hit.ids.length > NAME_DESCRIBE_LIMIT
+      ? { kind: hit.kind, value: hit.value, count: hit.ids.length } : hit));
+    const by = hits.filter(hit => hit.ids.length).map(hit => `${hit.kind}${hit.ids.length > 1 ? `×${hit.ids.length}` : ''}`).join('+') || '—';
+    result[`id${sender.id}`] = {
+      name, joined: sender.joined, messages: sender.messages, kept: sender.kept, hits: compactHits, cardId, action,
+    };
+    rows.push([`id${sender.id}`, name || '—', targetId || '—', by, action, sender.kept,
+      sender.joined ? sender.joined.slice(0, 10) : '']);
   }
+  // У notes.txt — лише цілі цієї партії та їхні дублі, а не всі кандидати за іменем.
+  Object.keys(targets).forEach(id => { if (!used.has(id)) delete targets[id]; });
   fs.writeFileSync(path.join(out, 'match.json'), JSON.stringify({ senders: result, targets }, null, 1));
   fs.writeFileSync(path.join(out, 'log.seed.json'), JSON.stringify(seed, null, 1));
   const notes = Object.entries(targets).filter(([, target]) => target.kind !== 'unreadable').map(([id, target]) => [
@@ -298,19 +357,31 @@ const runMatch = async ({ out }) => {
       : `draft ${JSON.stringify(target.data)}`,
     `links ${target.links ?? 0}/10${(target.links ?? 0) >= 10 ? ' — нових t.me/c не додавати' : ''}`,
     target.overlay && Object.keys(target.overlay).length ? `overlay ${JSON.stringify(target.overlay)}` : '',
-    target.decisions?.accepted.length ? `accepted ${target.decisions.accepted.join(', ')}` : '',
-    target.decisions?.rejected.length ? `REJECTED ${target.decisions.rejected.join(', ')}` : '',
+    target.decisions?.accepted.length ? `accepted ${compactDecisions(target.decisions.accepted)}` : '',
+    target.decisions?.rejected.length ? `REJECTED ${compactDecisions(target.decisions.rejected)}` : '',
     `note telegramId: ${target.note.telegramIds.join(',') || '—'}`,
     ...target.note.lines,
   ].filter(Boolean).join('\n')).join('\n\n');
   fs.writeFileSync(path.join(out, 'notes.txt'), `${notes}\n`);
-  console.log(table(['id', 'імʼя', 'картка/чернетка', 'збіг за', 'дія', 'змістовних'], rows));
+  console.log(table(['id', 'імʼя', 'картка/чернетка', 'збіг за', 'дія', 'змістовних', 'вступ'], rows));
   const decided = Object.entries(targets).filter(([, target]) => target.decisions
     && (target.decisions.accepted.length || target.decisions.rejected.length));
   console.log(decided.length
-    ? decided.map(([id, target]) => `${id}: прийнято ${target.decisions.accepted.join(', ') || '—'}; відхилено ${target.decisions.rejected.join(', ') || '—'}`).join('\n')
+    ? decided.map(([id, target]) => `${id}: прийнято ${compactDecisions(target.decisions.accepted)}; відхилено ${compactDecisions(target.decisions.rejected)}`).join('\n')
     : 'Адмін нічого з пропозицій інспектора ще не прийняв і не відхилив.');
   console.log(`→ ${path.join(out, 'match.json')}, notes.txt, log.seed.json (${Object.keys(seed).length} чернеток)`);
+};
+
+/** Блоки notes.txt лише для потрібних цілей, рядки обрізані: читати нотатки без зайвих токенів. */
+const notesBlocks = (text, ids, width = 200) => text.split('\n\n')
+  .filter(block => !ids.length || ids.some(id => block.startsWith(`== ${id} (`)))
+  .map(block => block.split('\n').map(line => (line.length > width ? `${line.slice(0, width)}…` : line)).join('\n'))
+  .join('\n\n');
+
+const runNotes = ({ out, ids, width }) => {
+  if (!out) throw new Error('Usage: notes --out <dir> [--ids A,B] [--width 200]');
+  const list = (ids || '').split(',').map(id => id.trim()).filter(Boolean);
+  console.log(notesBlocks(fs.readFileSync(path.join(out, 'notes.txt'), 'utf8'), list, Number(width) || 200));
 };
 
 const runReport = ({ log }) => {
@@ -325,12 +396,16 @@ const main = async () => {
   const [command, ...rest] = process.argv.slice(2);
   const { values } = parseArgs({
     args: rest,
-    options: { export: { type: 'string' }, out: { type: 'string' }, bot: { type: 'string' }, log: { type: 'string' } },
+    options: {
+      export: { type: 'string' }, out: { type: 'string' }, bot: { type: 'string' }, log: { type: 'string' },
+      ids: { type: 'string' }, width: { type: 'string' },
+    },
   });
   if (command === 'flatten') return runFlatten(values);
   if (command === 'match') return runMatch(values);
   if (command === 'report') return runReport(values);
-  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|report …');
+  if (command === 'notes') return runNotes(values);
+  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|notes|report …');
 };
 
 if (require.main === module) {
@@ -340,5 +415,6 @@ if (require.main === module) {
 module.exports = {
   telegramLinkCount,
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
+  idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
 };
