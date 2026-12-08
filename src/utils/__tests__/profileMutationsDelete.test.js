@@ -35,11 +35,20 @@ jest.mock('../multiAccountEdits', () => ({
 const { get, ref, remove, runTransaction } = require('firebase/database');
 const { removeCardAndSearchId } = require('components/config');
 const { purgeCardOverlays } = require('../multiAccountEdits');
-const { deleteCreateProfileMutation } = require('../profileMutations');
+const { ADMIN_UIDS } = require('../accessLevel');
+const { usesUnifiedProposalStorage } = require('../profileProposalStoragePaths');
+const {
+  deleteCreateProfileMutation,
+  deleteProfileByCardId,
+  saveCreateProfileMutation,
+} = require('../profileMutations');
 
 const MUTATION = {
   cardId: 'card-1',
   createdBy: 'author-1',
+  operation: 'create',
+  status: 'pendingReview',
+  revision: 3,
   identityKeys: ['phone_380501112233'],
   data: { userId: 'card-1', phone: '380501112233', name: 'Анна' },
 };
@@ -53,8 +62,11 @@ describe('deleteCreateProfileMutation', () => {
     ref.mockImplementation((_db, path) => ({ path }));
     remove.mockImplementation(async node => { removed.push(node.path); });
     runTransaction.mockImplementation(async (node, updater) => {
-      transactions.push({ path: node.path, result: updater(['card-1', 'card-2']) });
-      return { committed: true, snapshot: { val: () => null } };
+      const result = updater(node.path.startsWith('multiData/profileMutations/')
+        ? MUTATION
+        : ['card-1', 'card-2']);
+      transactions.push({ path: node.path, result });
+      return { committed: result !== undefined, snapshot: { val: () => result } };
     });
     removeCardAndSearchId.mockImplementation(async () => {});
     purgeCardOverlays.mockImplementation(async () => ({ editorUserIds: [] }));
@@ -119,5 +131,73 @@ describe('deleteCreateProfileMutation', () => {
     await deleteCreateProfileMutation({ cardId: 'card-1', creatorUid: 'author-1' });
 
     expect(removed[removed.length - 1]).toBe('multiData/profileMutations/author-1/card-1');
+  });
+
+  it('знаходить стару чернетку за точним id без індексу авторів', async () => {
+    const mutationPath = 'multiData/profileMutations/author-1/card-1';
+    const records = {
+      'multiData/profileMutations': {
+        'author-1': { 'card-1': MUTATION },
+        'author-2': { 'card-2': { ...MUTATION, cardId: 'card-2', createdBy: 'author-2' } },
+      },
+      [mutationPath]: MUTATION,
+    };
+    get.mockImplementation(async ({ path }) => ({
+      exists: () => Boolean(records[path]),
+      val: () => records[path] || null,
+    }));
+
+    await expect(deleteProfileByCardId({ cardId: 'card-1', actorUid: ADMIN_UIDS[0] }))
+      .resolves.toEqual({ deletedDraft: true, failures: [] });
+    expect(removed).toContain(mutationPath);
+    expect(removed).not.toContain('multiData/profileMutations/author-2/card-2');
+  });
+
+  it('видаляє звичайну анкету без чернетки через наявний механізм', async () => {
+    get.mockResolvedValue({ exists: () => false, val: () => null });
+
+    await expect(deleteProfileByCardId({ cardId: 'card-1', actorUid: ADMIN_UIDS[0] }))
+      .resolves.toEqual({ deletedDraft: false, failures: [] });
+    expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1', {
+      purgeProposals: usesUnifiedProposalStorage, strict: true,
+    });
+    expect(removed).toEqual([]);
+  });
+
+  it('зберігає запис для повтору, якщо очищення AddNewProfile завершилося частково', async () => {
+    removeCardAndSearchId.mockRejectedValueOnce(new Error('PERMISSION_DENIED'));
+
+    const report = await deleteProfileByCardId({
+      cardId: 'card-1', creatorUid: 'author-1', actorUid: ADMIN_UIDS[0],
+    });
+    expect(report.failures).toEqual([{ step: 'profileNodes', message: 'PERMISSION_DENIED' }]);
+    expect(transactions[0].result).toEqual({ ...MUTATION, deleting: true });
+    expect(removed).not.toContain('multiData/profileMutations/author-1/card-1');
+  });
+
+  it('відмовляє у видаленні, поки триває публікація', async () => {
+    runTransaction.mockImplementation(async (_node, updater) => ({
+      committed: updater({ ...MUTATION, status: 'publishing', publicationAttemptId: 'test-attempt' }) !== undefined,
+    }));
+
+    await expect(deleteProfileByCardId({
+      cardId: 'card-1', creatorUid: 'author-1', actorUid: ADMIN_UIDS[0],
+    })).rejects.toThrow('Анкета змінилася або публікується');
+    expect(removed).toEqual([]);
+    expect(removeCardAndSearchId).not.toHaveBeenCalled();
+  });
+
+  it('відхиляє автозбереження видаленої ревізії', async () => {
+    runTransaction.mockImplementation(async (node, updater) => {
+      const result = updater(null);
+      expect(node.path).toBe('multiData/profileMutations/author-1/card-1');
+      expect(result).toBeNull();
+      return { committed: true, snapshot: { val: () => null } };
+    });
+
+    await expect(saveCreateProfileMutation({
+      cardId: 'card-1', creatorUid: 'author-1', actorUid: 'author-1',
+      expectedRevision: 3, data: {},
+    })).rejects.toThrow('REVISION_CONFLICT');
   });
 });

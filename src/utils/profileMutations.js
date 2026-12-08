@@ -9,7 +9,7 @@ import {
   syncUserSearchKeyIndex,
   syncMatchingCardIndex,
 } from 'components/config';
-import { canGrantProfilePrivileges } from './accessLevel';
+import { ADMIN_UIDS, canGrantProfilePrivileges, isReadOnlyAdminUid } from './accessLevel';
 import { buildOverlayFromDraft, collectOverlaySearchIdValues, getOverlaysForCard, purgeCardOverlays } from './multiAccountEdits';
 import { getProfileMutationOwnerPath } from './profileDraftIndexing';
 import { removeProfileDraftCard, writeProfileDraftCard } from './profileDraftCard';
@@ -444,13 +444,17 @@ export const saveCreateProfileMutation = async ({
       }
       // Старі publishing-записи без мітки лишаються відновлюваними. Нову
       // публікацію інша вкладка не скасовує збереженням старої форми.
-      if (hasActivePublication(current) || (current && !['pendingReview', 'private', 'publishing'].includes(current.status))) {
+      if (current?.deleting || hasActivePublication(current) || (current && !['pendingReview', 'private', 'publishing'].includes(current.status))) {
         conflict = 'REVISION_CONFLICT';
         return undefined;
       }
       if (current && expectedRevision != null && Number(current.revision) !== Number(expectedRevision)) {
         conflict = 'REVISION_CONFLICT';
         return undefined;
+      }
+      if (!current && Number(expectedRevision) > 0) {
+        conflict = 'REVISION_CONFLICT';
+        return null;
       }
       const now = Date.now();
       const revision = guarded && proposalRevision !== undefined ? proposalRevision : Number(current?.revision || 0) + 1;
@@ -484,7 +488,7 @@ export const saveCreateProfileMutation = async ({
     error.profileSaveStage = 'profile-mutation';
     throw error;
   }
-  if (!result.committed || (guarded && !result.snapshot.val())) {
+  if (!result.committed || ((guarded || Number(expectedRevision) > 0) && !result.snapshot.val())) {
     // Only keys absent from the durable draft were acquired by this failed save.
     const existing = result.snapshot.val();
     const newlyClaimed = (guarded ? acquiredIdentityKeys : identityKeys)
@@ -688,6 +692,7 @@ export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expected
     const currentMutation = await readMutation();
     if (!currentMutation) throw new Error('Profile mutation not found');
     if (currentMutation.operation !== 'create') throw new Error('Profile mutation is not a create mutation');
+    if (currentMutation.deleting) throw mutationError('REVISION_CONFLICT');
     return currentMutation;
   });
   const candidateProfile = { ...cleanObject(finalData || pendingMutation.data), userId: cardId };
@@ -724,6 +729,7 @@ export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expected
     }
     if (!areProposalValuesEqual(current, pendingMutation)
       || Number(current.revision) !== Number(expectedRevision)
+      || current.deleting
       || hasActivePublication(current)
       || !['pendingReview', 'private', 'publishing'].includes(current.status)) return undefined;
 
@@ -897,7 +903,7 @@ export const rejectCreateProfileMutation = async ({ cardId, creatorUid, expected
  * не має лишати персональні дані в усіх інших. Звіт називає, що не доїхало, —
  * мовчазне «видалено» на половині видалених слідів уже коштувало б розбору.
  */
-export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expectedCurrent }) => {
+export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expectedCurrent, retryIncomplete = false }) => {
   if (!cardId || !creatorUid) throw new Error('cardId and creatorUid are required');
 
   const mutationRef = ref(database, getProfileMutationPath(creatorUid, cardId));
@@ -921,6 +927,17 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
   } else {
     const snapshot = await get(mutationRef);
     mutation = snapshot.exists() ? snapshot.val() : null;
+    if (retryIncomplete && mutation && mutation.status !== 'accepted') {
+      // Preserve the status required by the storage rules while blocking writes.
+      const deletion = await runTransaction(mutationRef, current => {
+        if (!current) return null;
+        if (!areProposalValuesEqual(current, mutation) || hasActivePublication(current)
+          || current.status === 'accepting') return undefined;
+        return { ...current, deleting: true };
+      }, { applyLocally: false });
+      if (!deletion.committed) throw new Error('Анкета змінилася або публікується. Повторіть видалення.');
+      mutation = deletion.snapshot.val();
+    }
   }
   const data = mutation?.data || {};
 
@@ -968,7 +985,7 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
         current => removeSearchIdEntryId(current, cardId),
         { applyLocally: false },
       ).then(() => {
-        if (guarded) confirmedDraftSearchIdEntries.delete(`${record.path}|${cardId}`);
+        if (guarded || retryIncomplete) confirmedDraftSearchIdEntries.delete(`${record.path}|${cardId}`);
       })),
   ));
 
@@ -988,7 +1005,9 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
   }
   // Вузли анкети, `searchKey` і проєкція стрічки — там же, де їх чистить
   // звичайне видалення картки. Для неопублікованої чернетки це no-op.
-  if (!guarded) await step('profileNodes', () => removeCardAndSearchId(cardId));
+  if (!guarded) await step('profileNodes', () => (retryIncomplete
+    ? removeCardAndSearchId(cardId, { notify: false, purgeProposals: usesUnifiedProposalStorage, strict: true })
+    : removeCardAndSearchId(cardId)));
   // Журнал ревізій зноситься поштучно: `.write` у правилах стоїть на
   // `profileMutationHistory/$картка/$запис`, а на самій картці його немає, тож
   // один `remove` по вузлу відхиляється цілком — і мовчки, бо кроки тут
@@ -1002,7 +1021,61 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
   });
   // Старий виклик видаляє чернетку останньою. Виклик із ревізією вже зняв
   // рівно перевірений запис транзакцією, тому тут не видаляємо другу версію.
-  if (!guarded) await step('mutation', () => remove(mutationRef));
+  if (retryIncomplete && !failures.length) {
+    await step('draftOwner', async () => {
+      const ownerPath = getProfileMutationOwnerPath(cardId);
+      const ownerRef = ref(database, ownerPath);
+      if ((await get(ownerRef)).val() === creatorUid) {
+        await runTransaction(ownerRef, current => (
+          current === creatorUid || current === null ? null : undefined
+        ), { applyLocally: false });
+      }
+      confirmedDraftOwners.delete(`${ownerPath}|${creatorUid}`);
+    });
+  }
+  if (!guarded && (!retryIncomplete || !failures.length)) {
+    await step('mutation', () => remove(mutationRef));
+  }
 
   return { cardId, creatorUid, existed: Boolean(mutation), failures };
+};
+
+export const deleteProfileByCardId = async ({ cardId, creatorUid, actorUid }) => {
+  if (!cardId || !actorUid) throw new Error('Для видалення потрібні id профілю й активний сеанс');
+  if (isReadOnlyAdminUid(actorUid)) throw new Error('Цей сеанс має доступ лише для читання');
+  const isAdmin = ADMIN_UIDS.includes(actorUid);
+  const indexedOwner = await get(ref(database, getProfileMutationOwnerPath(cardId)));
+  const candidateOwners = new Set([creatorUid, indexedOwner.val(), actorUid]);
+  let ownerUid;
+  for (const candidate of candidateOwners) {
+    if (typeof candidate !== 'string' || !candidate) continue;
+    const mutation = await loadProfileMutation(candidate, cardId);
+    if (mutation?.operation === 'create' && mutation.cardId === cardId && mutation.createdBy === candidate) {
+      ownerUid = candidate;
+      break;
+    }
+  }
+  // Older drafts may predate the owner index. Match the exact card key even
+  // when a published profile with the same id took precedence in AddNewProfile.
+  if (!ownerUid && isAdmin) {
+    const mutations = await get(ref(database, PROFILE_MUTATIONS_ROOT));
+    const owners = Object.entries(mutations.val() || {}).filter(([author, cards]) => (
+      cards?.[cardId]?.operation === 'create'
+      && cards[cardId].cardId === cardId
+      && cards[cardId].createdBy === author
+    ));
+    if (owners.length > 1) throw new Error('Знайдено кілька чернеток із цим id профілю');
+    ownerUid = owners[0]?.[0];
+  }
+  if (ownerUid) {
+    if (ownerUid !== actorUid && !isAdmin) {
+      throw new Error('Видалити чернетку може її автор або адміністратор');
+    }
+    const { failures } = await deleteCreateProfileMutation({
+      cardId, creatorUid: ownerUid, retryIncomplete: true,
+    });
+    return { deletedDraft: true, failures };
+  }
+  await removeCardAndSearchId(cardId, { purgeProposals: usesUnifiedProposalStorage, strict: true });
+  return { deletedDraft: false, failures: [] };
 };

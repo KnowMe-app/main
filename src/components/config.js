@@ -11914,7 +11914,7 @@ const removePublicCommentsOfDeletedCard = async userId => {
   }
 };
 
-export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, { purgeProposals = false } = {}) => {
+export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, { purgeProposals = false, notify = true, strict = false } = {}) => {
   const db = getDatabase();
 
   try {
@@ -12015,6 +12015,7 @@ export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, {
     clearEmptySearchQueryCache();
     clearMatchingSearchResultCache();
 
+    if (!notify) return;
     if (deletedFields.length) {
       toast.success(`Видалені дані:\n${deletedFields.join('\n')}`, {
         style: { whiteSpace: 'pre-line' },
@@ -12024,7 +12025,7 @@ export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, {
     }
   } catch (error) {
     console.error(`Помилка під час видалення searchId для userId: ${userId}`, error);
-    if (purgeProposals) throw error;
+    if (purgeProposals || strict) throw error;
   }
 });
 /**
