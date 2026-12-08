@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { profileProposalService } from 'utils/profileProposalRepository';
 import React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 
@@ -7,6 +8,8 @@ import {
   fetchDislikeUsers,
   fetchFavoriteUsers,
   fetchPublicProfileComments,
+  fetchProfileDraftById,
+  fetchProfileDraftMutationById,
   fetchUserById,
   fetchUserComment,
   fetchUsersByIds,
@@ -17,11 +20,15 @@ import {
   loadProfileMutationHistory,
   loadSharedProfileMutations,
   reserveProfileCardId,
-  saveCreateProfileMutation,
 } from 'utils/profileMutations';
-import { getOverlayHistoryForCard, getOverlaysForCard, saveOverlayForUserCard } from 'utils/multiAccountEdits';
+import { getOverlayHistoryForCard, getOverlaysForCard } from 'utils/multiAccountEdits';
+import { buildCardFormTarget, readCardFormPending } from 'utils/cardFormPendingEdits';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
 import { renderWithNavigationSlot } from '../testUtils/renderWithNavigationSlot';
+
+jest.mock('utils/profileProposalRepository', () => ({
+  profileProposalService: { getDraft: jest.fn(), createDraft: jest.fn(), saveDraft: jest.fn(), deleteDraft: jest.fn() },
+}));
 
 jest.mock('firebase/auth', () => ({
   onAuthStateChanged: (_auth, callback) => {
@@ -35,6 +42,8 @@ jest.mock('./config', () => ({
   fetchUserById: jest.fn(async () => ({ canCreateProfiles: true })),
   fetchUsersByIds: jest.fn(async () => ({})),
   readProfileFromNodes: jest.fn(async () => null),
+  fetchProfileDraftById: jest.fn(),
+  fetchProfileDraftMutationById: jest.fn(),
   searchUsersOnly: jest.fn(),
   fetchFavoriteUsers: jest.fn(async () => ({})),
   fetchDislikeUsers: jest.fn(async () => ({})),
@@ -135,18 +144,51 @@ beforeEach(() => {
   fetchUserComment.mockResolvedValue(null);
   fetchPublicProfileComments.mockResolvedValue({});
   readProfileFromNodes.mockResolvedValue(null);
+  fetchProfileDraftById.mockResolvedValue(null);
+  fetchProfileDraftMutationById.mockResolvedValue(null);
   loadOwnProfileMutations.mockResolvedValue([]);
   loadSharedProfileMutations.mockResolvedValue([]);
   loadProfileMutationHistory.mockResolvedValue([]);
   getOverlaysForCard.mockResolvedValue({});
   getOverlayHistoryForCard.mockResolvedValue([]);
-  saveOverlayForUserCard.mockResolvedValue(undefined);
+  profileProposalService.getDraft.mockResolvedValue(null);
+  profileProposalService.createDraft.mockImplementation(async proposal => proposal);
   reserveProfileCardId.mockReturnValue('new-card');
-  saveCreateProfileMutation.mockResolvedValue({ cardId: 'new-card', revision: 1, createdBy: 'editor-1' });
 });
 
 // Ці перевірки описують український бік екрана — мову задаємо явно.
 applyUkrainianInterface();
+
+it('відкриває знайдену чужу чернетку за точковою адресою і пише доповнення автора правки', async () => {
+  mockSearchParams = 'cardId=card-9';
+  fetchProfileDraftMutationById.mockResolvedValue({
+    cardId: 'card-9', operation: 'create', status: 'pendingReview', createdBy: 'another-author', revision: 2,
+    data: canonicalCard,
+  });
+  renderWithNavigationSlot(<ProfileCreationWorkspace />);
+
+  const surname = await screen.findByDisplayValue('Бугаренко');
+  expect(screen.getByTestId('proposal-editor-kind')).toHaveTextContent('Доповнення до чернетки');
+  expect(fetchProfileDraftMutationById).toHaveBeenCalledWith('card-9');
+  fireEvent.change(surname, { target: { value: 'Оновлено' } });
+  fireEvent.blur(surname);
+
+  await waitFor(() => expect(profileProposalService.createDraft).toHaveBeenCalledWith(expect.objectContaining({
+    operation: 'update', targetCardId: 'card-9', createdBy: 'editor-1',
+    targetCreateProposalId: 'legacy:create:another-author:card-9',
+  })));
+});
+
+it('не відкриває редактор за посиланням на недоступну чернетку', async () => {
+  mockSearchParams = 'cardId=card-9';
+  renderWithNavigationSlot(<ProfileCreationWorkspace />);
+
+  expect(await screen.findByText('Картка недоступна.')).toBeInTheDocument();
+  expect(fetchProfileDraftMutationById).toHaveBeenCalledWith('card-9');
+  expect(screen.queryByTestId('draft-card-preview')).not.toBeInTheDocument();
+  expect(profileProposalService.getDraft).not.toHaveBeenCalled();
+  expect(profileProposalService.createDraft).not.toHaveBeenCalled();
+});
 
 describe('доповнення знайденої картки зі стрічки', () => {
   beforeEach(() => {
@@ -160,7 +202,9 @@ describe('доповнення знайденої картки зі стрічк
     expect(await screen.findByDisplayValue('380930001122')).toBeInTheDocument();
     expect(screen.queryByDisplayValue('380501112233')).not.toBeInTheDocument();
     expect(screen.getByDisplayValue('Бугаренко')).toBeInTheDocument();
-    expect(readProfileFromNodes).toHaveBeenCalledWith('card-9', { includeWorkflow: false });
+    expect(screen.getByTestId('proposal-editor-kind')).toHaveTextContent('Зміни до анкети');
+    expect(screen.getByTestId('draft-autosave')).toHaveTextContent('Зміни анкети потребують розгляду.');
+    expect(readProfileFromNodes).toHaveBeenCalledWith('card-9', { includeWorkflow: false, requireLikedAudienceAccess: true });
   });
 
   it('називає людину іменем, а не ідентифікатором картки й не словом «оверлей»', async () => {
@@ -219,36 +263,38 @@ describe('доповнення знайденої картки зі стрічк
     const existing = await screen.findByDisplayValue('380930001122');
 
     fireEvent.blur(existing);
-    await waitFor(() => expect(saveOverlayForUserCard).toHaveBeenCalled());
-    expect(saveOverlayForUserCard.mock.calls.at(-1)[0].fields).toEqual({});
+    const target = buildCardFormTarget({ overlayCardId: 'card-9' });
+    await waitFor(() => expect(readCardFormPending('editor-1', target)).toBeNull());
+    expect(screen.getByTestId('draft-autosave')).not.toHaveTextContent('Збережено');
+    expect(profileProposalService.createDraft).not.toHaveBeenCalled();
 
     fireEvent.change(existing, { target: { value: '380670009988' } });
     fireEvent.blur(existing);
 
-    await waitFor(() => expect(saveOverlayForUserCard.mock.calls.length).toBeGreaterThan(1));
-    expect(saveOverlayForUserCard.mock.calls.at(-1)[0]).toEqual(expect.objectContaining({
-      cardUserId: 'card-9',
-      editorUserId: 'editor-1',
-      fields: { phone: { added: ['380670009988'] } },
-    }));
+    await waitFor(() => expect(profileProposalService.createDraft).toHaveBeenCalledWith(expect.objectContaining({
+      operation: 'update',
+      targetCardId: 'card-9',
+      createdBy: 'editor-1',
+      changes: { phone: { added: ['380670009988'] } },
+    })));
   });
 
   it('відновлює власне попереднє доповнення і не стирає його незмінним blur', async () => {
-    getOverlaysForCard.mockResolvedValue({
-      'editor-1': {
-        editorUserId: 'editor-1',
-        fields: { phone: { added: ['380670009988'] } },
-      },
+    profileProposalService.getDraft.mockResolvedValue({
+      operation: 'update',
+      id: 'saved-overlay',
+      targetCardId: 'card-9',
+      createdBy: 'editor-1',
+      changes: { phone: { added: ['380670009988'] } },
     });
     renderWithNavigationSlot(<ProfileCreationWorkspace />);
 
     const previousAddition = await screen.findByDisplayValue('380670009988');
     fireEvent.blur(previousAddition);
 
-    await waitFor(() => expect(saveOverlayForUserCard).toHaveBeenCalled());
-    expect(saveOverlayForUserCard.mock.calls.at(-1)[0].fields).toEqual({
-      phone: { added: ['380670009988'] },
-    });
+    await waitFor(() => expect(screen.getByTestId('draft-autosave')).toHaveTextContent('Збережено'));
+    expect(profileProposalService.saveDraft).not.toHaveBeenCalled();
+    expect(profileProposalService.deleteDraft).not.toHaveBeenCalled();
   });
 
   // Оновлена сторінка — той самий намір: адресу форма поставила собі сама.
@@ -258,7 +304,7 @@ describe('доповнення знайденої картки зі стрічк
     renderWithNavigationSlot(<ProfileCreationWorkspace />);
 
     expect(await screen.findByDisplayValue('Бугаренко')).toBeInTheDocument();
-    expect(readProfileFromNodes).toHaveBeenCalledWith('card-9', { includeWorkflow: false });
+    expect(readProfileFromNodes).toHaveBeenCalledWith('card-9', { includeWorkflow: false, requireLikedAudienceAccess: true });
   });
 
   // Форму відкривають із рядка видачі — і повернення мусить вести назад до тих
@@ -327,11 +373,19 @@ describe('доповнення знайденої картки зі стрічк
     expect(screen.getByText(/Київ/)).toBeInTheDocument();
   });
 
-  it('відкриває форму навіть тоді, коли картку прочитати не вдалося', async () => {
-    readProfileFromNodes.mockRejectedValue(new Error('PERMISSION_DENIED'));
+  it.each(['відсутня', 'закрита'])('показує повідомлення, якщо картка %s', async reason => {
+    mockLocationState = {};
+    mockSearchParams = 'cardId=card-9&overlay=1';
+    if (reason === 'закрита') readProfileFromNodes.mockRejectedValue(new Error('PERMISSION_DENIED'));
+    else readProfileFromNodes.mockResolvedValue(null);
     renderWithNavigationSlot(<ProfileCreationWorkspace />);
 
-    expect(await screen.findByText('Картка без імені')).toBeInTheDocument();
+    expect(await screen.findByText('Картка недоступна.')).toBeInTheDocument();
+    expect(screen.queryByTestId('draft-card-preview')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('draft-autosave')).not.toBeInTheDocument();
+    expect(profileProposalService.getDraft).not.toHaveBeenCalled();
+    expect(profileProposalService.createDraft).not.toHaveBeenCalled();
+    expect(profileProposalService.saveDraft).not.toHaveBeenCalled();
   });
 });
 
@@ -351,8 +405,10 @@ describe('створення картки з набраного у стрічц�
     renderWithNavigationSlot(<ProfileCreationWorkspace />);
 
     expect(await screen.findByDisplayValue('Бугаренко')).toBeInTheDocument();
+    expect(screen.getByTestId('proposal-editor-kind')).toHaveTextContent('Нова анкета');
+    expect(screen.getByTestId('draft-autosave')).toHaveTextContent('Очікує публікації');
     expect(reserveProfileCardId).toHaveBeenCalled();
-    await waitFor(() => expect(saveCreateProfileMutation).toHaveBeenCalled());
+    await waitFor(() => expect(profileProposalService.createDraft).toHaveBeenCalled());
   });
 
   // Контакт, за яким стрічка вже показала картку, зайнятий: підставлений у нову
@@ -361,15 +417,18 @@ describe('створення картки з набраного у стрічц�
     mockLocationState = { createFromQuery: '380501112233', queryMatchedCards: 2 };
     renderWithNavigationSlot(<ProfileCreationWorkspace />);
 
-    await waitFor(() => expect(saveCreateProfileMutation).toHaveBeenCalled());
-    expect(saveCreateProfileMutation.mock.calls[0][0].data).toEqual({ userId: 'new-card' });
+    // Порожня форма в базу не пишеться: інакше кожне покинуте «Створити»
+    // ставало в черзі адміна порожньою «Новою анкетою».
+    expect(await screen.findByTestId('proposal-editor-kind')).toHaveTextContent('Нова анкета');
+    expect(screen.queryByDisplayValue('380501112233')).not.toBeInTheDocument();
+    expect(profileProposalService.createDraft).not.toHaveBeenCalled();
   });
 
   it('підставляє контакт, коли пошук нічого не знайшов', async () => {
     mockLocationState = { createFromQuery: '380501112233', queryMatchedCards: 0 };
     renderWithNavigationSlot(<ProfileCreationWorkspace />);
 
-    await waitFor(() => expect(saveCreateProfileMutation).toHaveBeenCalled());
-    expect(saveCreateProfileMutation.mock.calls[0][0].data).toEqual({ userId: 'new-card', phone: '380501112233' });
+    await waitFor(() => expect(profileProposalService.createDraft).toHaveBeenCalled());
+    expect(profileProposalService.createDraft.mock.calls[0][0].data).toEqual({ userId: 'new-card', phone: '380501112233' });
   });
 });

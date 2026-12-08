@@ -8,9 +8,34 @@ import { renderAllFields } from './ProfileForm';
 import { CardBackendExtras } from './CardBackendExtras';
 // import { btnExportUsers } from './topBtns/btnExportUsers';
 import StimulationSchedule from './StimulationSchedule';
+import { handleSubmit as submitCardFields } from './smallCard/actions';
+import { isDraftProfileRecord } from 'utils/profileRecordSource';
 import { getEffectiveCycleStatus } from 'utils/cycleStatus';
 import { isJsonStateCard } from 'utils/jsonProfileImport';
 import { comparisonValuesForKey, currentPersonalComment } from 'utils/comparisonValues';
+import { isAdminUid } from 'utils/accessLevel';
+import { dropEntriesPresentInCard, loadListOverlayAdditions } from 'utils/listOverlayAdditions';
+
+const EMPTY_OVERLAY_ADDITIONS = Object.freeze({});
+
+// Доповнення редакторів у картці списку — лише адміну (`listOverlayAdditions`):
+// той самий верхній блок, що й у відкритій картці, показує їх своїм кольором.
+const useListOverlayAdditions = userData => {
+  const cardId = userData?.userId || '';
+  const enabled = Boolean(cardId) && isAdminUid(auth.currentUser?.uid);
+  const [loaded, setLoaded] = React.useState({ cardId: '', fields: EMPTY_OVERLAY_ADDITIONS });
+  React.useEffect(() => {
+    if (!enabled) return undefined;
+    let cancelled = false;
+    loadListOverlayAdditions(cardId)
+      .then(fields => { if (!cancelled) setLoaded({ cardId, fields: fields || EMPTY_OVERLAY_ADDITIONS }); })
+      .catch(error => console.warn('[UsersList] overlay additions unavailable', { userId: cardId, message: error?.message }));
+    return () => { cancelled = true; };
+  }, [cardId, enabled]);
+  return React.useMemo(() => (
+    enabled && loaded.cardId === cardId ? dropEntriesPresentInCard(loaded.fields, userData) : EMPTY_OVERLAY_ADDITIONS
+  ), [enabled, loaded, cardId, userData]);
+};
 
 const cardActionButtonStyle = {
   width: '30px',
@@ -52,6 +77,7 @@ const UserCard = ({
   const shouldShowSchedule = ['stimulation', 'pregnant'].includes(effectiveStatus);
   const [isStimulationScheduleVisible, setIsStimulationScheduleVisible] = React.useState(false);
   const role = userData?.role || userData?.userRole;
+  const overlayFieldAdditions = useListOverlayAdditions(userData);
 
   return (
     <div>
@@ -72,6 +98,7 @@ const UserCard = ({
           onOpenMedications={onOpenMedications}
           setSearch={setSearch}
           additionalActions={actions}
+          overlayFieldAdditions={overlayFieldAdditions}
           stimulationScheduleToggle={shouldShowSchedule
             ? {
                 visible: isStimulationScheduleVisible,
@@ -86,6 +113,22 @@ const UserCard = ({
             userData={scheduleUserData}
             setUsers={setUsers}
             setState={setState}
+            // Графік чернетки пишеться в саму чернетку: без цього
+            // `StimulationSchedule` подає лише `{ userId, ...зміни }`, і
+            // позначки чернетки в записі немає — правка йшла у вузли
+            // готової анкети (так само, як у відкритій картці `AddNewProfile`).
+            onPersistProfileUpdate={isDraftProfileRecord(scheduleUserData)
+              ? (updates, removedKeys = []) => {
+                  // Лише адреса чернетки й змінені поля: знімок картки несе
+                  // старий графік, і другий виклик з того самого жесту (нова
+                  // дата циклу після перебудови графіка) повернув би його.
+                  const draftAddress = Object.fromEntries(Object.entries(scheduleUserData)
+                    .filter(([key]) => key.startsWith('__profileMutation')));
+                  const next = { ...draftAddress, userId: scheduleUserData.userId, ...updates };
+                  removedKeys.forEach(key => delete next[key]);
+                  return submitCardFields(next, 'overwrite', removedKeys).catch(() => undefined);
+                }
+              : undefined}
             onLastCyclePersisted={({ lastCycle, lastDelivery, needsSync }) => {
               if (!needsSync) return;
               const updates = {};

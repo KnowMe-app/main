@@ -9,6 +9,9 @@ import {
   parseDmy,
   paymentDateLabel,
   resolveOpenMonth,
+  listHistoryMonths,
+  renderTemplateText,
+  DEFAULT_TENANT_TEMPLATE,
 } from './utilitiesModel';
 import {
   applyUtilitiesPatch,
@@ -101,18 +104,27 @@ describe('computeMonth', () => {
 describe('новий місяць', () => {
   it('порожній наступний місяць існує лише на екрані й просить усе, чого бракує', () => {
     const data = buildData();
-    const open = resolveOpenMonth(data, 'a645', { today: '2026-11-17' });
-    expect(open).toMatchObject({ mk: '2026-11', virtual: true, date: '2026-11-17' });
+    const open = resolveOpenMonth(data, 'a645', { today: '2026-11-20' });
+    expect(open).toMatchObject({ mk: '2026-11', virtual: true, date: '2026-11-20' });
     // Минулий місяць — його останній день, а не сьогодні.
-    expect(resolveOpenMonth({ ...data, months: {} }, 'a645', { today: '2026-11-17' })).toMatchObject({ mk: '2026-09', date: '2026-09-30' });
+    expect(resolveOpenMonth({ ...data, months: {} }, 'a645', { today: '2026-11-20' })).toMatchObject({ mk: '2026-09', date: '2026-09-30' });
     const missing = listMissing(open, computeMonth(data, open));
-    expect(missing).toEqual(expect.arrayContaining(['Світло день — показник', 'ЖЕК', 'бюджет', 'переплата чи борг жовтня']));
+    expect(missing).toEqual(expect.arrayContaining(['Світло день — показник', 'ЖЕК', 'бюджет']));
+  });
+
+  it('закритий місяць іде в попередні, а наступний — порожній', () => {
+    const data = buildData();
+    expect(resolveOpenMonth(data, 'a645', { today: '2026-11-19' })).toMatchObject({ mk: '2026-11', virtual: true, vals: {} });
+    // Незакритий лишається поточним, хоч і заповнений.
+    data.months.a645['2026-10'].closed = false;
+    expect(resolveOpenMonth(data, 'a645', { today: '2027-03-01' })).toMatchObject({ mk: '2026-10', virtual: false });
+    expect(listHistoryMonths(data, 'a645', '2026-10').map(m => m.mk)).toEqual(['2026-09']);
   });
 
   it('переносить з минулого місяця й пропонує новий тариф з іншої квартири', () => {
     const data = buildData();
     data.months.a646 = { '2026-11': { vals: { light: { tDay: '4.8' } } } };
-    const open = resolveOpenMonth(data, 'a645', { today: '2026-11-17' });
+    const open = resolveOpenMonth(data, 'a645', { today: '2026-11-20' });
     const field = listCarryFields(data.apartments.a645).find(item => item.path === 'vals.light.tDay');
     const suggestions = listSuggestions(data, open, field);
     expect(suggestions.map(item => item.label.replace(/\u00a0/g, ' '))).toEqual(['4,32 — як у жовтні', '4,8 — як у кв. 646']);
@@ -120,7 +132,7 @@ describe('новий місяць', () => {
 
   it('позначка «без змін» / «змінено · було»', () => {
     const data = buildData();
-    const open = { ...resolveOpenMonth(data, 'a645', { today: '2026-11-17' }), vals: { zhek: { e: '768.87' }, inet: { e: '300' } } };
+    const open = { ...resolveOpenMonth(data, 'a645', { today: '2026-11-20' }), vals: { zhek: { e: '768.87' }, inet: { e: '300' } } };
     expect(fieldStatus(data, open, 'vals.zhek.e').kind).toBe('same');
     expect(fieldStatus(data, open, 'vals.inet.e')).toMatchObject({ kind: 'changed', prevValue: '250' });
     expect(fieldStatus(data, open, 'budget').kind).toBe('empty');
@@ -137,6 +149,19 @@ describe('новий місяць', () => {
     expect(paymentDateLabel(data.apartments.a645, '2026-10')).toBe('19.11');
   });
 
+  it('текст для орендаря — шаблон: свої слова, числа з тегів', () => {
+    const data = buildData();
+    const october = month(data, '2026-10');
+    const computed = computeMonth(data, october);
+    const apt = { ...data.apartments.a645, tenantTemplate: 'Добрий день! За {{місяць}}: світло {{світло}} ₴, разом {{разом}} ₴.\n{{коригування}}\n{{Залишок_підпис}} {{залишок}} ₴' };
+    const text = buildTenantText(apt, october, computed).replace(/\u00a0/g, ' ');
+    expect(text).toContain('Добрий день! За жовтень 2026: світло 1 715,04 ₴, разом 3 371,83 ₴.');
+    expect(text).toContain('Різниця оплати: +269,13 ₴');
+    expect(text).toMatch(/\nПереплата 397,30 ₴$/);
+    // Порожній необовʼязковий тег знімає свій рядок, невідомий — лишається.
+    expect(renderTemplateText('a\n{{коригування}}\n{{невідомо}}', DEFAULT_TENANT_TEMPLATE, { tokens: { коригування: '' }, optional: new Set(['коригування']) })).toBe('a\n{{невідомо}}');
+  });
+
   it('дата дд.мм.рррр — лише справжня', () => {
     expect(parseDmy('17.11.2026')).toBe('2026-11-17');
     expect(parseDmy('31.02.2026')).toBeNull();
@@ -149,7 +174,7 @@ describe('зауваження рецензії', () => {
     data.apartments.a645.cats.water.retiredFrom = '2026-11';
     const october = computeMonth(data, month(data, '2026-10'));
     expect(october.result).toBeCloseTo(397.3, 2);
-    const open = resolveOpenMonth(data, 'a645', { today: '2026-11-17' });
+    const open = resolveOpenMonth(data, 'a645', { today: '2026-11-20' });
     expect(computeMonth(data, open).blocks.map(block => block.cat.key)).not.toContain('water');
     // Блок, доданий посеред року, минулих місяців не чіпає.
     data.apartments.a645.cats.gas = { name: 'Газ', type: 'sum', order: 5, since: '2026-11' };
@@ -211,5 +236,47 @@ describe('utilitiesExport', () => {
     expect(october[header.indexOf('ЖЕК — як записано')]).toBe('1340-571.13');
     expect(sheets.settings[0]).toEqual(['Квартира', 'кв. 645']);
     expect(buildExportFileName('кв. 645/1', '2026-11-17')).toBe('Комуналка — кв. 645 1 — 2026-11-17.xlsx');
+  });
+});
+
+describe('payment for the next month', () => {
+  const { buildPaymentValues, renderPaymentText, DEFAULT_PAYMENT_TEMPLATE } = require('./utilitiesModel');
+  const apt = { name: 'Кв', payDay: 19 };
+
+  it('rent + budget − overpayment, as in the owner message', () => {
+    const values = buildPaymentValues(apt, { mk: '2026-10', rent: '21000' }, { budgetSet: true, budget: 3500, result: 12, prevMonth: { mk: '2026-09' }, prevResult: 831.54 });
+    expect(renderPaymentText(null, values)).toBe([
+      'Розрахунок платежу:',
+      '+21000 (оренда)',
+      '+3500 (приблизна комуналка)',
+      '-831,54 (переплата)',
+      '= 23668,46 грн платіж на IBAN.',
+      '',
+      'Призначення і номер рахунку без змін',
+    ].join('\n'));
+    expect(DEFAULT_PAYMENT_TEMPLATE).toContain('{{платіж}}');
+  });
+
+  it('debt adds to the payment, zero balance drops its line, own text stays', () => {
+    const debt = buildPaymentValues(apt, { mk: '2026-10', rent: 21000 }, { budgetSet: true, budget: 3500, result: 5, prevMonth: { mk: '2026-09' }, prevResult: -200 });
+    expect(renderPaymentText('{{залишок}} ({{залишок_підпис}}) → {{платіж}} до {{дата_платежу}}', debt)).toBe('+200 (борг) → 24700 до 19.11');
+    const zero = buildPaymentValues(apt, { mk: '2026-10', rent: 21000 }, { budgetSet: true, budget: 3500, result: 0 });
+    expect(renderPaymentText('a\n{{залишок}} x\n={{платіж}} {{невідомо}}', zero)).toBe('a\n=24500 {{невідомо}}');
+  });
+
+  it('залишок береться з попереднього місяця, а не з поточного', () => {
+    const data = buildData();
+    const open = { ...resolveOpenMonth(data, 'a645', { today: '2026-11-20' }), rent: '21000', budget: '3500' };
+    const values = buildPaymentValues(data.apartments.a645, open, computeMonth(data, open));
+    // Листопад ще без показників, а в платежі — переплата жовтня.
+    expect(values.balance).toBeCloseTo(397.3, 2);
+    expect(renderPaymentText('{{залишок}} ({{залишок_підпис}} за {{залишок_місяць}})', values)).toBe('-397,30 (переплата за жовтня)');
+    // Перший місяць квартири залишку не має.
+    const first = buildPaymentValues(data.apartments.a645, { mk: '2026-09', rent: 1 }, { budgetSet: false, result: 50 });
+    expect(first.balance).toBe(0);
+  });
+
+  it('no rent — no payment', () => {
+    expect(buildPaymentValues(apt, { mk: '2026-10' }, { budgetSet: true, budget: 3500, result: 0 })).toBeNull();
   });
 });

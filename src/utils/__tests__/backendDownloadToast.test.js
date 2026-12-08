@@ -57,6 +57,7 @@ describe('backendDownloadToast admin traffic tracker', () => {
 
   it('tracks backend payloads for the matching test user', () => {
     const { tracker, toast } = loadTracker();
+    window.__BACKEND_TRAFFIC_SILENT_MODE = false;
     window.__getBackendDownloadToastUid = () => tracker.BACKEND_TRAFFIC_TRACKING_TEST_UID;
 
     tracker.recordAdminBackendTraffic(
@@ -73,6 +74,7 @@ describe('backendDownloadToast admin traffic tracker', () => {
 
   it('names the heaviest request in a grouped toast so a big payload is not a mystery', () => {
     const { tracker, toast } = loadTracker();
+    window.__BACKEND_TRAFFIC_SILENT_MODE = false;
     window.__getBackendDownloadToastUid = () => ADMIN_UID;
 
     tracker.recordAdminBackendTraffic(
@@ -90,6 +92,16 @@ describe('backendDownloadToast admin traffic tracker', () => {
     expect(message).toContain('2 tracked');
     expect(message).toContain('users/TG0009');
     expect(message).toContain('%');
+  });
+
+  it('keeps traffic toasts off until the admin turns them on, ignoring the old auto-saved key', () => {
+    localStorage.setItem('backendDownloadSizeToastsEnabled', 'true');
+    const { tracker } = loadTracker();
+    expect(tracker.getBackendDownloadToastsEnabled()).toBe(false);
+    tracker.setBackendDownloadToastsEnabled(true);
+    delete window.__BACKEND_TRAFFIC_SILENT_MODE;
+    expect(tracker.getBackendDownloadToastsEnabled()).toBe(true);
+    localStorage.clear();
   });
 
   it('collects stats while silent mode suppresses toast output', () => {

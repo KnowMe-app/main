@@ -1178,42 +1178,25 @@ describe('InvoiceBuilderPage', () => {
       });
     };
 
-    it('saves the current package & services onto the active payer case', async () => {
-      mockInvoiceData({});
+    it('appends all entries from an issued invoice into the current editor without replacing existing items', async () => {
+      mockInvoiceData({ issuedInvoices: [issuedInvoice] });
       const root = mount();
       await flush();
 
-      await act(async () => { findButton('Save for payer').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await flush();
+      // The past-invoice chip for the issued invoice should be visible.
+      const appendChip = Array.from(container.querySelectorAll('button'))
+        .find(btn => btn.textContent.includes(`No. ${issuedInvoice.invoiceNumber}`));
+      expect(appendChip).toBeTruthy();
 
-      const lastCasesCall = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/payerCases').pop();
-      expect(lastCasesCall).toBeTruthy();
-      const savedCase = lastCasesCall[1].find(payerCase => payerCase.id === 'case-a');
-      expect(savedCase.savedServices).toHaveLength(1);
-      expect(savedCase.savedServices[0]).toMatchObject({ kind: 'item', catalogId: '10' });
-      // The other payer's own saved set is untouched.
-      const untouchedCase = lastCasesCall[1].find(payerCase => payerCase.id === 'case-b');
-      expect(untouchedCase.savedServices).toHaveLength(2);
-
-      await act(async () => { root.unmount(); });
-    });
-
-    it('copies another payer\'s saved package & services into the editor with fresh ids', async () => {
-      mockInvoiceData({});
-      const root = mount();
-      await flush();
-
-      const copySelect = container.querySelector('select[aria-label="Copy package & services from another payer"]');
-      expect(copySelect).toBeTruthy();
-      await act(async () => { selectOption(copySelect, 'case-b'); });
+      await act(async () => { appendChip.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
       const lastServicesCall = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/invoiceServices').pop();
-      expect(lastServicesCall[1]).toHaveLength(2);
-      expect(lastServicesCall[1][0]).toMatchObject({ kind: 'item', catalogId: '11' });
-      expect(lastServicesCall[1][1]).toMatchObject({ kind: 'custom', name: 'Saved one-off', price: 500 });
-      // Cloned, never shared: the copies must not reuse the source case's entry ids.
-      expect(lastServicesCall[1].map(entry => entry.id)).not.toContain('saved-1');
+      // Started with 1 existing item (catalogId '10') + appended 1 from issued invoice.
+      expect(lastServicesCall[1].length).toBeGreaterThan(1);
+      // Cloned: appended ids must not collide with the original issued-invoice entry ids.
+      const appendedIds = lastServicesCall[1].map(e => e.id);
+      expect(appendedIds).not.toContain(issuedInvoice.entries[0]?.id);
 
       await act(async () => { root.unmount(); });
     });
@@ -1313,14 +1296,26 @@ describe('InvoiceBuilderPage', () => {
       await flush();
       await openIssuedInvoices();
 
-      // The package name appears exactly once, as an unnumbered header line.
-      expect(container.innerHTML.split('IVF + ED + SM').length - 1).toBe(1);
-      // The percent row reads "Scheduled payment", never "16000 EUR of ...".
-      expect(container.innerHTML).toContain('Scheduled payment');
-      expect(container.innerHTML).not.toContain('16000 EUR of');
-      expect(container.innerHTML).toContain('Deposit for medical expenses of SM');
-      // The summary counts the billed lines only (scheduled payment + deposit), not the header.
-      expect(container.innerHTML).toContain('2 items');
+      // Scope the existing history contract to the actual issued invoice, not the
+      // separate Past invoices append preview that now shows service names too.
+      const historyCard = Array.from(container.querySelectorAll('details'))
+        .find(node => node.querySelector('summary')?.textContent.includes(`Invoice No. ${issuedInvoice.invoiceNumber}`));
+      expect(historyCard).toBeTruthy();
+      expect(historyCard.textContent.split('IVF + ED + SM').length - 1).toBe(1);
+      expect(historyCard.textContent).toContain('Scheduled payment');
+      expect(historyCard.textContent).not.toContain('16000 EUR of');
+      expect(historyCard.textContent).toContain('Deposit for medical expenses of SM');
+      expect(historyCard.querySelector('summary').textContent).toContain('2 items');
+
+      // Past invoices is independently useful: one package header, actual payment
+      // description and one-off line, without repeated legacy package headers.
+      const preview = Array.from(container.querySelectorAll('button'))
+        .find(node => node.title === `Add all items from invoice No. ${issuedInvoice.invoiceNumber} to the current invoice`);
+      expect(preview).toBeTruthy();
+      expect(Array.from(preview.querySelectorAll('span'))
+        .filter(node => node.textContent === 'IVF + ED + SM')).toHaveLength(1);
+      expect(preview.textContent).toContain('16000 EUR of IVF + ED + SM');
+      expect(preview.textContent).toContain('Deposit for medical expenses of SM');
 
       await act(async () => { root.unmount(); });
     });

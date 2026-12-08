@@ -2,29 +2,36 @@ import { get, push, ref, remove, runTransaction, set, update } from 'firebase/da
 
 import {
   PUBLIC_COMMENTS_ROOT_PATH,
+  auth,
   database,
   removeCardAndSearchId,
   reportSearchIdIndexFailure,
   syncUserSearchKeyIndex,
   syncMatchingCardIndex,
 } from 'components/config';
-import { buildOverlayFromDraft, getOverlaysForCard, purgeCardOverlays } from './multiAccountEdits';
-import { ADMIN_UIDS, isReadOnlyAdminUid } from './accessLevel';
+import { ADMIN_UIDS, canGrantProfilePrivileges, isReadOnlyAdminUid } from './accessLevel';
+import { buildOverlayFromDraft, collectOverlaySearchIdValues, getOverlaysForCard, purgeCardOverlays } from './multiAccountEdits';
 import { getProfileMutationOwnerPath } from './profileDraftIndexing';
+import { removeProfileDraftCard, writeProfileDraftCard } from './profileDraftCard';
+import { appendProfileProposalJournal } from './profileProposalJournal';
+import { profileProposalPaths, usesUnifiedProposalStorage } from './profileProposalStoragePaths';
+import { PROFILE_NODES } from './profileNodeSchema';
 import { buildProfileNodePatch } from './profileNodeWriter';
+import { areProposalValuesEqual } from './profileProposals';
 import {
   SEARCH_ID_INDEXED_FIELDS,
   appendSearchIdEntryId,
   buildSearchIdClaimKey,
   buildSearchIdEntryPath,
+  buildSearchIdValueKey,
   describeSearchIdRecord,
   readSearchIdEntryIds,
   removeSearchIdEntryId,
 } from './searchKeyUtils';
 
-export const PROFILE_MUTATIONS_ROOT = 'multiData/profileMutations';
-export const PROFILE_IDENTITY_CLAIMS_ROOT = 'multiData/profileIdentityClaims';
-export const PROFILE_MUTATION_HISTORY_ROOT = 'multiData/profileMutationHistory';
+export const PROFILE_MUTATIONS_ROOT = profileProposalPaths.create;
+export const PROFILE_IDENTITY_CLAIMS_ROOT = profileProposalPaths.identityClaims;
+export const PROFILE_MUTATION_HISTORY_ROOT = profileProposalPaths.createHistory;
 
 export const getProfileMutationPath = (creatorUid, cardId) => (
   `${PROFILE_MUTATIONS_ROOT}/${creatorUid}${cardId ? `/${cardId}` : ''}`
@@ -52,6 +59,9 @@ const withProfileSaveStage = async (profileSaveStage, operation) => {
     throw error;
   }
 };
+
+const mutationError = (code, details = {}) => Object.assign(new Error(code), { code, ...details });
+const hasActivePublication = mutation => mutation?.status === 'publishing' && Boolean(mutation.publicationAttemptId);
 
 export const buildProfileRevisionHistory = ({ cardId, actorUid, previousData, nextData, at, revision }) => (
   previousData == null ? [] : Object.entries(buildOverlayFromDraft(previousData, nextData || {}))
@@ -305,17 +315,42 @@ const indexDraftSearchIdEntries = (cardId, profile) => Promise.all(
 // Without this half of the sync, clearing a draft hid it in the UI but left
 // its old contacts discoverable and (through identity claims) unavailable to
 // a replacement card.
-const removeStaleDraftSearchIdEntries = (cardId, previousProfile, nextProfile) => {
+const removeStaleDraftSearchIdEntries = async (cardId, creatorUid, previousProfile, nextProfile) => {
   const nextPaths = new Set(draftSearchIdRecords(nextProfile).map(record => record.path));
-  return Promise.all(draftSearchIdRecords(previousProfile)
-    .filter(record => !nextPaths.has(record.path))
+  const retired = draftSearchIdRecords(previousProfile).filter(record => !nextPaths.has(record.path));
+  if (!retired.length) return;
+  retired.forEach(record => confirmedDraftSearchIdEntries.delete(`${record.path}|${cardId}`));
+
+  // Після збереження та сама адреса могла вже отримати свіжішу ревізію.
+  // Значення може й далі належати іншому дописувачеві чернетки.
+  let referencedPaths;
+  try {
+    const [draft, overlays, projection] = await Promise.all([
+      get(ref(database, getProfileMutationPath(creatorUid, cardId))),
+      get(ref(database, `${profileProposalPaths.update}/${cardId}`)),
+      get(ref(database, `${PROFILE_NODES.matchingCards}/${cardId}`)),
+    ]);
+    const current = draft.val();
+    if (!current || current.status !== 'pendingReview' || projection.exists()) return;
+    referencedPaths = new Set([
+      ...draftSearchIdRecords(current.data).map(record => record.path),
+      ...Object.values(overlays.val() || {}).flatMap(collectOverlaySearchIdValues).map(({ field, value }) => (
+        buildSearchIdEntryPath(buildSearchIdValueKey(field, value), field)
+      )),
+    ]);
+  } catch (error) {
+    console.warn('[profileMutations] джерела ключів чернетки не прочитано', { cardId, error });
+    return;
+  }
+
+  await Promise.all(retired.filter(record => !referencedPaths.has(record.path))
     .map(record => runTransaction(
       ref(database, record.path),
-      current => removeSearchIdEntryId(current, cardId),
+      current => (current == null || readSearchIdEntryIds(current).includes(cardId)
+        ? removeSearchIdEntryId(current, cardId)
+        : undefined),
       { applyLocally: false },
-    ).then(() => {
-      confirmedDraftSearchIdEntries.delete(`${record.path}|${cardId}`);
-    }).catch(error => {
+    ).catch(error => {
       console.warn('[profileMutations] старий ключ чернетки не знято з searchId', {
         cardId,
         path: record.path,
@@ -364,9 +399,16 @@ export const saveCreateProfileMutation = async ({
   actorUid,
   data,
   expectedRevision,
+  expectedCurrent,
+  proposalId,
+  proposalRevision,
   skipRevisionHistory = false,
 }) => {
   if (!cardId || !creatorUid || !actorUid) throw new Error('cardId, creatorUid and actorUid are required');
+  const guarded = expectedCurrent !== undefined;
+  if (guarded && proposalRevision !== undefined && (!Number.isSafeInteger(proposalRevision) || proposalRevision < 1)) {
+    throw mutationError('INVALID_DRAFT');
+  }
   let identityKeys;
   let acquiredIdentityKeys;
   let duplicateConflicts;
@@ -387,33 +429,36 @@ export const saveCreateProfileMutation = async ({
   let result;
   try {
     result = await runTransaction(ref(database, getProfileMutationPath(creatorUid, cardId)), current => {
+      if (guarded && !areProposalValuesEqual(current, expectedCurrent)) {
+        conflict = 'REVISION_CONFLICT';
+        // Порожній кеш SDK має звіритися із сервером. Якщо запис справді
+        // видалено, транзакція не відновить його зі старого знімка.
+        return current === null ? null : undefined;
+      }
       previousIdentityKeys = current?.identityKeys || [];
       previousData = current?.data || {};
-      if (current && current.createdBy !== creatorUid) {
+      const storedCreator = current?.createdBy ?? (guarded ? creatorUid : undefined);
+      if (current && storedCreator !== creatorUid) {
         conflict = 'Profile mutation belongs to another user';
         return undefined;
       }
-      // A previous client/version may have failed after the temporary
-      // publishing transition. Treat the next explicit autosave as recovery
-      // instead of permanently trapping the draft in REVISION_CONFLICT.
-      if (current && (current.deleting || (
-        current.status !== 'pendingReview' && current.status !== 'private' && current.status !== 'publishing'
-      ))) {
+      // Старі publishing-записи без мітки лишаються відновлюваними. Нову
+      // публікацію інша вкладка не скасовує збереженням старої форми.
+      if (current?.deleting || hasActivePublication(current) || (current && !['pendingReview', 'private', 'publishing'].includes(current.status))) {
         conflict = 'REVISION_CONFLICT';
         return undefined;
-      }
-      // Revision zero is used for a new draft. A save from an existing editor
-      // must compare with the server without recreating a deleted record.
-      if (!current && Number(expectedRevision) > 0) {
-        conflict = 'REVISION_CONFLICT';
-        return null;
       }
       if (current && expectedRevision != null && Number(current.revision) !== Number(expectedRevision)) {
         conflict = 'REVISION_CONFLICT';
         return undefined;
       }
+      if (!current && Number(expectedRevision) > 0) {
+        conflict = 'REVISION_CONFLICT';
+        return null;
+      }
       const now = Date.now();
-      const revision = Number(current?.revision || 0) + 1;
+      const revision = guarded && proposalRevision !== undefined ? proposalRevision : Number(current?.revision || 0) + 1;
+      const retainedProposalId = current?.proposalId ?? proposalId;
       // Use the same normalization/diff representation as editor overlays so
       // both audit streams can be rendered by the same admin UI.
       revisionHistory = skipRevisionHistory ? [] : buildProfileRevisionHistory({
@@ -434,6 +479,7 @@ export const saveCreateProfileMutation = async ({
         revision,
         status: 'pendingReview',
         ...(current?.status === 'publishing' ? { acceptedAt: null } : {}),
+        ...(retainedProposalId ? { proposalId: retainedProposalId } : {}),
         identityKeys,
       };
     }, { applyLocally: false });
@@ -442,22 +488,28 @@ export const saveCreateProfileMutation = async ({
     error.profileSaveStage = 'profile-mutation';
     throw error;
   }
-  if (!result.committed || !result.snapshot.val()) {
+  if (!result.committed || ((guarded || Number(expectedRevision) > 0) && !result.snapshot.val())) {
     // Only keys absent from the durable draft were acquired by this failed save.
     const existing = result.snapshot.val();
-    const newlyClaimed = identityKeys.filter(key => !(existing?.identityKeys || []).includes(key));
+    const newlyClaimed = (guarded ? acquiredIdentityKeys : identityKeys)
+      .filter(key => !(existing?.identityKeys || []).includes(key));
+    if (guarded) {
+      await releaseProfileIdentities(cardId, newlyClaimed).catch(error => {
+        console.warn('[profileMutations] claims not released after conflict', { cardId, error });
+      });
+      throw mutationError('REVISION_CONFLICT', { profileSaveStage: 'profile-mutation' });
+    }
     await releaseProfileIdentities(cardId, newlyClaimed);
     throw new Error(conflict || 'REVISION_CONFLICT');
   }
   const mutation = result.snapshot.val();
   if (revisionHistory.length) {
-    const historyRef = ref(database, getProfileMutationHistoryPath(cardId));
-    const historyUpdates = revisionHistory.reduce((entries, entry) => {
-      const key = push(historyRef).key;
-      if (key) entries[key] = entry;
-      return entries;
-    }, {});
-    if (Object.keys(historyUpdates).length) await update(historyRef, historyUpdates);
+    try {
+      await appendProfileProposalJournal(database, 'create', cardId, revisionHistory);
+    } catch (error) {
+      if (!guarded) throw error;
+      throw mutationError('PARTIAL_WRITE', { cause: error, profileSaveStage: 'mutation-history' });
+    }
   }
   // Чернетка потрапляє в `searchId` тут, а не аж на публікації.
   //
@@ -478,13 +530,17 @@ export const saveCreateProfileMutation = async ({
   // руками (`npx firebase deploy --only database`), і поки їх немає, кожна
   // нова чернетка тихо лишалась би поза пошуком.
   await Promise.all([
-    removeStaleDraftSearchIdEntries(cardId, previousData, mutation.data),
+    removeStaleDraftSearchIdEntries(cardId, mutation.createdBy || creatorUid, previousData, mutation.data),
     indexDraftSearchIdEntries(cardId, mutation.data),
   ]);
   // Той самий крок, але для «хто автор»: без нього знайдена чернетка
   // відкривається рівно авторові й службовому читачеві (див.
   // `PROFILE_MUTATION_OWNERS_NODE`).
   await indexDraftOwner(cardId, mutation.createdBy || creatorUid);
+  // Картка чернетки — те, що бачить про неї сторонній читач (див.
+  // `utils/profileDraftCard`). Пишеться після запису: правило перевіряє,
+  // що чернетка вже лежить під автором.
+  await writeProfileDraftCard(database, cardId, mutation);
   // Cleanup is idempotent bookkeeping after the revision is already committed.
   await releaseProfileIdentities(cardId, previousIdentityKeys.filter(key => !identityKeys.includes(key))).catch(error => {
     console.warn('[profileMutations] старі заявки на унікальність не знято', { cardId, error });
@@ -603,171 +659,216 @@ export const loadAllCreateProfileMutations = async () => {
   ));
 };
 
-export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expectedRevision, finalData }) => {
+const readCanonicalProfileNodes = cardId => Promise.all(
+  Object.values(PROFILE_NODES).map(node => get(ref(database, `${node}/${cardId}`))),
+);
+
+const ensureCanonicalProfileAbsent = async cardId => {
+  if ((await readCanonicalProfileNodes(cardId)).some(node => node.exists())) {
+    throw mutationError('REVISION_CONFLICT');
+  }
+};
+
+const storedPublicationData = value => {
+  if (value == null) return undefined;
+  if (typeof value !== 'object') return value;
+  const children = Object.entries(value)
+    .map(([key, child]) => [key, storedPublicationData(child)])
+    .filter(([, child]) => child !== undefined);
+  return children.length ? Object.fromEntries(children) : undefined;
+};
+
+export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expectedRevision, expectedCurrent, finalData }) => {
   if (!cardId || !creatorUid) throw new Error('cardId and creatorUid are required');
-  const acceptedAt = Date.now();
-  let conflict = 'Profile mutation not found';
-  let acceptedProfile = null;
+  const actorUid = auth?.currentUser?.uid;
+  if (!canGrantProfilePrivileges(actorUid)) {
+    throw mutationError('PERMISSION_DENIED', { profileSaveStage: 'mutation-transition' });
+  }
+
   const mutationPath = getProfileMutationPath(creatorUid, cardId);
+  const mutationRef = ref(database, mutationPath);
+  const readMutation = async () => (await get(mutationRef)).val();
   const pendingMutation = await withProfileSaveStage('mutation-transition', async () => {
-    const mutationSnapshot = await get(ref(database, mutationPath));
-    const currentMutation = mutationSnapshot.val();
-    if (!currentMutation) throw new Error(conflict);
+    const currentMutation = await readMutation();
+    if (!currentMutation) throw new Error('Profile mutation not found');
     if (currentMutation.operation !== 'create') throw new Error('Profile mutation is not a create mutation');
-    if (currentMutation.deleting) throw new Error('Profile mutation is being deleted');
+    if (currentMutation.deleting) throw mutationError('REVISION_CONFLICT');
     return currentMutation;
   });
   const candidateProfile = { ...cleanObject(finalData || pendingMutation.data), userId: cardId };
-  const { keys: identityKeys, acquiredKeys: acquiredIdentityKeys } = await withProfileSaveStage(
-    'identity-claim',
-    () => claimProfileIdentities({ cardId, data: candidateProfile }),
+  const acceptsCandidate = record => (
+    record?.status === 'accepted'
+    && Number(record.revision) === Number(expectedRevision)
+    && areProposalValuesEqual(storedPublicationData(record.data), storedPublicationData(candidateProfile))
   );
-  const previousIdentityKeys = pendingMutation.identityKeys || [];
-  const restorePendingMutation = () => runTransaction(ref(database, mutationPath), current => (
-    current?.status === 'publishing' && current?.acceptedAt === acceptedAt
-      ? { ...current, status: pendingMutation.status, acceptedAt: null }
-      : current
-  ), { applyLocally: false });
-  let result;
-  try {
-    result = await runTransaction(ref(database, mutationPath), mutation => {
-      // The Web SDK can invoke an updater with null before its local cache has
-      // the value just read from the server. Returning null (rather than
-      // aborting or restoring pendingMutation) lets the transaction compare
-      // that state with the server: an existing value causes a retry, while a
-      // concurrently deleted value remains deleted.
-      if (!mutation) {
-        conflict = 'Profile mutation not found';
-        return null;
-      }
-      if (mutation.operation !== 'create') {
-        conflict = 'Profile mutation is not a create mutation';
-        return undefined;
-      }
-      if (mutation.deleting) {
-        conflict = 'Profile mutation is being deleted';
-        return undefined;
-      }
-      if (mutation.status !== 'pendingReview' && mutation.status !== 'private' && mutation.status !== 'publishing') {
-        conflict = 'Profile mutation is not publishable';
-        return undefined;
-      }
-      if (Number(mutation.revision) !== Number(expectedRevision)) {
-        conflict = 'REVISION_CONFLICT';
-        return undefined;
-      }
-      acceptedProfile = candidateProfile;
-      return { ...mutation, data: acceptedProfile, identityKeys, status: 'publishing', acceptedAt };
-    }, { applyLocally: false });
-  } catch (error) {
-    await releaseProfileIdentities(cardId, acquiredIdentityKeys).catch(() => {});
-    error.profileSaveStage = 'mutation-transition';
-    throw error;
-  }
-  if (!result.committed || !result.snapshot.val()) {
-    await releaseProfileIdentities(cardId, identityKeys.filter(key => !previousIdentityKeys.includes(key)));
-    const error = new Error(conflict);
-    error.profileSaveStage = 'mutation-transition';
-    throw error;
-  }
-  const mutation = result.snapshot.val();
-  // Finish all fallible index work before the single publication update. A
-  // publishing record is deliberately retryable after an interrupted attempt.
-  try {
-    await withProfileSaveStage(
-      'search-id-index',
-      () => syncProfileSearchIdIndex(cardId, acceptedProfile),
-    );
-    await withProfileSaveStage(
-      'search-key-index',
-      () => syncUserSearchKeyIndex(cardId, {}, acceptedProfile),
-    );
-  } catch (error) {
-    await restorePendingMutation().catch(() => {});
-    throw error;
-  }
-  const pendingOverlays = await getOverlaysForCard(cardId).catch(error => {
-    console.warn('[profileMutations] pending overlays unavailable', error);
-    return {};
+  const finishRetry = async record => withProfileSaveStage('matching-card-index', async () => {
+    const projection = await get(ref(database, `${PROFILE_NODES.matchingCards}/${cardId}`));
+    if (!projection.exists()) throw mutationError('PARTIAL_WRITE');
+    return record.data;
   });
-  // Once the canonical card is published, unresolved proposals are a private
-  // admin review queue. Keep their fields intact and mark only the existing
-  // editor nodes; non-admin profile screens ignore this marker.
-  const pendingOverlayVisibility = Object.keys(pendingOverlays).reduce((updates, editorUserId) => {
-    updates[`multiData/edits/${cardId}/${editorUserId}/adminOnly`] = true;
-    return updates;
-  }, {});
+  if (acceptsCandidate(pendingMutation)) return finishRetry(pendingMutation);
+  if (expectedCurrent !== undefined && !areProposalValuesEqual(pendingMutation, expectedCurrent)) {
+    throw mutationError('REVISION_CONFLICT', { profileSaveStage: 'mutation-transition' });
+  }
 
-  // Анкета лягає у власні вузли, а не в legacy `/users`. `/users` — вузол
-  // акаунтів, і його дзеркалять для мобільного застосунку; у картки, яку завела
-  // адміністраторка, акаунта немає, тож у `/users` вона лише вдавала б його.
-  // Веб же з legacy не читає взагалі: анкету збирає `readProfileFromNodes`, і
-  // до цієї правки опублікована чернетка не мала в нових вузлах жодного поля.
-  //
-  // Keep the critical atomic publication deliberately small. Optional review
-  // bookkeeping has stricter/legacy rules and must never prevent the profile
-  // nodes from being published together with its mutation.
-  const publishedNodes = buildProfileNodePatch(cardId, acceptedProfile);
-  // Анкета мусить існувати хоча б в одному вузлі: правило картки стрічки питає
-  // саме про це. Чернетка, у якій заповнене лише те, що живе в самій картці
-  // (імʼя, місто, дата народження), власних полів у вузлах не має — тоді вузол
-  // відкриває дата публікації, у тому ж вигляді, у якому її кладе `makeNewUser`.
+  const acceptedAt = Date.now();
+  const publicationAttemptId = push(mutationRef).key;
+  if (!publicationAttemptId) throw mutationError('WRITE_FAILED', { profileSaveStage: 'mutation-transition' });
+  let conflict = 'REVISION_CONFLICT';
+  let acceptedRetry;
+  const claimPublication = current => {
+    if (!current) {
+      // SDK може почати з порожнього кешу. Нехай порівняє null із сервером.
+      conflict = 'Profile mutation not found';
+      return null;
+    }
+    conflict = 'REVISION_CONFLICT';
+    if (acceptsCandidate(current)) {
+      acceptedRetry = current;
+      return undefined;
+    }
+    if (!areProposalValuesEqual(current, pendingMutation)
+      || Number(current.revision) !== Number(expectedRevision)
+      || current.deleting
+      || hasActivePublication(current)
+      || !['pendingReview', 'private', 'publishing'].includes(current.status)) return undefined;
+
+    return { ...current, status: 'publishing', acceptedAt, publicationAttemptId, publicationActorUid: actorUid };
+  };
+  let mutation;
+  try {
+    const result = await withProfileSaveStage('mutation-transition', () => (
+      runTransaction(mutationRef, claimPublication, { applyLocally: false })
+    ));
+    if (result.committed) mutation = result.snapshot.val();
+  } catch (error) {
+    const latest = await readMutation().catch(() => null);
+    // Втрачена відповідь не створює другу спробу, якщо запис першої вже в базі.
+    if (latest?.status !== 'publishing' || latest.publicationAttemptId !== publicationAttemptId
+      || latest.publicationActorUid !== actorUid) throw error;
+    mutation = latest;
+  }
+  if (acceptedRetry) return finishRetry(acceptedRetry);
+  if (!mutation) throw mutationError(conflict, { profileSaveStage: 'mutation-transition' });
+
+  const restorePendingMutation = async () => {
+    const rollback = await runTransaction(mutationRef, current => {
+      if (!current) return null;
+      if (!areProposalValuesEqual(current, mutation)) return undefined;
+      return pendingMutation;
+    }, { applyLocally: false });
+    return rollback.committed && areProposalValuesEqual(rollback.snapshot.val(), pendingMutation);
+  };
+
+  // Правила завершення публікації ще раз звіряють мітку й відсутність
+  // канонічної анкети під цим ID в атомарному записі.
+  const publishedNodes = buildProfileNodePatch(cardId, candidateProfile);
   if (!Object.keys(publishedNodes).length) {
     publishedNodes[`profileTechnical/${cardId}/createdAt`] = new Date(acceptedAt)
       .toISOString()
       .split('T')[0];
   }
+
+  let identityKeys = [];
+  let acquiredIdentityKeys = [];
+  let pendingOverlays = {};
   try {
-    await withProfileSaveStage('publication-update', () => update(ref(database), {
-      ...publishedNodes,
-      [mutationPath]: { ...mutation, status: 'accepted' },
-    }));
+    await withProfileSaveStage('publication-update', () => ensureCanonicalProfileAbsent(cardId));
+    await withProfileSaveStage('identity-claim', async () => {
+      const claims = await claimProfileIdentities({ cardId, data: candidateProfile });
+      identityKeys = claims.keys;
+      acquiredIdentityKeys = claims.acquiredKeys;
+      if (claims.conflicts.length) {
+        throw mutationError('DUPLICATE_PROFILE', { duplicateConflicts: claims.conflicts });
+      }
+    });
+    await withProfileSaveStage('search-id-index', () => syncProfileSearchIdIndex(cardId, candidateProfile));
+    await withProfileSaveStage('search-key-index', () => syncUserSearchKeyIndex(cardId, {}, candidateProfile));
+    pendingOverlays = await getOverlaysForCard(cardId).catch(error => {
+      console.warn('[profileMutations] pending overlays unavailable', error);
+      return {};
+    });
+
+    await withProfileSaveStage('publication-update', async () => {
+      await ensureCanonicalProfileAbsent(cardId);
+      await update(ref(database), {
+        ...publishedNodes,
+        [mutationPath]: { ...mutation, data: candidateProfile, identityKeys, status: 'accepted' },
+      });
+    });
   } catch (error) {
-    error.profileSaveTargets = ['profile-nodes', 'mutation-status'];
-    error.profileSaveRecovered = Boolean((await restorePendingMutation().catch(() => null))?.committed);
-    throw error;
+    if (error.profileSaveStage === 'publication-update') {
+      error.profileSaveTargets = ['profile-nodes', 'mutation-status'];
+    }
+    // Відповідь могла загубитися після атомарного запису. Перевіряємо саме
+    // свій результат, не відкочуємо опубліковану картку й не пишемо її ще раз.
+    const latest = error.profileSaveStage === 'publication-update' ? await readMutation().catch(() => null) : null;
+    if (!(latest?.publicationAttemptId === publicationAttemptId && acceptsCandidate(latest))) {
+      error.profileSaveRecovered = await restorePendingMutation().catch(() => false);
+      if (error.profileSaveRecovered) await releaseProfileIdentities(cardId, acquiredIdentityKeys).catch(() => {});
+      throw error;
+    }
   }
 
-  // Картка стрічки будується після тіла, а не разом з рештою індексів: правило
-  // `matchingCards/$uid` вимагає, щоб анкета вже десь існувала
-  // (`root.child('profileDetails').child($uid).exists()` і так далі). Поки
-  // проєкція йшла перед публікацією, вона на новій анкеті мовчки відпадала за
-  // правами — `syncMatchingCardIndex` помилок не кидає, — і щойно опублікована
-  // картка не з'являлась ані в стрічці, ані в пошуку за частиною id.
-  await withProfileSaveStage(
-    'matching-card-index',
-    () => syncMatchingCardIndex(cardId, acceptedProfile, { bumpRevision: true }),
-  );
+  // Правило проєкції перевіряє наявність тіла, тож додаємо її після нього.
+  await withProfileSaveStage('matching-card-index', async () => {
+    const projection = await syncMatchingCardIndex(cardId, candidateProfile, { bumpRevision: true, onlyIfMissing: true });
+    if (projection === null) throw mutationError('PARTIAL_WRITE');
+  });
 
-  // Cleanup is best-effort: legacy overlays and child-only history rules must
-  // not roll back a successfully published canonical card.
+  // Нерозглянуті шари лишаються в черзі адмінів після публікації.
+  const pendingOverlayVisibility = Object.fromEntries(Object.keys(pendingOverlays).map(editorUserId => [
+    `${profileProposalPaths.update}/${cardId}/${editorUserId}/adminOnly`, true,
+  ]));
   if (Object.keys(pendingOverlayVisibility).length) {
     update(ref(database), pendingOverlayVisibility).catch(error => {
       console.warn('[profileMutations] overlay visibility cleanup unavailable', error);
     });
   }
-  remove(ref(database, `${PROFILE_MUTATION_HISTORY_ROOT}/${cardId}`)).catch(error => {
-    console.warn('[profileMutations] revision history cleanup unavailable', error);
-  });
-  releaseProfileIdentities(cardId, previousIdentityKeys.filter(key => !identityKeys.includes(key))).catch(() => {});
-  return acceptedProfile;
+  if (!usesUnifiedProposalStorage) {
+    remove(ref(database, getProfileMutationHistoryPath(cardId))).catch(error => {
+      console.warn('[profileMutations] revision history cleanup unavailable', error);
+    });
+  }
+  releaseProfileIdentities(cardId, (pendingMutation.identityKeys || []).filter(key => !identityKeys.includes(key))).catch(() => {});
+  // Опублікована анкета має власну картку стрічки; картку чернетки знімаємо.
+  await removeProfileDraftCard(database, cardId);
+  return candidateProfile;
 };
 
-export const rejectCreateProfileMutation = async ({ cardId, creatorUid, expectedRevision }) => {
+export const rejectCreateProfileMutation = async ({ cardId, creatorUid, expectedRevision, expectedCurrent }) => {
   if (!cardId || !creatorUid) throw new Error('cardId and creatorUid are required');
-  let conflict = 'Profile mutation not found';
-  const result = await runTransaction(ref(database, getProfileMutationPath(creatorUid, cardId)), mutation => {
-    if (!mutation) return undefined;
-    if (mutation.status !== 'pendingReview') return undefined;
-    if (Number(mutation.revision) !== Number(expectedRevision)) {
-      conflict = 'REVISION_CONFLICT';
-      return undefined;
+  if (!canGrantProfilePrivileges(auth?.currentUser?.uid)) {
+    throw mutationError('PERMISSION_DENIED', { profileSaveStage: 'mutation-transition' });
+  }
+
+  const mutation = await withProfileSaveStage('mutation-transition', async () => {
+    const mutationRef = ref(database, getProfileMutationPath(creatorUid, cardId));
+    const existing = (await get(mutationRef)).val();
+    if (!existing) throw mutationError('DRAFT_NOT_FOUND');
+    const reviewBase = expectedCurrent === undefined ? existing : expectedCurrent;
+    if (!areProposalValuesEqual(existing, reviewBase) || existing.operation !== 'create'
+      || existing.status !== 'pendingReview' || Number(existing.revision) !== Number(expectedRevision)) {
+      throw mutationError('REVISION_CONFLICT');
     }
-    return { ...mutation, status: 'private', revision: Number(mutation.revision || 0) + 1, updatedAt: Date.now() };
-  }, { applyLocally: false });
-  if (!result.committed) throw new Error(conflict);
-  const mutation = result.snapshot.val();
-  releaseProfileIdentities(cardId, mutation.identityKeys || []).catch(() => {});
+
+    const updatedAt = Date.now();
+    const result = await runTransaction(mutationRef, current => {
+      // Порожній локальний кеш має звіритися з сервером, не відновлюючи
+      // чернетку, яку видалили між читанням і транзакцією.
+      if (current == null) return null;
+      if (!areProposalValuesEqual(current, reviewBase)) return undefined;
+      return { ...current, status: 'private', revision: Number(current.revision || 0) + 1, updatedAt };
+    }, { applyLocally: false });
+    const returned = result.snapshot.val();
+    if (!returned) throw mutationError('DRAFT_NOT_FOUND');
+    if (!result.committed) throw mutationError('REVISION_CONFLICT');
+    return returned;
+  });
+
+  await releaseProfileIdentities(cardId, mutation.identityKeys || []).catch(() => {});
+  // Повернута автору чернетка лишається видимою всім на рівні картки.
+  await writeProfileDraftCard(database, cardId, mutation);
   return mutation;
 };
 
@@ -802,24 +903,41 @@ export const rejectCreateProfileMutation = async ({ cardId, creatorUid, expected
  * не має лишати персональні дані в усіх інших. Звіт називає, що не доїхало, —
  * мовчазне «видалено» на половині видалених слідів уже коштувало б розбору.
  */
-export const deleteCreateProfileMutation = async ({ cardId, creatorUid, retryIncomplete = false }) => {
+export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expectedCurrent, retryIncomplete = false }) => {
   if (!cardId || !creatorUid) throw new Error('cardId and creatorUid are required');
 
   const mutationRef = ref(database, getProfileMutationPath(creatorUid, cardId));
-  const snapshot = await get(mutationRef);
-  let mutation = snapshot.exists() ? snapshot.val() : null;
-  if (retryIncomplete && mutation) {
-    // Keep the status for the cleanup rules, but stop editors and publishers
-    // before reading the final revision and removing its index entries.
-    const deletion = await runTransaction(mutationRef, current => {
-      if (!current) return null;
-      if (current.status === 'publishing' || current.status === 'accepting') return undefined;
-      return { ...current, deleting: true };
-    }, { applyLocally: false });
-    if (!deletion.committed) {
-      throw new Error('Анкета публікується. Дочекайтеся завершення і повторіть видалення.');
+  const guarded = expectedCurrent !== undefined;
+  let mutation;
+  if (guarded) {
+    if (!expectedCurrent || (expectedCurrent.operation ?? 'create') !== 'create'
+      || (expectedCurrent.createdBy ?? creatorUid) !== creatorUid
+      || (expectedCurrent.cardId ?? cardId) !== cardId
+      || !['pendingReview', 'private'].includes(expectedCurrent.status)) {
+      throw mutationError('INVALID_DRAFT');
     }
-    mutation = deletion.snapshot.val();
+
+    let matched = false;
+    const result = await runTransaction(mutationRef, current => {
+      matched = areProposalValuesEqual(current, expectedCurrent);
+      return matched || current === null ? null : undefined;
+    }, { applyLocally: false });
+    if (!matched || !result.committed) throw mutationError('REVISION_CONFLICT');
+    mutation = expectedCurrent;
+  } else {
+    const snapshot = await get(mutationRef);
+    mutation = snapshot.exists() ? snapshot.val() : null;
+    if (retryIncomplete && mutation && mutation.status !== 'accepted') {
+      // Preserve the status required by the storage rules while blocking writes.
+      const deletion = await runTransaction(mutationRef, current => {
+        if (!current) return null;
+        if (!areProposalValuesEqual(current, mutation) || hasActivePublication(current)
+          || current.status === 'accepting') return undefined;
+        return { ...current, deleting: true };
+      }, { applyLocally: false });
+      if (!deletion.committed) throw new Error('Анкета змінилася або публікується. Повторіть видалення.');
+      mutation = deletion.snapshot.val();
+    }
   }
   const data = mutation?.data || {};
 
@@ -831,6 +949,24 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, retryInc
       failures.push({ step: name, message: error?.message || String(error) });
     }
   };
+
+  if (guarded) {
+    // Право автора записати чернетку не резервує глобально її cardId.
+    // Не чистимо шляхи за cardId, якщо під ним лишилася інша чернетка або анкета.
+    await step('sharedReferences', async () => {
+      const [drafts, ...profileNodes] = await Promise.all([
+        get(ref(database, PROFILE_MUTATIONS_ROOT)),
+        ...Object.values(PROFILE_NODES).map(node => get(ref(database, `${node}/${cardId}`))),
+      ]);
+      const anotherDraft = Object.values(drafts.val() || {}).some(records => (
+        records != null && Object.prototype.hasOwnProperty.call(records, cardId)
+      ));
+      if (anotherDraft || profileNodes.some(node => node.exists())) {
+        throw new Error('Card ID is still used by another profile record');
+      }
+    });
+    if (failures.length) return { cardId, creatorUid, existed: true, failures };
+  }
 
   // Заявки знімаються за тим переліком, який чернетка сама про себе зберегла;
   // якщо його немає (стара чернетка), виводимо його з даних — так само, як це
@@ -848,14 +984,30 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, retryInc
         ref(database, buildSearchIdEntryPath(record.valueKey, record.field)),
         current => removeSearchIdEntryId(current, cardId),
         { applyLocally: false },
-      )),
+      ).then(() => {
+        if (guarded || retryIncomplete) confirmedDraftSearchIdEntries.delete(`${record.path}|${cardId}`);
+      })),
   ));
 
-  await step('overlays', () => purgeCardOverlays(cardId));
+  await step('overlays', () => (guarded ? purgeCardOverlays(cardId, { throwOnError: true }) : purgeCardOverlays(cardId)));
   await step('publicComments', () => remove(ref(database, `${PUBLIC_COMMENTS_ROOT_PATH}/${cardId}`)));
+  await step('draftCard', async () => {
+    if (usesUnifiedProposalStorage && !(await removeProfileDraftCard(database, cardId))) throw new Error('draft card not removed');
+  });
+  if (guarded) {
+    await step('draftOwner', async () => {
+      const ownerPath = getProfileMutationOwnerPath(cardId);
+      await runTransaction(ref(database, ownerPath), current => (current === creatorUid ? null : undefined), {
+        applyLocally: false,
+      });
+      confirmedDraftOwners.delete(`${ownerPath}|${creatorUid}`);
+    });
+  }
   // Вузли анкети, `searchKey` і проєкція стрічки — там же, де їх чистить
   // звичайне видалення картки. Для неопублікованої чернетки це no-op.
-  await step('profileNodes', () => removeCardAndSearchId(cardId, { notify: false }));
+  if (!guarded) await step('profileNodes', () => (retryIncomplete
+    ? removeCardAndSearchId(cardId, { notify: false, purgeProposals: usesUnifiedProposalStorage, strict: true })
+    : removeCardAndSearchId(cardId)));
   // Журнал ревізій зноситься поштучно: `.write` у правилах стоїть на
   // `profileMutationHistory/$картка/$запис`, а на самій картці його немає, тож
   // один `remove` по вузлу відхиляється цілком — і мовчки, бо кроки тут
@@ -867,22 +1019,22 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, retryInc
       remove(ref(database, `${getProfileMutationHistoryPath(cardId)}/${entryId}`))
     )));
   });
-  // Сама чернетка йде останньою: поки вона є, за нею можна відновити, що ще не
-  // дочищено. Знята першою, вона забрала б із собою і перелік заявок.
-  if (!retryIncomplete || !failures.length) {
-    const ownerPath = getProfileMutationOwnerPath(cardId);
-    await step('mutationOwner', async () => {
+  // Старий виклик видаляє чернетку останньою. Виклик із ревізією вже зняв
+  // рівно перевірений запис транзакцією, тому тут не видаляємо другу версію.
+  if (retryIncomplete && !failures.length) {
+    await step('draftOwner', async () => {
+      const ownerPath = getProfileMutationOwnerPath(cardId);
       const ownerRef = ref(database, ownerPath);
-      const owner = await get(ownerRef);
-      if (owner.val() !== creatorUid) return;
-      await runTransaction(ownerRef, current => (
-        current === creatorUid || current === null ? null : undefined
-      ), { applyLocally: false });
+      if ((await get(ownerRef)).val() === creatorUid) {
+        await runTransaction(ownerRef, current => (
+          current === creatorUid || current === null ? null : undefined
+        ), { applyLocally: false });
+      }
+      confirmedDraftOwners.delete(`${ownerPath}|${creatorUid}`);
     });
-    confirmedDraftOwners.delete(`${ownerPath}|${creatorUid}`);
-    if (!retryIncomplete || !failures.length) {
-      await step('mutation', () => remove(mutationRef));
-    }
+  }
+  if (!guarded && (!retryIncomplete || !failures.length)) {
+    await step('mutation', () => remove(mutationRef));
   }
 
   return { cardId, creatorUid, existed: Boolean(mutation), failures };
@@ -924,6 +1076,6 @@ export const deleteProfileByCardId = async ({ cardId, creatorUid, actorUid }) =>
     });
     return { deletedDraft: true, failures };
   }
-  await removeCardAndSearchId(cardId);
+  await removeCardAndSearchId(cardId, { purgeProposals: usesUnifiedProposalStorage, strict: true });
   return { deletedDraft: false, failures: [] };
 };

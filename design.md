@@ -8,7 +8,7 @@ This document defines **review criteria**, not a mandate to redesign every scree
 
 ## Source of truth, in order
 
-1. `CLAUDE.md`: roles, privacy constraints, QA accounts, routes, UX decisions and live-application setup.
+1. `CLAUDE.md` and the relevant complete sections of `docs/knowme-contract.md`: roles, privacy constraints, QA accounts, routes, UX decisions and live-application setup. Use `docs/knowme-task-map.md` to locate them.
 2. Existing components and tokens: inspect the actual styling before suggesting a new palette. In particular, check `--km-font-display`, primary navigation sizing (`TOP_NAV_HEIGHT` / `--km-top-nav-h`), profile presentation and `src/components/matchingRoleColors.js` when relevant.
 3. This document: design principles and quality bar.
 4. Reference screenshots approved by the product owner: use as **inspiration for qualities**, not as permission to copy protected branding or overwrite KnowMe's workflows.
@@ -30,7 +30,7 @@ If references conflict with access rules or existing UX commitments, the access 
 
 ## KnowMe-specific non-negotiables
 
-- Read `CLAUDE.md` before touching a page. Its decisions on `/my-profile`, `/matching`, profile cards, roles, visibility, `PrimaryNavigation`, Flow and Utilities are part of the design contract.
+- Read `CLAUDE.md` and the relevant complete detailed contract sections before touching a page. Their decisions on `/my-profile`, `/matching`, profile cards, roles, visibility, `PrimaryNavigation`, Flow and Utilities are part of the design contract.
 - On mobile, the shared top navigation is a fixed-height slot. Do not reintroduce duplicated page headings or overflow the 53 px header.
 - Reuse existing role labels, badges, profile facts and shared components; do not create independent versions that contradict matching or profile views.
 - A visually attractive hidden/profile state is still wrong if it leaks information. Test both allowed and disallowed viewers when visibility may be affected.
@@ -64,7 +64,7 @@ These are criticisms of the *shown compositions*, not blanket prohibitions on pu
 ## Art director review: four gates
 
 ### Gate A — Observe
-Read the relevant `CLAUDE.md` scenario and neighboring flows. Inspect the running local page with the documented QA accounts. Capture baseline PNGs at 390 px and desktop for the relevant state(s). Include a short inventory of the current design tokens and reusable components. No invented screenshots.
+Read the relevant complete `docs/knowme-contract.md` scenario and neighboring flows after `CLAUDE.md`. Inspect the running local page with the documented QA accounts. Capture baseline PNGs at 390 px and desktop for the relevant state(s). Include a short inventory of the current design tokens and reusable components. No invented screenshots.
 
 ### Gate B — Art-direct and refine
 For ordinary requests to improve beauty, begin from the **current approved UI as baseline**; identify strengths and up to three concrete, high-impact refinements, then compare before/proposed images in the same 390 px/desktop roles and states. Only propose a new comprehensive visual concept if explicitly asked for redesign. Reject or revise anything that looks generic, incoherent or worse than the baseline. For explicitly requested QA audits, report observed defects; keep hypotheses and facts separate and obtain owner approval before changes.
@@ -73,7 +73,7 @@ For ordinary requests to improve beauty, begin from the **current approved UI as
 Only after approval, make coherent changes in the existing architecture. Reuse the right shared components and tokens, but do not let existing poor presentation dictate the new composition. Avoid new libraries, unexplained global CSS and needless refactors. Treat preservation of permissions, data and workflows as a hard constraint.
 
 ### Gate D — Verify and iterate
-Run relevant existing tests and inspect the actual changed UI, not only CSS/JS source. Capture after PNGs at the **same viewport sizes and UI states** as the baseline, visually compare, and fix blocking issues. Check long Ukrainian text, focus, errors and role-specific content. Reread/update the affected `CLAUDE.md` scenario when behavior or QA steps change. Do not claim a visual pass if no browser session was completed.
+Run relevant existing tests and inspect the actual changed UI, not only CSS/JS source. Capture after PNGs at the **same viewport sizes and UI states** as the baseline, visually compare, and fix blocking issues. Check long Ukrainian text, focus, errors and role-specific content. Reread/update the affected `docs/knowme-contract.md` scenario when behavior or QA steps change. Do not claim a visual pass if no browser session was completed.
 
 ## Severity and approval
 

@@ -16,10 +16,11 @@ import {
 } from '../utils/cardIndex';
 import { updateCard, searchCachedCards } from '../utils/cardsStorage';
 import { parseUkTriggerQuery } from '../utils/parseUkTrigger';
-import { SEARCH_ID_INDEXED_FIELDS, normalizeSearchIdInput, normalizeSearchDateComparableValue } from '../utils/searchKeyUtils';
+import { SEARCH_ID_INDEXED_FIELDS, normalizeSearchIdInput, normalizeSearchDateComparableValue, requiresLiveSearchIdLookup } from '../utils/searchKeyUtils';
 import { isMatchingSummaryCard } from '../utils/matchingCardIndex';
 import { buildSearchSuggestions } from '../utils/searchQueryStorage';
-import { fetchOwnSearchQueries } from './config';
+import { auth, fetchOwnSearchQueries } from './config';
+import { liveSearchMemoGeneration, readLiveSearchMemo, rememberLiveSearch } from '../utils/liveSearchMemo';
 import {
   buildJsonProfileSearchValues,
   buildJsonStateCard,
@@ -965,7 +966,8 @@ export const doesCardMatchSearchParams = (card, params = {}, options = {}) => {
   // і перевірку пропущено), а `AddNewProfile` на той самий запит відповідав
   // «Не знайшов» — бо читає повну анкету. Тобто адмін, у якого прав більше за
   // всіх, єдиний і не бачив знайденого.
-  if (key === 'searchId') return true;
+  const matchedFields = card?.__searchIdFields;
+  if (key === 'searchId' || (requiresLiveSearchIdLookup(key) && Array.isArray(matchedFields) && matchedFields.includes(key))) return true;
 
   if (key === 'userId') {
     const cardUserId = String(card?.userId || '').trim();
@@ -1143,7 +1145,7 @@ export const getSearchCacheKeyForParams = (key, value, options = {}) => {
 };
 
 export const getFreshCachedSearchResult = (key, value, options = {}) => {
-  if (!key || value === undefined || value === null || String(value).trim() === '') {
+  if (!key || requiresLiveSearchIdLookup(key) || value === undefined || value === null || String(value).trim() === '') {
     return { hit: false, negativeHit: false, cards: [], map: {} };
   }
 
@@ -1176,7 +1178,7 @@ export const getFreshCachedSearchResult = (key, value, options = {}) => {
   }
 
   const cards = ids.map(id => getCard(id)).filter(Boolean);
-  if (cards.length === 0 || cards.length !== ids.length) {
+  if (!cards.length || cards.length !== ids.length || cards.some(card => card.__profileMutationOperation === 'create')) {
     return { hit: false, negativeHit: false, cards: [], map: {} };
   }
 
@@ -1203,6 +1205,20 @@ const formatCachedSearchResult = cachedResult => {
 
 // Ключ запиту, що летить: параметри й опції пошуку. Функцій і циклів в опціях
 // немає, але якщо колись зʼявляться — такий запит просто не ділиться.
+// Значення списку `[id…, id…]` шукаються паралельно, але не всі разом: список
+// з JSON буває на десятки анкет, і стільки запитів одразу база не вдячно
+// прийме.
+const REPEATED_SEARCH_CONCURRENCY = 6;
+
+// Прогін одного значення зі списку несе, крім номера запиту, номер свого
+// місця: паралельні прогони пишуть кожен у свій кошик, а не в спільний.
+const searchRequestBase = requestId => (
+  requestId && typeof requestId === 'object' ? requestId.base : requestId
+);
+const searchRequestSlot = requestId => (
+  requestId && typeof requestId === 'object' ? requestId.slot : undefined
+);
+
 const buildSearchInFlightKey = (params, options, offline) => {
   try {
     return JSON.stringify([params, options, Boolean(offline)]);
@@ -1344,20 +1360,23 @@ const SearchBar = ({
     const collector = repeatedSearchCollectorRef.current;
     if (
       !collector ||
-      collector.requestId !== requestId ||
+      collector.requestId !== searchRequestBase(requestId) ||
       !output ||
       Object.keys(output).length === 0
     ) return;
 
-    const targetResults = collector.currentResults || collector.results;
+    const slot = searchRequestSlot(requestId);
+    const targetResults = slot !== undefined && collector.slotResults?.[slot]
+      ? collector.slotResults[slot]
+      : collector.currentResults || collector.results;
     mergeSearchResultMap(targetResults, output);
   };
 
   const applyUsers = (nextUsers, requestId = null) => {
-    if (requestId !== null && activeSearchRequestRef.current !== requestId) return;
+    if (requestId !== null && activeSearchRequestRef.current !== searchRequestBase(requestId)) return;
 
     const collector = repeatedSearchCollectorRef.current;
-    if (collector && collector.requestId === requestId) {
+    if (collector && collector.requestId === searchRequestBase(requestId)) {
       collector.lastUsers = nextUsers;
       collector.users = nextUsers;
       collectSearchOutput(nextUsers, requestId);
@@ -1367,10 +1386,10 @@ const SearchBar = ({
   };
 
   const applyState = (nextState, requestId = null) => {
-    if (requestId !== null && activeSearchRequestRef.current !== requestId) return;
+    if (requestId !== null && activeSearchRequestRef.current !== searchRequestBase(requestId)) return;
 
     const collector = repeatedSearchCollectorRef.current;
-    if (collector && collector.requestId === requestId) {
+    if (collector && collector.requestId === searchRequestBase(requestId)) {
       collector.lastState = nextState;
       collector.states = nextState;
       collectSearchOutput(nextState, requestId);
@@ -1380,10 +1399,10 @@ const SearchBar = ({
   };
 
   const applyUserNotFound = (nextValue, requestId = null) => {
-    if (requestId !== null && activeSearchRequestRef.current !== requestId) return;
+    if (requestId !== null && activeSearchRequestRef.current !== searchRequestBase(requestId)) return;
 
     const collector = repeatedSearchCollectorRef.current;
-    if (collector && collector.requestId === requestId) {
+    if (collector && collector.requestId === searchRequestBase(requestId)) {
       collector.lastUserNotFound = nextValue;
       return;
     }
@@ -1831,18 +1850,57 @@ const SearchBar = ({
   };
 
   const searchInFlightRef = useRef(new Map());
+  // Пошук за контактом адміна на `AddNewProfile` памʼятається в цій вкладці
+  // (`liveLookupMemoMs`, `utils/liveSearchMemo`): повтор того самого списку id
+  // не чекає на базу вдруге. Кеш запитів (localStorage) для таких пошуків
+  // лишається вимкненим — див. `requiresLiveSearchIdLookup`.
+  const buildLiveSearchMemoKey = (params, extraOptions) => {
+    const ttlMs = Number(searchOptions?.liveLookupMemoMs) || 0;
+    if (!(ttlMs > 0)) return null;
+    const [key] = Object.entries(params || {})[0] || [];
+    if (!requiresLiveSearchIdLookup(key)) return null;
+    if (extraOptions?.limitedFields ?? searchOptions?.limitedFields) return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+    const viewerId = auth.currentUser?.uid;
+    if (!viewerId) return null;
+    const flightKey = buildSearchInFlightKey(params, {
+      ...(searchOptions || {}),
+      forceEqualToAllCards: false,
+      ...extraOptions,
+    }, false);
+    return flightKey ? JSON.stringify([viewerId, flightKey]) : null;
+  };
+
   const cachedSearch = async (params, extraOptions = {}) => {
+    const memoKey = buildLiveSearchMemoKey(params, extraOptions);
+    if (!memoKey) return searchWithQueryCache(params, extraOptions);
+    const ttlMs = Number(searchOptions?.liveLookupMemoMs) || 0;
+    const remembered = readLiveSearchMemo(memoKey, ttlMs);
+    if (remembered.hit) {
+      if (perfDebugEnabledRef.current) {
+        console.debug('[SearchPerf][live-memo-hit]', { params, options: extraOptions });
+      }
+      return remembered.value;
+    }
+    const startedAtGeneration = liveSearchMemoGeneration();
+    const res = await searchWithQueryCache(params, extraOptions);
+    rememberLiveSearch(memoKey, res, startedAtGeneration);
+    return res;
+  };
+
+  const searchWithQueryCache = async (params, extraOptions = {}) => {
     const [key, value] = Object.entries(params)[0] || [];
     // A limited search returns a projection of a record, not the record. It stays
     // out of the shared card cache entirely - reading from it could hand back a
     // full card the viewer isn't entitled to, and writing to it would replace real
     // cards with the handful of fields the projection carries.
-    const skipCache = Boolean(extraOptions?.limitedFields ?? searchOptions?.limitedFields);
+    const limited = Boolean(extraOptions?.limitedFields ?? searchOptions?.limitedFields);
+    const skipCache = requiresLiveSearchIdLookup(key) || limited;
     // Картка стрічки — теж проєкція, і писати її в кеш не можна з тієї самої
     // причини: `updateCard` зливає нове поверх старого, тож повне прізвище
     // назавжди стало б ініціалом. Читати з кеша при цьому вільно — там лежить
     // більше, ніж просить сторінка, а не менше.
-    const skipCardCacheWrite = skipCache
+    const skipCardCacheWrite = limited
       || Boolean(extraOptions?.cardsOnly ?? searchOptions?.cardsOnly);
     const cachedResult = skipCache
       ? { hit: false, negativeHit: false, cards: [], map: {} }
@@ -1941,12 +1999,14 @@ const SearchBar = ({
       : 'userId' in filteredRes
         ? [filteredRes]
         : Object.values(filteredRes);
-    const updatedArr = skipCardCacheWrite ? arr : arr.map(u => updateCard(u.userId, u));
+    const updatedArr = skipCardCacheWrite ? arr : arr.map(u => (
+      u.__profileMutationOperation === 'create' ? u : updateCard(u.userId, u)
+    ));
 
     // Id запиту пишуться лише разом із картками: інакше наступний той самий
     // запит узяв би з кеша рівно ту їх частину, яка потрапила туди іншим
     // шляхом, і мовчки віддав би менше, ніж знайшов.
-    if (key && value && !skipCardCacheWrite) {
+    if (key && value && !skipCache && !skipCardCacheWrite && !arr.some(u => u.__profileMutationOperation === 'create')) {
       const cacheKey = getSearchCacheKeyForParams(key, value, extraOptions);
       setIdsForQuery(cacheKey, updatedArr.map(u => u.userId));
     }
@@ -2191,7 +2251,7 @@ const SearchBar = ({
       committed = false,
     } = options;
     const requestId = inheritedRequestId ?? ++activeSearchRequestRef.current;
-    const isStaleRequest = () => activeSearchRequestRef.current !== requestId;
+    const isStaleRequest = () => activeSearchRequestRef.current !== searchRequestBase(requestId);
 
     if (inheritedRequestId === null && repeatedSearchCollectorRef.current?.requestId !== requestId) {
       repeatedSearchCollectorRef.current = null;
@@ -2359,23 +2419,47 @@ const SearchBar = ({
       repeatedSearchCollectorRef.current = collector;
 
       try {
-        for (const [index, value] of repeatedValues.entries()) {
-          collector.currentValue = value;
-          collector.currentResults = {};
+        // Значення шукаються паралельно (доти — строго одне за одним, і
+        // список з дюжини id чекав дюжину відповідей бази поспіль). Кожен
+        // прогін пише у свій кошик (`slotResults`), а видача складається
+        // потім у порядку списку.
+        collector.slotResults = repeatedValues.map(() => ({}));
+        repeatedValues.forEach((value, index) => {
           collector.searchContexts[index] = buildRepeatedSearchContext(value);
-          collector.lastState = undefined;
-          collector.lastUsers = undefined;
-          collector.lastUserNotFound = false;
+        });
+        let nextIndex = 0;
+        let failure = null;
+        // Збій одного значення зупиняє решту: нових прогонів не починаємо, а
+        // ті, що вже летять, дописують у свій кошик, поки кошики ще стоять.
+        // Інакше `Promise.all` зняв би їх одразу, і запізнілі відповіді
+        // лягали б на екран поштучно поверх повідомлення про помилку.
+        const runNext = async () => {
+          while (!failure && nextIndex < repeatedValues.length && !isStaleRequest()) {
+            const index = nextIndex;
+            nextIndex += 1;
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              await executeWriteData(repeatedValues[index], {
+                requestId: { base: requestId, slot: index },
+                suppressHistory: true,
+                suppressSearchExecuted: true,
+              });
+            } catch (error) {
+              failure = failure || error;
+            }
+          }
+        };
+        await Promise.all(Array.from(
+          { length: Math.min(REPEATED_SEARCH_CONCURRENCY, repeatedValues.length) },
+          runNext,
+        ));
+        if (failure) throw failure;
+        if (isStaleRequest()) return;
 
-          await executeWriteData(value, {
-            requestId,
-            suppressHistory: true,
-            suppressSearchExecuted: true,
-          });
-          if (isStaleRequest()) return;
-
+        repeatedValues.forEach((value, index) => {
+          collector.currentResults = collector.slotResults[index];
           flushRepeatedSearchValue(collector, value, index);
-        }
+        });
       } finally {
         if (repeatedSearchCollectorRef.current?.requestId === requestId) {
           repeatedSearchCollectorRef.current = null;

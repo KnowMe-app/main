@@ -18,8 +18,6 @@ jest.mock('components/config', () => ({
 const { updateSearchId } = require('components/config');
 
 const {
-  acceptAllOverlaysForCard,
-  acceptOverlayFieldForUserCard,
   buildOverlayFieldEntries,
   settleOverlayValueForCard,
   splitOverlayChangeByValue,
@@ -28,7 +26,6 @@ const {
   getOverlayHistoryForCard,
   getStackedCardViews,
   getStackedOverlayFieldNames,
-  removeAllOverlaysForCard,
   saveOverlayForUserCard,
   sortOverlaysByAppliedOrder,
 } = require('../multiAccountEdits');
@@ -209,85 +206,6 @@ describe('overlay history journal', () => {
     expect(history.map(entry => entry.entryId)).toEqual(['newer', 'older']);
   });
 });
-
-describe('admin review actions', () => {
-  const mockCardReads = () => {
-    get.mockImplementation(async ({ path }) => {
-      if (path === 'multiData/edits/card-1') {
-        return { exists: () => true, val: () => OVERLAYS };
-      }
-      // Канонічна анкета лежить у вузлах: legacy-колекцію веб не читає.
-      if (path === 'profileDetails/card-1') {
-        return { exists: () => true, val: () => CANONICAL };
-      }
-      return { exists: () => false, val: () => null };
-    });
-  };
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    ref.mockImplementation((db, path) => ({ db, path }));
-    push.mockImplementation(() => ({ key: 'entry-1' }));
-    mockCardReads();
-  });
-
-  it('accepts a single field and leaves every other pending change alone', async () => {
-    const persistCard = jest.fn();
-
-    const result = await acceptOverlayFieldForUserCard({
-      editorUserId: 'editorA',
-      cardUserId: 'card-1',
-      fieldName: 'city',
-      persistCard,
-    });
-
-    expect(persistCard).toHaveBeenCalledWith(expect.objectContaining({
-      city: 'Львів',
-      // editorA's name change was not part of this approval.
-      name: 'Ірина',
-    }));
-    expect(result.change).toEqual({ from: 'Київ', to: 'Львів' });
-    // Only the accepted field is cleared - editorB's overlay is untouched.
-    expect(remove).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editorA/fields/city' }),
-    );
-    expect(remove).not.toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editorB' }),
-    );
-  });
-
-  it('accepts everything at once by persisting the stacked card and clearing the queue', async () => {
-    const persistCard = jest.fn();
-
-    await acceptAllOverlaysForCard({ cardUserId: 'card-1', persistCard });
-
-    expect(persistCard).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'Ірина Б.',
-      city: 'Львів',
-      phone: ['111', '222'],
-    }));
-    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/edits/card-1' }));
-    const journalled = update.mock.calls
-      .flatMap(([, updates]) => Object.values(updates || {}))
-      .filter(entry => entry && typeof entry === 'object' && entry.action);
-    expect(journalled).toEqual([]);
-    expect(get).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/editsHistory/card-1' }));
-  });
-
-  it('discards the whole queue without writing anything to the card', async () => {
-    await removeAllOverlaysForCard('card-1');
-
-    expect(set).not.toHaveBeenCalled();
-    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/edits/card-1' }));
-
-    const journalled = update.mock.calls
-      .flatMap(([, updates]) => Object.values(updates || {}))
-      .map(entry => entry.action);
-    expect(journalled.every(action => action === 'discard')).toBe(true);
-    expect(journalled.length).toBeGreaterThan(0);
-  });
-});
-
 // Рішення адміна стосується одного значення, а не всієї правки поля. Доти шар
 // із двома дописаними номерами показувався одним інпутом («A, B»), «ОК»
 // записував той склеєний рядок в анкету як один номер, а хрестик зносив геть
@@ -325,12 +243,15 @@ describe('відхилене значення йде і з шару, і з searc
     editorA: { updatedAt: 1, fields: { phone: { added: ['380501110011', '380501110022'] } } },
   };
 
+  let savedOverlay;
   const mockReads = ({ canonical = { userId: 'card-1', name: 'Ірина' }, overlays = OVERLAY_TWO_PHONES } = {}) => {
     get.mockImplementation(async ({ path }) => {
       if (path === 'multiData/edits/card-1/editorA') {
         return { exists: () => Boolean(overlays.editorA), val: () => overlays.editorA || null };
       }
-      if (path === 'multiData/edits/card-1') return { exists: () => true, val: () => overlays };
+      if (path === 'multiData/edits/card-1') {
+        return { exists: () => true, val: () => ({ ...overlays, editorA: savedOverlay }) };
+      }
       if (path === 'profileContacts/card-1') return { exists: () => true, val: () => canonical };
       return { exists: () => false, val: () => null };
     });
@@ -341,7 +262,7 @@ describe('відхилене значення йде і з шару, і з searc
     ref.mockImplementation((db, path) => ({ db, path }));
     push.mockImplementation(() => ({ key: 'entry-1' }));
     runTransaction.mockImplementation(async (refObject, updater) => {
-      updater(OVERLAY_TWO_PHONES.editorA);
+      savedOverlay = updater(OVERLAY_TWO_PHONES.editorA);
       return { committed: true };
     });
     mockReads();
@@ -371,7 +292,9 @@ describe('відхилене значення йде і з шару, і з searc
     expect(remove).not.toHaveBeenCalledWith(
       expect.objectContaining({ path: 'multiData/edits/card-1/editorA/fields/phone' }),
     );
-    expect(updateSearchId).toHaveBeenCalledWith('phone', '380501110011', 'card-1', 'remove');
+    expect(updateSearchId).toHaveBeenCalledWith(
+      'phone', '380501110011', 'card-1', 'remove', { verify: true, throwOnError: true },
+    );
   });
 
   it('використовує попередньо прочитаний шар, якщо перший transaction callback отримав null', async () => {
@@ -440,16 +363,33 @@ describe('відхилене значення йде і з шару, і з searc
     });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-    await settleOverlayValueForCard({
+    await expect(settleOverlayValueForCard({
       editorUserId: 'editorA',
       cardUserId: 'card-1',
       fieldName: 'phone',
       value: '380501110011',
       action: 'discard',
-    });
+    })).rejects.toThrow('PERMISSION_DENIED');
 
     expect(updateSearchId).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('зберігає спільний ключ, коли у цього самого автора лишився інший запис номера', async () => {
+    const record = { fields: { phone: { added: ['380501110011', '+38 (050) 111-00-11'] } } };
+    mockReads({ overlays: { editorA: record } });
+    runTransaction.mockImplementationOnce(async (target, change) => {
+      savedOverlay = change(record);
+      return { committed: true };
+    });
+
+    await settleOverlayValueForCard({
+      editorUserId: 'editorA', cardUserId: 'card-1', fieldName: 'phone',
+      value: '380501110011', action: 'discard',
+    });
+
+    expect(savedOverlay.fields.phone.added).toEqual(['+38 (050) 111-00-11']);
+    expect(updateSearchId).not.toHaveBeenCalled();
   });
 
   it('не запускає транзакцію, якщо пропозицію вже прибрали', async () => {

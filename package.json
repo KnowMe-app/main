@@ -35,7 +35,13 @@
     "xlsx": "^0.18.5"
   },
   "scripts": {
+    "seo:generate": "node scripts/generate-public-seo.mjs",
+    "test:seo": "node --test scripts/generate-public-seo.test.mjs",
+    "prebuild": "npm run seo:generate",
     "start": "react-scripts start",
+    "start:unified": "REACT_APP_PROFILE_PROPOSAL_STORAGE=unified react-scripts start",
+    "intake:proposals": "node scripts/proposalIntake.cjs",
+    "intake:prep": "node scripts/telegramBatchPrep.cjs",
     "build": "react-scripts build",
     "test": "react-scripts test",
     "test:rules": "npx --yes firebase-tools@13 emulators:exec --only database --project demo-knowme-rules \"node scripts/rulesEmulatorTests.mjs\"",
@@ -45,6 +51,9 @@
     "qa:pdf": "NODE_PATH=./src node scripts/pdfQaCheck.js",
     "migrate:representatives": "node scripts/migrateRepresentativePowerOfAttorney.js",
     "migrate:searchQueries": "node scripts/migrateSearchQueries.js",
+    "migrate:profile-proposals": "node scripts/migrateProfileProposals.js",
+    "prepare:profile-proposal-cutover": "node scripts/prepareProfileProposalCutover.js",
+    "test:proposal-migration": "node --test scripts/profileProposalMigration.test.js scripts/prepareProfileProposalCutover.test.js",
     "postinstall": "patch-package"
   },
   "eslintConfig": {

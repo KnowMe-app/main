@@ -84,15 +84,52 @@ const isPhoneLikeValue = value => {
   return /^\d{7,15}$/.test(digits);
 };
 
+const isAndroidClient = () => (
+  typeof navigator !== 'undefined' && /android/i.test(String(navigator.userAgent || ''))
+);
+
 const buildTelegramUrl = value => {
   const rawValue = String(value ?? '').trim();
   if (!rawValue) return '';
   if (hasProtocol(rawValue)) return rawValue;
+  // Числовий Telegram ID зберігаємо міткою `id<число>`: голе число сплуталось
+  // би з телефоном, а t.me за id не відкриває. Мітку знімаємо й ведемо в
+  // застосунок Telegram за id. Перевірка йде до телефонної, бо цифри з мітки
+  // пройшли б як номер.
+  // Android-клієнт Telegram схеми `tg://user?id=` не знає (посилання там
+  // просто нічого не відкривало) — йому потрібна `tg://openmessage?user_id=`;
+  // iOS і десктоп відкривають `tg://user?id=`. В обох випадках Telegram
+  // покаже людину, лише якщо вона вже відома цьому акаунту.
+  const telegramIdMatch = rawValue.match(/^id(\d{5,15})$/i);
+  if (telegramIdMatch) {
+    return isAndroidClient()
+      ? `tg://openmessage?user_id=${telegramIdMatch[1]}`
+      : `tg://user?id=${telegramIdMatch[1]}`;
+  }
   if (isPhoneLikeValue(rawValue)) return `https://t.me/+${compactPhone(rawValue).replace(/^\+/, '')}`;
   return `https://t.me/${stripAt(rawValue)}`;
 };
 
-export const CONTACT_LINK_BUILDERS = {
+// Посилання з контакту веде лише туди, куди веде контакт: веб, пошта,
+// телефон, месенджери. Значення пише людина (а доповнення — будь-який
+// редактор), і `javascript:` чи `data:` у полі «інше посилання» інакше
+// виконувались би в адмінці від дотику. Решта схем — порожня адреса, і
+// контакт показується текстом.
+const SAFE_LINK_SCHEMES = new Set(['http', 'https', 'mailto', 'tel', 'sms', 'tg', 'viber', 'whatsapp']);
+
+export const isSafeContactHref = href => {
+  const value = String(href ?? '').trim();
+  if (!value) return false;
+  const scheme = value.match(/^([a-z][a-z\d+\-.]*):/i);
+  return Boolean(scheme) && SAFE_LINK_SCHEMES.has(scheme[1].toLowerCase());
+};
+
+const withSafeHref = builder => value => {
+  const href = builder(value);
+  return isSafeContactHref(href) ? href : '';
+};
+
+const RAW_CONTACT_LINK_BUILDERS = {
   phone: value => `tel:${compactPhone(value)}`,
   email: value => `mailto:${String(value || '').trim()}`,
   telegram: buildTelegramUrl,
@@ -114,6 +151,10 @@ export const CONTACT_LINK_BUILDERS = {
   viberFromPhone: value => `viber://chat?number=%2B${digitsOnlyPhone(value)}`,
   whatsappFromPhone: value => `https://wa.me/${digitsOnlyPhone(value)}`,
 };
+
+export const CONTACT_LINK_BUILDERS = Object.fromEntries(
+  Object.entries(RAW_CONTACT_LINK_BUILDERS).map(([key, builder]) => [key, withSafeHref(builder)]),
+);
 
 export const isHiddenTelegramValue = value => String(value ?? '').trim().startsWith('УК СМ');
 

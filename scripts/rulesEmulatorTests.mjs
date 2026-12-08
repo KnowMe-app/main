@@ -562,9 +562,8 @@ await it('правило контактів окреме — звузити йо
   if (rules.profileContacts.$uid['.read'] === rules.matchingCards['.read']) {
     throw new Error('правило контактів не має бути тим самим обʼєктом, що й у стрічки');
   }
-  if (JSON.stringify(rules).includes('accessLevel')) {
-    throw new Error('рівень доступу прибрано з правил цілком');
-  }
+  const permissions = JSON.stringify(rules, (key, value) => key === '.validate' ? undefined : value);
+  if (permissions.includes('accessLevel')) throw new Error('старий рівень доступу не дає серверних прав');
 });
 
 describe('власниця анкети');
@@ -1197,6 +1196,59 @@ await it('у чужу гілку чернеток не пише й чужих ч
   await assertFails(get(ref(db(ORDINARY_VIEWER), 'multiData/profileMutations')));
 });
 
+const makePublicationFixture = cardId => {
+  const path = `multiData/profileMutations/${ORDINARY_VIEWER}/${cardId}`;
+  const pending = { cardId, operation: 'create', createdBy: ORDINARY_VIEWER, status: 'pendingReview', revision: 1 };
+  const publishing = {
+    ...pending, status: 'publishing', publicationAttemptId: 'attempt-1', publicationActorUid: SUPERADMIN,
+  };
+  return { path, pending, publishing };
+};
+
+await it('автор може повторно подати повернену анкету, а рішення про неї належить адміну', async () => {
+  const { path, pending } = makePublicationFixture('publicationCard0003');
+  const author = ref(db(ORDINARY_VIEWER), path);
+  const admin = ref(db(SUPERADMIN), path);
+  const returned = { ...pending, status: 'private', revision: 2 };
+  await assertSucceeds(set(author, pending));
+  await assertFails(set(author, { ...pending, status: 'accepted' }));
+  await assertFails(set(author, { ...pending, status: 'publishing' }));
+  await assertFails(set(author, returned));
+  await assertSucceeds(set(admin, returned));
+  await assertSucceeds(set(author, { ...pending, revision: 3 }));
+});
+
+await it('лише адмін резервує публікацію, і автор не перезаписує або видаляє її ревізію', async () => {
+  const { path, pending, publishing } = makePublicationFixture('publicationCard0001');
+  const author = ref(db(ORDINARY_VIEWER), path);
+  const admin = ref(db(SUPERADMIN), path);
+  await assertSucceeds(set(author, pending));
+  await assertFails(set(author, { ...publishing, publicationActorUid: ORDINARY_VIEWER }));
+  await assertSucceeds(set(admin, publishing));
+  await assertFails(set(author, { ...pending, revision: 2 }));
+  await assertFails(remove(author));
+  await assertFails(set(admin, { ...publishing, publicationAttemptId: 'another-attempt' }));
+  await assertSucceeds(set(admin, pending));
+  await assertSucceeds(set(author, { ...pending, revision: 2 }));
+});
+
+await it('резервована публікація створює канонічні дані один раз і не перезаписує наявну анкету', async () => {
+  const cardId = 'publicationCard0002';
+  const { path, pending, publishing } = makePublicationFixture(cardId);
+  const admin = db(SUPERADMIN);
+  const publicNodePath = `profileDetails/${cardId}/surname`;
+  const publication = { [path]: { ...publishing, status: 'accepted' }, [publicNodePath]: 'Нове прізвище' };
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), path), pending));
+  await assertSucceeds(set(ref(admin, path), publishing));
+  await assertSucceeds(set(ref(admin, publicNodePath), 'Наявне прізвище'));
+  await assertFails(update(ref(admin), publication));
+  const original = await assertSucceeds(get(ref(admin, publicNodePath)));
+  if (original.val() !== 'Наявне прізвище') throw new Error('Concurrent canonical record was overwritten');
+  await assertSucceeds(remove(ref(admin, publicNodePath)));
+  await assertSucceeds(update(ref(admin), publication));
+  await assertFails(update(ref(admin), publication));
+});
+
 await it('заявляє контакт на унікальність — інакше дубль ловити нічим', async () => {
   // Писач читає ключ перед транзакцією, тож читання тут таке саме потрібне,
   // як і запис.
@@ -1235,6 +1287,34 @@ await it('дописує чужу картку власним шаром і чи
   };
   await assertSucceeds(set(ref(db(ORDINARY_VIEWER), `multiData/edits/${CARD}/${ORDINARY_VIEWER}`), overlay));
   await assertSucceeds(get(ref(db(ORDINARY_VIEWER), `multiData/edits/${CARD}/${ORDINARY_VIEWER}/fields`)));
+});
+
+await it('автор не підробляє й не знімає резерв розгляду свого доповнення', async () => {
+  const path = `multiData/edits/${CARD}/${ORDINARY_VIEWER}`;
+  const claim = { fieldName: 'phone', value: '380501110033' };
+  const author = ref(db(ORDINARY_VIEWER), path);
+  const admin = ref(db(SUPERADMIN), path);
+  const original = (await assertSucceeds(get(author))).val();
+  await assertFails(update(author, { reviewClaim: claim }));
+  await assertSucceeds(update(admin, { reviewClaim: claim }));
+  await assertFails(set(author, original));
+  await assertFails(remove(author));
+  await assertSucceeds(update(admin, { reviewClaim: null }));
+  await assertSucceeds(set(author, original));
+});
+
+await it('інспектор читає чергу пропозицій і не публікує та не повертає чернетки чи доповнення', async () => {
+  const { path, pending, publishing } = makePublicationFixture('publicationCard0004');
+  const inspectorUid = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
+  const inspector = db(inspectorUid);
+  const updatePath = `multiData/edits/${CARD}/${ORDINARY_VIEWER}`;
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), path), pending));
+  await assertSucceeds(get(ref(inspector, 'multiData/profileMutations')));
+  await assertSucceeds(get(ref(inspector, 'multiData/edits')));
+  await assertFails(set(ref(inspector, path), { ...publishing, publicationActorUid: inspectorUid }));
+  await assertFails(update(ref(inspector, path), { status: 'private', revision: 2 }));
+  await assertFails(update(ref(inspector, updatePath), { reviewClaim: { fieldName: 'phone', value: '380501110033' } }));
+  await assertFails(remove(ref(inspector, updatePath)));
 });
 
 await it('чужого шару не пише й усіх шарів картки не читає', async () => {
@@ -1491,6 +1571,214 @@ await it('знайдена чужа чернетка читається точк
   // Гілка автора цілком лишається закритою: одна знайдена картка — не
   // «покажіть усе, що ця людина заводила».
   await assertFails(get(ref(db(ORDINARY_VIEWER), `multiData/profileMutations/${CARD_CREATOR}`)));
+});
+
+describe('пропозиції — адресний доступ, права автора й розгляд');
+
+const proposalInspector = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
+const proposalOverlay = (cardUserId, editorUserId = ORDINARY_VIEWER) => ({
+  cardUserId, editorUserId, updatedAt: 1764000000000,
+  fields: { phone: { added: ['380509770001'] } },
+});
+
+await it('власні чернетки доступні всім звичайним ролям та інспектору', async () => {
+  const roles = [
+    [SELF_SERVE, 'ed'], [ORDINARY_VIEWER, 'ag'],
+    ['proposalSurrogateUid01', 'sm'], ['proposalParentUid0001', 'ip'],
+    [proposalInspector, 'ag'],
+  ];
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const raw = context.database();
+    await Promise.all(roles.slice(2, 4).map(([uid, role]) => set(ref(raw, `matchingCards/${uid}`), { role })));
+  });
+  for (const [uid, role] of roles) {
+    const cardId = `proposalRole_${uid}`;
+    const path = `multiData/profileMutations/${uid}/${cardId}`;
+    const record = {
+      cardId, operation: 'create', createdBy: uid, status: 'pendingReview', revision: 1,
+      data: { userId: cardId, userRole: role, name: 'Чернетка' },
+    };
+    await assertSucceeds(set(ref(db(uid), path), record));
+    await assertSucceeds(get(ref(db(uid), path)));
+    await assertSucceeds(update(ref(db(uid), path), { revision: 2, 'data/name': 'Виправлена чернетка' }));
+    await assertFails(update(ref(db(OUTSIDER), path), { revision: 3, 'data/name': 'Чужий запис' }));
+    await assertFails(get(ref(testEnv.unauthenticatedContext().database(), path)));
+    await assertSucceeds(remove(ref(db(uid), path)));
+  }
+});
+
+await it('пошук відкриває чужу активну чернетку за id, але не повернену, прийняту чи архівну', async () => {
+  const cardId = 'proposalPointAccess01';
+  const { path, pending, publishing } = makePublicationFixture(cardId);
+  const pointer = `multiData/profileMutationOwners/${cardId}`;
+  const viewer = db(OUTSIDER);
+  const author = db(ORDINARY_VIEWER);
+  const ownerData = { ...pending, data: { userId: cardId, phone: '380509770002' } };
+
+  await assertSucceeds(set(ref(author, path), ownerData));
+  await assertSucceeds(set(ref(author, pointer), ORDINARY_VIEWER));
+  await assertSucceeds(set(ref(author, 'searchId/380509770002/phone'), cardId));
+  await assertSucceeds(get(ref(viewer, 'searchId/380509770002')));
+  await assertSucceeds(get(ref(viewer, pointer)));
+  await assertSucceeds(get(ref(viewer, path)));
+  await assertFails(get(ref(viewer, `multiData/profileMutations/${ORDINARY_VIEWER}`)));
+  await assertFails(get(ref(viewer, 'multiData/profileMutationOwners')));
+  await assertSucceeds(set(ref(db(SUPERADMIN), path), { ...publishing, data: ownerData.data }));
+  await assertSucceeds(get(ref(viewer, path)));
+  await assertSucceeds(get(ref(viewer, pointer)));
+
+  for (const status of ['private', 'accepted', 'archived']) {
+    await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), path), { ...ownerData, status }));
+    await assertFails(get(ref(viewer, path)));
+    await assertFails(get(ref(viewer, pointer)));
+    await assertSucceeds(get(ref(author, path)));
+    await assertSucceeds(get(ref(author, pointer)));
+    await assertSucceeds(get(ref(db(proposalInspector), path)));
+    await assertSucceeds(get(ref(db(SUPERADMIN), pointer)));
+  }
+});
+
+await it('чернетка зі старим статусом не відкриває дані прихованої канонічної анкети', async () => {
+  const { path, pending } = makePublicationFixture(HIDDEN_CARD);
+  const pointer = `multiData/profileMutationOwners/${HIDDEN_CARD}`;
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const raw = context.database();
+    await set(ref(raw, path), { ...pending, data: { phone: '380509770003' } });
+    await set(ref(raw, pointer), ORDINARY_VIEWER);
+  });
+  await assertFails(get(ref(db(OUTSIDER), path)));
+  await assertFails(get(ref(db(OUTSIDER), pointer)));
+  await assertFails(get(ref(db(OUTSIDER), `profileContacts/${HIDDEN_CARD}`)));
+  await assertSucceeds(get(ref(db(proposalInspector), path)));
+});
+
+await it('чернетка не підміняє автора, ревізію, id анкети чи права доступу', async () => {
+  const { path, pending } = makePublicationFixture('proposalOwnedCreate01');
+  const author = db(ORDINARY_VIEWER);
+  const draft = ref(author, path);
+  await assertFails(set(draft, { ...pending, createdBy: OUTSIDER }));
+  await assertFails(set(draft, { ...pending, revision: 2 }));
+  await assertFails(set(draft, { ...pending, data: { userId: CARD } }));
+  await assertFails(set(draft, { ...pending, data: { screenAccess: 'flow' } }));
+  await assertSucceeds(set(draft, { ...pending, data: { userId: pending.cardId, userRole: 'ed' } }));
+  await assertFails(update(draft, { 'data/name': 'без нової ревізії' }));
+  await assertFails(update(draft, { revision: 2, 'data/multiDataSourceUserIds': { [SUPERADMIN]: true } }));
+  await assertFails(update(draft, { revision: 2, 'data/publish': true }));
+  await assertSucceeds(update(draft, { revision: 2, 'data/name': 'Власне редагування' }));
+  await assertFails(set(ref(author, `multiData/profileMutations/${ORDINARY_VIEWER}/${CARD}`), {
+    ...pending, cardId: CARD,
+  }));
+});
+
+await it('інший автор не може зайняти вже зарезервований id чернетки', async () => {
+  const cardId = 'proposalReservedId01';
+  const { path, pending } = makePublicationFixture(cardId);
+  const pointer = `multiData/profileMutationOwners/${cardId}`;
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), path), pending));
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), pointer), ORDINARY_VIEWER));
+  await assertFails(set(ref(db(OUTSIDER), `multiData/profileMutations/${OUTSIDER}/${cardId}`), {
+    ...pending, createdBy: OUTSIDER,
+  }));
+  await assertFails(set(ref(db(OUTSIDER), pointer), OUTSIDER));
+  await assertFails(set(ref(db(OUTSIDER), 'multiData/profileIdentityClaims/phone_380509770004'), cardId));
+  await assertFails(set(ref(db(OUTSIDER), 'multiData/profileIdentityClaims/phone_380509770004'), CARD));
+  await assertFails(set(ref(db(OUTSIDER), 'multiData/profileIdentityClaims/phone_380509770004'), { cardId }));
+});
+
+await it('доповнення не створює канонічні поля, не змінює автора й не присвоює статус рішення', async () => {
+  const dbAuthor = db(SELF_SERVE);
+  const path = `multiData/edits/${CARD}/${SELF_SERVE}`;
+  const layer = ref(dbAuthor, path);
+  const record = proposalOverlay(CARD, SELF_SERVE);
+  const proposal = { id: 'managed-proposal', revision: 1, createdAt: 1, originalValues: '{}', replacements: '{}' };
+  await assertFails(set(layer, { ...record, editorUserId: OUTSIDER }));
+  await assertFails(set(layer, { ...record, cardUserId: HIDDEN_CARD }));
+  await assertFails(set(layer, { ...record, adminOnly: true }));
+  await assertFails(set(layer, { ...record, proposal: { ...proposal, status: 'accepted' } }));
+  await assertFails(set(layer, { ...record, proposal: { ...proposal, approvedBy: SELF_SERVE } }));
+  await assertFails(set(layer, { ...record, proposal: { ...proposal, createdBy: OUTSIDER } }));
+  await assertFails(set(layer, { ...record, fields: { screenAccess: { to: 'flow' } } }));
+  await assertFails(set(layer, { ...record, fields: { feedDate: { to: '2026-08-25' } } }));
+  await assertFails(update(ref(dbAuthor), { [path]: record, [`profileContacts/${CARD}/phone`]: '380509770001' }));
+  await assertSucceeds(set(layer, { ...record, proposal }));
+  await assertSucceeds(get(layer));
+  await assertFails(update(layer, { 'fields/phone': { added: ['380509770005'] } }));
+  await assertFails(set(layer, record));
+  await assertSucceeds(update(layer, {
+    'proposal/revision': 2, 'fields/phone': { added: ['380509770005'] },
+  }));
+  await assertFails(remove(ref(db(OUTSIDER), path)));
+  await assertSucceeds(remove(layer));
+});
+
+await it('пропозиція посилається на наявну картку або активну чернетку, а не на вигадану ціль', async () => {
+  const viewer = db(OUTSIDER);
+  const cardId = 'proposalLinkedDraft01';
+  const { path, pending } = makePublicationFixture(cardId);
+  const linked = ref(viewer, `multiData/edits/${cardId}/${OUTSIDER}`);
+  const record = proposalOverlay(cardId, OUTSIDER);
+  await assertFails(set(linked, record));
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), path), pending));
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), `multiData/profileMutationOwners/${cardId}`), ORDINARY_VIEWER));
+  await assertSucceeds(set(linked, record));
+  await assertSucceeds(get(ref(db(ORDINARY_VIEWER), `multiData/edits/${cardId}`)));
+  await assertSucceeds(update(ref(db(SUPERADMIN), path), { status: 'private', revision: 2 }));
+  await assertFails(update(linked, { updatedAt: 1764000000001 }));
+  await assertSucceeds(remove(linked));
+});
+
+await it('поза стрічкою доповнення не відкриває приватні вузли та поважає аудиторію вподобаних', async () => {
+  const cardId = 'proposalLikedViewCard01';
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const raw = context.database();
+    await set(ref(raw, `matchingCards/${cardId}`), { name: 'Прихована', feedDate: false, audience: 'liked' });
+    await set(ref(raw, `profileContacts/${cardId}`), { phone: '380509770006' });
+    await set(ref(raw, `multiData/favorites/${cardId}/${SELF_SERVE}`), true);
+  });
+  await assertFails(set(ref(db(OUTSIDER), `multiData/edits/${cardId}/${OUTSIDER}`), proposalOverlay(cardId, OUTSIDER)));
+  await assertFails(get(ref(db(OUTSIDER), `profileContacts/${cardId}`)));
+  await assertSucceeds(set(ref(db(SELF_SERVE), `multiData/edits/${cardId}/${SELF_SERVE}`), proposalOverlay(cardId, SELF_SERVE)));
+  await assertSucceeds(get(ref(db(SELF_SERVE), `profileContacts/${cardId}`)));
+  await assertSucceeds(set(ref(db(OUTSIDER), `multiData/edits/${HIDDEN_CARD}/${OUTSIDER}`), proposalOverlay(HIDDEN_CARD, OUTSIDER)));
+  await assertFails(get(ref(db(OUTSIDER), `profileContacts/${HIDDEN_CARD}`)));
+});
+
+await it('автор індексує тільки відповідне поле пропозиції та веде свій перелік', async () => {
+  const author = db(OUTSIDER);
+  const pointer = ref(author, `multiData/editsByEditor/${OUTSIDER}/${CARD}`);
+  await assertFails(set(pointer, 1));
+  await assertSucceeds(set(ref(author, `multiData/edits/${CARD}/${OUTSIDER}`), proposalOverlay(CARD, OUTSIDER)));
+  await assertSucceeds(set(pointer, 1));
+  await assertSucceeds(set(ref(author, 'searchId/380509770001/phone'), CARD));
+  await assertFails(set(ref(author, 'searchId/380509770001/telegram'), CARD));
+  await assertFails(get(ref(author, 'searchId')));
+  await assertFails(get(ref(db(ORDINARY_VIEWER), `multiData/edits/${CARD}/${OUTSIDER}`)));
+});
+
+await it('звичайний автор пише лише власну історію редагування пропозиції', async () => {
+  const { path, pending } = makePublicationFixture('proposalHistoryDraft01');
+  const entry = {
+    cardId: pending.cardId, actorUid: ORDINARY_VIEWER, editorUserId: ORDINARY_VIEWER,
+    action: 'edit', fieldName: 'name', change: { from: '', to: 'Ім’я' }, at: 1, revision: 1,
+  };
+  const history = `multiData/profileMutationHistory/${pending.cardId}`;
+  await assertFails(set(ref(db(ORDINARY_VIEWER), `${history}/before`), entry));
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), path), pending));
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), `${history}/own`), entry));
+  await assertFails(set(ref(db(ORDINARY_VIEWER), `${history}/newer`), { ...entry, revision: 2 }));
+  await assertFails(set(ref(db(OUTSIDER), `${history}/foreign`), { ...entry, actorUid: OUTSIDER, editorUserId: OUTSIDER }));
+  await assertFails(get(ref(db(ORDINARY_VIEWER), history)));
+  await assertSucceeds(get(ref(db(proposalInspector), history)));
+
+  const overlayHistory = `multiData/editsHistory/${CARD}`;
+  const layerEntry = {
+    cardUserId: CARD, editorUserId: OUTSIDER, actorUid: OUTSIDER, action: 'edit',
+    fieldName: 'phone', change: { added: ['380509770001'] }, at: 1,
+  };
+  await assertSucceeds(set(ref(db(OUTSIDER), `${overlayHistory}/ownProposal`), layerEntry));
+  await assertFails(set(ref(db(OUTSIDER), `${overlayHistory}/fakeDecision`), { ...layerEntry, action: 'accept' }));
+  await assertFails(set(ref(db(OUTSIDER), `${overlayHistory}/fakeActor`), { ...layerEntry, actorUid: SUPERADMIN }));
+  await assertFails(get(ref(db(OUTSIDER), overlayHistory)));
 });
 
 await it('адмін дописує пари за старі чернетки', async () => {
@@ -2725,6 +3013,281 @@ await it('legacy /users не читає й не пише ніхто', async () =
 
 await it('корінь бази закритий', () =>
   assertFails(get(ref(db(SUPERADMIN), '/'))));
+
+describe('єдине сховище пропозицій — один чинний писач');
+
+const proposalWriterPath = 'profileProposalControl/activeWriter';
+const liveProposalRoot = 'multiData/profileProposals/live';
+const liveCreatePath = (author, cardId) => `${liveProposalRoot}/heads/create/${author}/${cardId}`;
+const liveUpdatePath = (author, cardId) => `${liveProposalRoot}/heads/update/${cardId}/${author}`;
+const setProposalWriter = value => testEnv.withSecurityRulesDisabled(
+  context => set(ref(context.database(), proposalWriterPath), value),
+);
+const prepareCutover = cardId => {
+  const publication = makePublicationFixture(cardId);
+  return { ...publication, livePath: liveCreatePath(ORDINARY_VIEWER, cardId) };
+};
+
+await it('перемикач може читати лише авторизований клієнт, а змінює його сервер', async () => {
+  const { path, livePath, pending } = prepareCutover('cutoverLegacy01');
+  const author = db(ORDINARY_VIEWER);
+  const admin = db(SUPERADMIN);
+  await setProposalWriter(null);
+  await assertSucceeds(set(ref(author, path), pending));
+  await assertFails(set(ref(author, livePath), pending));
+  await assertFails(get(ref(admin, livePath)));
+  await setProposalWriter('legacy');
+  await assertSucceeds(get(ref(author, proposalWriterPath)));
+  await assertFails(get(ref(testEnv.unauthenticatedContext().database(), proposalWriterPath)));
+  await assertFails(get(ref(admin, 'profileProposalControl')));
+  await assertFails(set(ref(admin, proposalWriterPath), 'unified'));
+  await assertFails(update(ref(author), { [proposalWriterPath]: 'unified', [livePath]: pending }));
+  await assertSucceeds(update(ref(author, path), { revision: 2, 'data/name': 'Стара адреса' }));
+});
+
+await it('пауза блокує старі й нові пропозиції та дозволяє пошук за власним канонічним id', async () => {
+  const { path, livePath, pending } = prepareCutover('cutoverFrozen01');
+  const author = db(ORDINARY_VIEWER);
+  const admin = db(SUPERADMIN);
+  const searchPath = 'searchId/380509781001/phone';
+  const ownerPath = `multiData/profileMutationOwners/${pending.cardId}`;
+  await setProposalWriter('legacy');
+  await assertSucceeds(set(ref(author, path), pending));
+  await assertSucceeds(set(ref(author, ownerPath), ORDINARY_VIEWER));
+  await assertSucceeds(set(ref(author, searchPath), pending.cardId));
+  await setProposalWriter('frozen');
+  await assertSucceeds(get(ref(author, path)));
+  await assertFails(set(ref(admin, path), { ...pending, revision: 2 }));
+  await assertFails(remove(ref(author, path)));
+  await assertFails(remove(ref(author, ownerPath)));
+  await assertFails(set(ref(admin, livePath), pending));
+  await assertFails(update(ref(admin), { [path]: null, [livePath]: pending }));
+  await assertFails(remove(ref(author, searchPath)));
+  await assertFails(set(ref(author, 'searchId/380509781002/phone'), pending.cardId));
+  const canonicalAlias = ref(author, 'searchId/380509781003/phone');
+  await assertSucceeds(set(canonicalAlias, ORDINARY_VIEWER));
+  await assertSucceeds(remove(canonicalAlias));
+});
+
+await it('помилковий стан не відкриває жоден шлях до пропозицій', async () => {
+  const { path, livePath, pending } = prepareCutover('cutoverBadMode01');
+  const admin = db(SUPERADMIN);
+  for (const mode of ['unexpected', { value: 'legacy' }]) {
+    await setProposalWriter(mode);
+    await assertFails(get(ref(admin, path)));
+    await assertFails(get(ref(admin, livePath)));
+    await assertFails(set(ref(admin, path), pending));
+    await assertFails(set(ref(admin, livePath), pending));
+  }
+});
+
+await it('активний шлях відкриває точну чернетку та незалежні права автора й інспектора', async () => {
+  await setProposalWriter('unified');
+  const { path, livePath, pending } = prepareCutover('cutoverCreate01');
+  const author = db(ORDINARY_VIEWER);
+  const inspector = db(proposalInspector);
+  const admin = db(SUPERADMIN);
+  const viewer = db(OUTSIDER);
+  const ownerPath = `${liveProposalRoot}/owners/${pending.cardId}`;
+  const privateCopyPath = 'multiData/profileProposals/records/cutover-private-copy';
+  await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), privateCopyPath), pending));
+  await assertFails(get(ref(admin, path)));
+  await assertFails(set(ref(admin, path), pending));
+  await assertFails(update(ref(admin), { [path]: pending, [livePath]: pending }));
+  await assertFails(get(ref(admin, privateCopyPath)));
+  await assertFails(get(ref(viewer, livePath)));
+  await assertFails(set(ref(author, livePath), { ...pending, operation: 'update', status: 'draft' }));
+  await assertFails(set(ref(author, livePath), { ...pending, createdBy: OUTSIDER }));
+  await assertFails(set(ref(author, livePath), { ...pending, data: { accessLevel: 'admin' } }));
+  await assertSucceeds(set(ref(author, livePath), pending));
+  await assertSucceeds(set(ref(author, ownerPath), ORDINARY_VIEWER));
+  await assertSucceeds(get(ref(viewer, ownerPath)));
+  // Повний запис чернетки (з контактами) сторонньому закритий: йому видно
+  // картку чернетки — лише поля проєкції.
+  await assertFails(get(ref(viewer, livePath)));
+  await assertFails(get(ref(viewer, `${liveProposalRoot}/heads/create/${ORDINARY_VIEWER}`)));
+  const draftCardPath = `${liveProposalRoot}/cards/${pending.cardId}`;
+  const draftCard = {
+    name: 'Олена', city: 'Київ', role: 'ed', createdBy: ORDINARY_VIEWER,
+    status: pending.status, revision: pending.revision, updatedAt: 1,
+    ...(pending.proposalId ? { proposalId: pending.proposalId } : {}),
+  };
+  // Картка привʼязана до запису: інший статус, ревізія чи ID пропозиції —
+  // відмова, щоб картка не обіцяла того, чого в чернетці немає.
+  await assertFails(set(ref(author, draftCardPath), { ...draftCard, status: 'private' }));
+  await assertFails(set(ref(author, draftCardPath), { ...draftCard, revision: Number(pending.revision) + 5 }));
+  await assertFails(set(ref(author, draftCardPath), { ...draftCard, proposalId: 'forged' }));
+  await assertFails(set(ref(viewer, draftCardPath), { ...draftCard, createdBy: OUTSIDER }));
+  await assertFails(set(ref(viewer, draftCardPath), draftCard));
+  await assertFails(set(ref(author, draftCardPath), { ...draftCard, phone: '380509781010' }));
+  await assertFails(set(ref(author, draftCardPath), { ...draftCard, createdBy: OUTSIDER }));
+  await assertSucceeds(set(ref(author, draftCardPath), draftCard));
+  await assertSucceeds(get(ref(viewer, draftCardPath)));
+  await assertFails(get(ref(viewer, `${liveProposalRoot}/cards`)));
+  await assertSucceeds(get(ref(inspector, `${liveProposalRoot}/heads/create`)));
+  await assertFails(update(ref(inspector, livePath), { status: 'private', revision: 2 }));
+  const ownInspector = liveCreatePath(proposalInspector, 'cutoverInspector01');
+  await assertSucceeds(set(ref(inspector, ownInspector), { ...pending, cardId: 'cutoverInspector01', createdBy: proposalInspector }));
+  await assertSucceeds(update(ref(admin, livePath), { status: 'private', revision: 2 }));
+  await assertSucceeds(update(ref(admin, draftCardPath), { status: 'private', revision: 2 }));
+  // Поки під id є готова анкета, картку чернетки не пише навіть автор.
+  await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), `profileDetails/${pending.cardId}`), { name: 'x' }));
+  await assertFails(update(ref(author, draftCardPath), { updatedAt: 2 }));
+  await testEnv.withSecurityRulesDisabled(context => remove(ref(context.database(), `profileDetails/${pending.cardId}`)));
+  await assertFails(get(ref(viewer, livePath)));
+  await assertFails(get(ref(viewer, ownerPath)));
+  // Повернута автору чернетка лишається видимою на рівні картки.
+  await assertSucceeds(get(ref(viewer, draftCardPath)));
+  await assertSucceeds(get(ref(author, livePath)));
+  await assertSucceeds(update(ref(author, livePath), { status: 'pendingReview', revision: 3 }));
+});
+
+await it('автори доповнюють окремі записи і читають лише свої дані та індекси', async () => {
+  await setProposalWriter('unified');
+  const author = db(ORDINARY_VIEWER);
+  const other = db(OUTSIDER);
+  const inspector = db(proposalInspector);
+  const admin = db(SUPERADMIN);
+  const overlay = proposalOverlay(CARD);
+  const proposal = { id: 'cutover-managed', revision: 1, createdAt: 1, originalValues: '{}', replacements: '{}' };
+  const path = liveUpdatePath(ORDINARY_VIEWER, CARD);
+  const rosterPath = `${liveProposalRoot}/contributors/${CARD}`;
+  const indexPath = `${liveProposalRoot}/targetsByEditor/${ORDINARY_VIEWER}/${CARD}`;
+  await assertFails(set(ref(author, `${rosterPath}/${ORDINARY_VIEWER}`), 1));
+  await assertFails(set(ref(author, indexPath), 1));
+  await assertFails(set(ref(author, path), overlay));
+  await assertFails(set(ref(author, path), { ...overlay, proposal: { ...proposal, status: 'accepted' } }));
+  await assertFails(update(ref(author), { [path]: overlay, [`profileContacts/${CARD}/phone`]: '380509781010' }));
+  await assertSucceeds(set(ref(author, path), { ...overlay, proposal }));
+  await assertSucceeds(set(ref(author, indexPath), 1));
+  await assertSucceeds(set(ref(author, `${rosterPath}/${ORDINARY_VIEWER}`), 1));
+  await assertFails(set(ref(author, `${rosterPath}/${OUTSIDER}`), 1));
+  await assertFails(get(ref(author, rosterPath)));
+  await assertSucceeds(get(ref(inspector, rosterPath)));
+  await assertFails(update(ref(author, path), { 'fields/phone': { added: ['380509781010'] } }));
+  await assertSucceeds(update(ref(author, path), {
+    'proposal/revision': 2, 'fields/phone': { added: ['380509781010'] },
+  }));
+  const migratedPath = liveUpdatePath(OUTSIDER, CARD);
+  await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), migratedPath), proposalOverlay(CARD, OUTSIDER)));
+  await assertSucceeds(get(ref(other, migratedPath)));
+  await assertFails(update(ref(other, migratedPath), { 'fields/phone': { added: ['380509781011'] } }));
+  await assertSucceeds(update(ref(other, migratedPath), {
+    proposal: { ...proposal, id: 'cutover-upgraded' }, 'fields/phone': { added: ['380509781011'] },
+  }));
+  await assertFails(get(ref(other, path)));
+  await assertFails(get(ref(other, `${liveProposalRoot}/targetsByEditor/${ORDINARY_VIEWER}`)));
+  await assertFails(get(ref(other, `${liveProposalRoot}/heads/update/${CARD}`)));
+  await assertSucceeds(get(ref(inspector, `${liveProposalRoot}/heads/update`)));
+  await assertFails(remove(ref(inspector, path)));
+  await assertFails(get(ref(admin, `multiData/edits/${CARD}`)));
+  await assertFails(remove(ref(admin, `multiData/edits/${CARD}/${ORDINARY_VIEWER}`)));
+});
+
+await it('інспектор доповнює наявну картку без проєкції matchingCards, звичайний читач — ні', async () => {
+  await setProposalWriter('unified');
+  // Заготовка контакту: є лише контакт, полів для підбору немає, тож
+  // проєкції `matchingCards` не існує. Інспектор читає всі вузли анкет, тож
+  // і доповнити таку картку може; рішення про застосування лишається за адміном.
+  const stubCard = 'contactStubCard01';
+  await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), `profileContacts/${stubCard}`), { telegram: 'УК СМ Заготовка' }));
+  const proposal = { id: 'stub-overlay', revision: 1, createdAt: 1, originalValues: '{}', replacements: '{}' };
+  const overlayFor = editor => ({ ...proposalOverlay(stubCard, editor), proposal });
+  await assertSucceeds(set(ref(db(proposalInspector), liveUpdatePath(proposalInspector, stubCard)), overlayFor(proposalInspector)));
+  await assertFails(set(ref(db(ORDINARY_VIEWER), liveUpdatePath(ORDINARY_VIEWER, stubCard)), overlayFor(ORDINARY_VIEWER)));
+  // Ціль, якої немає в жодному вузлі анкети, інспектору не відкривається.
+  const missingCard = 'missingStubCard01';
+  await assertFails(set(ref(db(proposalInspector), liveUpdatePath(proposalInspector, missingCard)), { ...proposalOverlay(missingCard, proposalInspector), proposal }));
+});
+
+await it('спільний searchId приймає підставу тільки з активного сховища', async () => {
+  await setProposalWriter('unified');
+  const author = db(ORDINARY_VIEWER);
+  const cardId = 'cutoverCreate01';
+  const canonicalAndDraft = ref(author, 'searchId/380509781011/phone');
+  await assertSucceeds(set(canonicalAndDraft, ORDINARY_VIEWER));
+  await assertSucceeds(set(canonicalAndDraft, [ORDINARY_VIEWER, cardId]));
+  await assertSucceeds(set(canonicalAndDraft, ORDINARY_VIEWER));
+  await assertSucceeds(set(ref(author, 'searchId/380509781010/phone'), CARD));
+  await assertFails(set(ref(author, 'searchId/380509781010/telegram'), CARD));
+  const legacyOnly = 'cutoverLegacy01';
+  await assertFails(set(ref(author, 'searchId/380509781012/phone'), legacyOnly));
+  await assertFails(set(canonicalAndDraft, [ORDINARY_VIEWER, legacyOnly]));
+  const claimPath = `${liveProposalRoot}/identityClaims/phone_380509781013`;
+  await assertSucceeds(set(ref(author, claimPath), cardId));
+  await assertFails(set(ref(db(OUTSIDER), claimPath), 'outbid'));
+  await assertFails(set(ref(author, 'multiData/profileIdentityClaims/phone_380509781013'), cardId));
+});
+
+await it('власник активної чернетки керує її дописувачами, а старий покажчик не відкриває ціль', async () => {
+  await setProposalWriter('unified');
+  const author = db(ORDINARY_VIEWER);
+  const contributor = db(OUTSIDER);
+  const cardId = 'cutoverCreate01';
+  const metadata = { id: 'cutover-linked', revision: 1, createdAt: 1, originalValues: '{}', replacements: '{}' };
+  const linked = liveUpdatePath(OUTSIDER, cardId);
+  await assertFails(set(ref(contributor, liveUpdatePath(OUTSIDER, 'cutoverFrozen01')), {
+    ...proposalOverlay('cutoverFrozen01', OUTSIDER), proposal: metadata,
+  }));
+  await assertSucceeds(set(ref(contributor, linked), { ...proposalOverlay(cardId, OUTSIDER), proposal: metadata }));
+  await assertSucceeds(get(ref(author, `${liveProposalRoot}/heads/update/${cardId}`)));
+  await assertSucceeds(set(ref(contributor, `${liveProposalRoot}/contributors/${cardId}/${OUTSIDER}`), 1));
+  await assertSucceeds(get(ref(author, `${liveProposalRoot}/contributors/${cardId}`)));
+  await assertSucceeds(remove(ref(author, linked)));
+  await assertSucceeds(remove(ref(author, `${liveProposalRoot}/contributors/${cardId}`)));
+  // Повернута автору чернетка лишається спільною: дописувач і далі додає
+  // контакт, а знайти її можна за ним, не чекаючи адміна.
+  await testEnv.withSecurityRulesDisabled(context => update(
+    ref(context.database(), liveCreatePath(ORDINARY_VIEWER, cardId)), { status: 'private' },
+  ));
+  await assertSucceeds(set(ref(contributor, linked), { ...proposalOverlay(cardId, OUTSIDER), proposal: metadata }));
+  await testEnv.withSecurityRulesDisabled(context => update(
+    ref(context.database(), liveCreatePath(ORDINARY_VIEWER, cardId)), { status: 'pendingReview' },
+  ));
+});
+
+await it('нова історія має операцію й ціль, а старі рішення лишаються закритими', async () => {
+  await setProposalWriter('unified');
+  const author = db(ORDINARY_VIEWER);
+  const inspector = db(proposalInspector);
+  const creation = 'cutoverCreate01';
+  const createLog = `${liveProposalRoot}/history/create/${creation}`;
+  const updateLog = `${liveProposalRoot}/history/update/${CARD}`;
+  const entry = {
+    editorUserId: ORDINARY_VIEWER, actorUid: ORDINARY_VIEWER, action: 'edit',
+    fieldName: 'name', change: { from: '', to: 'Ім’я' }, at: 1, revision: 1,
+  };
+  await assertFails(set(ref(author, `${createLog}/missing-operation`), { ...entry, cardId: creation }));
+  await assertFails(set(ref(author, `${createLog}/wrong-operation`), { ...entry, cardId: creation, operation: 'update' }));
+  await assertSucceeds(set(ref(author, `${createLog}/edit`), { ...entry, cardId: creation, operation: 'create' }));
+  const edit = { ...entry, cardUserId: CARD, cardId: CARD, operation: 'update' };
+  await assertFails(set(ref(author, `${updateLog}/wrong-target`), { ...edit, cardId: creation }));
+  await assertFails(set(ref(author, `${updateLog}/forged-decision`), { ...edit, action: 'accept' }));
+  await assertSucceeds(set(ref(author, `${updateLog}/edit`), edit));
+  await assertFails(get(ref(author, createLog)));
+  await assertSucceeds(get(ref(inspector, createLog)));
+  await assertSucceeds(get(ref(inspector, updateLog)));
+  await assertFails(remove(ref(inspector, `${updateLog}/edit`)));
+  await assertFails(get(ref(db(SUPERADMIN), `multiData/profileMutationHistory/${creation}`)));
+});
+
+await it('у новому сховищі лише повний адмін завершує зарезервовану публікацію один раз', async () => {
+  await setProposalWriter('unified');
+  const { livePath, pending, publishing } = prepareCutover('cutoverPublish01');
+  const author = db(ORDINARY_VIEWER);
+  const admin = db(SUPERADMIN);
+  const publication = {
+    [livePath]: { ...publishing, status: 'accepted' },
+    [`profileDetails/${pending.cardId}/surname`]: 'Нова анкета',
+  };
+  await assertSucceeds(set(ref(author, livePath), pending));
+  await assertFails(set(ref(author, livePath), publishing));
+  await assertFails(set(ref(db(proposalInspector), livePath), publishing));
+  await assertSucceeds(set(ref(admin, livePath), publishing));
+  await assertFails(update(ref(author), publication));
+  await assertSucceeds(update(ref(admin), publication));
+  await assertFails(update(ref(admin), publication));
+});
 
 await testEnv.cleanup();
 

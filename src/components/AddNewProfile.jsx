@@ -13,6 +13,7 @@ import { RULES_DEPLOY_HINT } from '../utils/rulesDeployHint';
 import { readLatencySummary } from './latencyProbeRemote';
 import { formatLatencySummary } from '../utils/latencyProbe';
 import toast from 'react-hot-toast';
+import { LIVE_SEARCH_MEMO_ADMIN_TTL_MS } from 'utils/liveSearchMemo';
 import styled from 'styled-components';
 import BrandLoader from './BrandLoader';
 import * as XLSX from 'xlsx';
@@ -26,6 +27,8 @@ import {
   fetchDislikeUsers,
   isReactionPermissionDeniedError,
   fetchCycleUsersData,
+  fetchUsersByIds,
+  readCardListValuePage,
   // fetchListOfUsers,
   makeNewUser,
   // removeSearchId,
@@ -105,11 +108,18 @@ import {
   StimulationLabel,
   ToolRow,
 } from './AddNewProfileAdminPanel.styled';
-import { OverlayReviewQueue } from './AddNewProfileOverlayReview';
+import { ProposalReviewQueue } from './AddNewProfileOverlayReview';
 import { makeUploadedInfo } from './makeUploadedInfo';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { resolveAccess } from 'utils/accessLevel';
+import { canGrantProfilePrivileges, resolveAccess } from 'utils/accessLevel';
+import { profileProposalService } from 'utils/profileProposalRepository';
+import {
+  RECENT_CHANGES_CARD_LIMIT,
+  RECENT_CHANGES_FILTER,
+  buildRecentChanges,
+  sortIdsByRecentChange,
+} from 'utils/recentChangesList';
 import { PHOTO_HYDRATION_SOURCE, hasProfileContentBeyondPhotos } from 'utils/profilePhotoHydration';
 // Batch 26 §8: тумблер стрілок «перейти до вузла в Firebase». Ключ спільний з тими,
 // хто ці стрілки показує, — див. `utils/backendLinksMode`.
@@ -120,7 +130,6 @@ import { describeAvatarCacheControlBackfill, describeFeedPhotoThumbsBackfill } f
 import { normalizePhoneState } from './inputValidations';
 import { openComparedCard as openComparedCardNavigation, restoreComparedCard } from './comparedCardNavigation';
 import { isBackToCardList, planCardUrlWrite, shouldGoBackInHistory } from './cardListHistory';
-import { buildOverlayFromDraft, getCanonicalCard, saveOverlayForUserCard } from 'utils/multiAccountEdits';
 import InfoModal, { ModalTitle, ModalText, ModalActionRow, ModalDangerButton, ModalGhostButton } from './InfoModal';
 
 import { color, coloredCard, uiTokens } from './styles';
@@ -196,8 +205,7 @@ import {
   updateCachedUser,
   getCacheKey,
 } from 'utils/cache';
-import { updateCard, saveCard } from 'utils/cardsStorage';
-import { deleteProfileByCardId } from 'utils/profileMutations';
+import { updateCard, saveCard, clearCardCache } from 'utils/cardsStorage';
 import {
   fetchProfileRecordById,
   getDraftRecordCreator,
@@ -225,8 +233,16 @@ import {
 } from 'utils/profileNodeCollections';
 import {
   PROFILE_DRAFTS_INDEX_NODE,
+  PROFILE_MUTATION_OWNERS_NODE,
   collectDraftProfilesForIndexing,
 } from 'utils/profileDraftIndexing';
+import { deleteProfileByCardId } from 'utils/profileMutations';
+import {
+  collectUpdateProposalAliases,
+  keepProposalAliasesWithTargets,
+  PROFILE_PROPOSAL_ALIAS_FILE,
+  PROFILE_UPDATE_PROPOSALS_NODE,
+} from 'utils/profileProposalIndexing';
 import { buildFullCardKeyMap } from 'utils/cardKeyMap';
 
 const get = (...args) =>
@@ -516,6 +532,10 @@ const LONG_PRESS_MS = 600;
 // завантажувачами — тепер це запити «Списку» (`utils/cardListQuery`).
 const OVERLAY_REVIEW_FILTER = 'OVERLAY_REVIEW';
 
+// Один і той самий порожній обʼєкт: новий `{}` на кожен рендер змушував би
+// `TopBlock` вважати доповнення зміненими.
+const EMPTY_TOP_BLOCK_OVERLAY = Object.freeze({});
+
 // Роботи індексації, згруповані за тим, **що вони роблять**, а не за тим, коли
 // їх дописали. Локальні читають вибрані JSON-файли й лишають результат у
 // браузері; бекендні переписують вузол на всю колекцію, і саме тому стоять
@@ -559,7 +579,7 @@ const INDEX_JOB_GROUPS = [
         // чернетку відкриває самий лише службовий читач.
         key: 'profileMutationOwners',
         label: 'Автори чернеток',
-        hint: '→ multiData/profileMutationOwners',
+        hint: `→ ${PROFILE_MUTATION_OWNERS_NODE}`,
       },
       {
         // Разова робота: `hasPublicReview` пишуть самі писачі коментарів, але
@@ -1186,6 +1206,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const [isExcelImporting, setIsExcelImporting] = useState(false);
   const [downloadSizeToastsEnabled, setDownloadSizeToastsEnabled] = useState(() => getBackendDownloadToastsEnabled());
   const [extendedMode, setExtendedMode] = useState(readBackendLinksEnabled);
+  // Пропозиції редакторів до відкритої картки — їх читає `ProfileForm`, а
+  // верхній блок показує ті самі значення поруч із даними анкети.
+  const [topBlockOverlay, setTopBlockOverlay] = useState({ cardId: '', fields: EMPTY_TOP_BLOCK_OVERLAY });
   const excelImportInputRef = useRef(null);
   const [showSearchKeyIndexPanel, setShowSearchKeyIndexPanel] = useState(false);
   const [showLocalIndexModal, setShowLocalIndexModal] = useState(false);
@@ -1203,6 +1226,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
    */
   const [localNodeFiles, setLocalNodeFiles] = useState({});
   const [localDraftProfiles, setLocalDraftProfiles] = useState({});
+  const [localProposalAliases, setLocalProposalAliases] = useState({});
   const localNodeFilesInputRef = useRef(null);
   const [selectedIndexJobs, setSelectedIndexJobs] = useState(() => {
     const storedRaw = localStorage.getItem(INDEX_SELECTION_STORAGE_KEY);
@@ -1714,21 +1738,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     hasNewState,
     formattedLastDelivery,
   }) {
-    if (!isAdmin) {
-      if (!syncedState?.userId) {
-        toast.error('Немає userId для збереження правки');
-        return;
-      }
-
-      const canonical = await getCanonicalCard(syncedState.userId);
-      const overlayFields = buildOverlayFromDraft(canonical, syncedState);
-      await saveOverlayForUserCard({
-        editorUserId: auth.currentUser?.uid,
-        cardUserId: syncedState.userId,
-        fields: overlayFields,
-      });
-      return;
-    }
+    if (!isAdmin) throw new Error('PERMISSION_DENIED');
 
     // Чернетка пишеться в себе саму — у дані й журнал правок
     // (`profileMutationHistory`), а не у вузли готової анкети: тих у неї
@@ -1743,12 +1753,15 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
           auth.currentUser?.uid,
         );
       }
-      await saveDraftProfileRecord({
+      const savedDraft = await saveDraftProfileRecord({
         submitted: syncedState,
         deletedKeys,
         actorUid: auth.currentUser?.uid,
       });
-      return;
+      // Стерто останнє значення чужої чернетки — її видалено цілком
+      // (`saveDraftProfileRecord`). Результат іде в чергу (`runSync`), щоб та
+      // не підтверджувала звичайне збереження й не вертала картку в кеш.
+      return savedDraft?.deleted ? { deletedDraftCardId: savedDraft.cardId } : undefined;
     }
 
     let existingData = null;
@@ -1910,7 +1923,28 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     const pendingKey = pendingAt ? `${syncedState.userId}@${pendingAt}` : null;
     const runSync = async () => {
       try {
-        await remoteUpdate(params);
+        const syncResult = await remoteUpdate(params);
+        if (syncResult?.deletedDraftCardId) {
+          const deletedId = syncResult.deletedDraftCardId;
+          settlePendingCardSave(pendingUid, syncedState.userId, pendingAt);
+          deletedKeys.forEach(key => pendingDeletedKeysRef.current.delete(key));
+          clearCardCache(deletedId);
+          if (localStorage.getItem(EDIT_PROFILE_USER_ID_KEY) === deletedId) {
+            localStorage.removeItem(EDIT_PROFILE_USER_ID_KEY);
+          }
+          setUsers(prevUsers => {
+            if (!prevUsers || typeof prevUsers !== 'object' || Array.isArray(prevUsers)) return prevUsers;
+            if (!Object.prototype.hasOwnProperty.call(prevUsers, deletedId)) return prevUsers;
+            const updatedUsers = { ...prevUsers };
+            delete updatedUsers[deletedId];
+            return updatedUsers;
+          });
+          if (String((latestProfileSnapshotRef.current || {}).userId || '') === deletedId) {
+            setState({}, { source: 'saveResponse', caller: 'handleSubmit:finish', reason: 'foreign-draft-emptied-and-deleted' });
+          }
+          toast.success('У чернетці не лишилось даних — її видалено');
+          return;
+        }
         // База прийняла — правку з пристрою знімаємо (лише свою: новіша
         // правка тієї самої картки, що чекає далі, лишається).
         settlePendingCardSave(pendingUid, syncedState.userId, pendingAt);
@@ -1988,6 +2022,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   };
 
   const handleSubmit = (newState, overwrite, delCondition, removedIndexValues) => {
+    if (!isAdmin) return undefined;
     const now = Date.now();
     const baseState = normalizePhoneState(newState ? { ...newState } : { ...state });
     const updatedState = { ...baseState, lastAction: now };
@@ -2029,24 +2064,6 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       if (pendingAt) pendingSavesInFlightRef.current.add(`${syncedState.userId}@${pendingAt}`);
       return { pendingUid, pendingAt };
     };
-
-    if (!isAdmin) {
-      const pendingParams = {
-        syncedState,
-        overwrite,
-        delCondition,
-        deletedKeys: [],
-        localCardState,
-        removeKeys: [],
-        hasNewState,
-        formattedLastDelivery,
-      };
-      return enqueueProfileSync({
-        ...pendingParams,
-        optimisticCard: localCardState,
-        ...rememberPending(pendingParams),
-      });
-    }
 
     // Optimistically update the only full-card cache and UI state before syncing with server.
     const removeKeys = normalizeDeletedKeys(delCondition);
@@ -2392,6 +2409,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   // Порядок, у якому двигун прийняв картки, — він і є порядок показу
   // (`getSortedIds`): сторінка N на екрані — це рівно сторінка N з бази.
   const cardListOrderRef = useRef([]);
+  // Час зміни кожної картки «Нещодавніх» (`utils/recentChangesList`) — поза
+  // самими картками, щоб він не потрапив у збереження анкети з форми.
+  const recentChangedAtRef = useRef(new Map());
   // «Оновити» (і повторний дотик до відкритого списку) читає і перелік, і
   // анкети з бази, повз обидва кеші.
   const forceCardListRefreshRef = useRef(false);
@@ -3537,13 +3557,24 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     }
 
     if (currentFilter === OVERLAY_REVIEW_FILTER) {
-      // Черга доповнень читає базу сама (`OverlayReviewQueue`) і списку анкет
+      // Черга пропозицій читає базу сама (`ProposalReviewQueue`) і списку анкет
       // не наповнює: тут лишається тільки зняти скелетон списку, інакше екран
       // показував би вічне «Знайдено …» над чергою.
-      appendLoadDebugLog('reload-effect:branch', { branch: OVERLAY_REVIEW_FILTER, loader: 'OverlayReviewQueue' });
+      appendLoadDebugLog('reload-effect:branch', { branch: OVERLAY_REVIEW_FILTER, loader: 'ProposalReviewQueue' });
       setUsers({});
       setHasMore(false);
       setSearchLoading(false);
+      return;
+    }
+
+    if (currentFilter === RECENT_CHANGES_FILTER) {
+      appendLoadDebugLog('reload-effect:branch', { branch: RECENT_CHANGES_FILTER, loader: 'loadRecentChanges' });
+      loadRecentChanges()
+        .catch(error => {
+          console.error('Recent changes failed to load', error);
+          toast.error(`Нещодавні не завантажились: ${error?.code || error?.message || 'unknown'}`);
+        })
+        .finally(() => setSearchLoading(false));
       return;
     }
 
@@ -3682,7 +3713,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         navigate(readReturnAfterDelete(id) || '/add');
       } catch (error) {
         console.error('Error deleting user:', error);
-        toast.error(error?.message || 'Не вдалося видалити профіль');
+        toast.error(error?.message || 'Не вдалося завершити видалення профілю');
       } finally {
         setIsDeleting(false);
       }
@@ -4125,6 +4156,42 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
 
 
 
+  /*
+   * «Нещодавні» (`utils/recentChangesList`): готові анкети за останньою дією
+   * (одне вікно з бази, від найновішої) і активні чернетки за часом
+   * останнього збереження — одним переліком. Чернетки всіх авторів бачить
+   * адмін (як у черзі пропозицій); не прочиталися — список однаково
+   * показує готові анкети й каже про це.
+   */
+  const loadRecentChanges = async () => {
+    recentChangedAtRef.current = new Map();
+    const readCards = async () => {
+      const page = await readCardListValuePage({
+        query: { field: 'lastAction', direction: 'desc', range: 'any' },
+        limit: RECENT_CHANGES_CARD_LIMIT,
+      });
+      const ids = (page.rows || []).map(row => row.userId).filter(Boolean);
+      const profiles = ids.length ? await fetchUsersByIds(ids) : {};
+      const valueById = new Map((page.rows || []).map(row => [row.userId, row.value]));
+      return ids
+        .filter(id => profiles[id])
+        .map(id => ({ ...profiles[id], userId: id, lastAction: valueById.get(id) ?? profiles[id].lastAction }));
+    };
+    const readDrafts = () => profileProposalService
+      .listDrafts({ review: isAdmin, operation: 'create' })
+      .catch(error => {
+        console.error('Recent changes: drafts not loaded', error);
+        toast.error('Чернетки не завантажились — показано лише готові анкети');
+        return [];
+      });
+    const [cards, drafts] = await Promise.all([readCards(), readDrafts()]);
+    const list = buildRecentChanges({ cards, drafts });
+    recentChangedAtRef.current = new Map(list.map(({ card, changedAt }) => [card.userId, changedAt]));
+    setUsers(Object.fromEntries(list.map(({ card }) => [card.userId, card])));
+    setHasMore(false);
+    setCurrentPage(1);
+  };
+
   const loadCycleFavorites = async () => {
     const cycleUsers = await fetchCycleUsersData(['stimulation', 'pregnant']);
     const relevantUsers = Object.values(cycleUsers).filter(user => {
@@ -4503,7 +4570,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
    * б хіба що по дірках у пошуку.
    */
   const runLocalSearchIndexesWithCollections = useCallback(
-    async ({ nodeFiles, draftsData, indexTypes }) => {
+    async ({ nodeFiles, draftsData, proposalAliases, indexTypes }) => {
       const { profiles, stats } = mergeProfileNodeCollections(nodeFiles || {});
 
       // Колекція у вебі одна, тож і мапа одна: розділення на деки прибрано.
@@ -4513,8 +4580,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       // бакетами будується стрічка, а чернетка в стрічку не потрапляє — і
       // перебудова індексу не той шлях, яким вона б туди потрапила вперше.
       const drafts = draftsData && Object.keys(draftsData).length ? draftsData : null;
+      const aliases = keepProposalAliasesWithTargets(proposalAliases, profiles, drafts);
       const searchIdPayload = buildSearchIdIndexPayloadFromCollections(
-        drafts ? { ...collectionsMap, drafts } : collectionsMap,
+        { ...collectionsMap, drafts, aliases },
       );
       const searchKeyPayload = buildSearchKeyIndexPayloadFromCollections(collectionsMap, indexTypes);
 
@@ -4571,6 +4639,11 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       downloadJsonFile(`profileMutations-${stamp}.json`, drafts);
       loaded.push(['чернетки', Object.keys(drafts).length]);
 
+      const updateSnapshot = await get(ref(database, PROFILE_UPDATE_PROPOSALS_NODE));
+      const aliases = collectUpdateProposalAliases(updateSnapshot.val());
+      downloadJsonFile(`${PROFILE_PROPOSAL_ALIAS_FILE}-${stamp}.json`, aliases);
+      loaded.push(['ідентифікатори доповнень', Object.keys(aliases).length]);
+
       toast.success(
         `Вузли завантажено — ${loaded.map(([node, count]) => `${node}: ${count}`).join(', ')}`,
         { id: toastId, duration: 8000 },
@@ -4593,19 +4666,25 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
 
     const next = {};
     const nextDrafts = {};
+    const nextProposalAliases = {};
     const unknown = [];
 
     await Promise.all(files.map(async file => {
       // Чернетки — окремий файл і окреме призначення: вони йдуть тільки в
       // `searchId`, тож у мапу вузлів анкет не потрапляють.
       const isDraftsFile = file.name.includes('profileMutations');
-      const node = isDraftsFile ? null : PROFILE_NODE_NAMES.find(name => file.name.includes(name));
-      if (!node && !isDraftsFile) {
+      const isAliasesFile = file.name.includes(PROFILE_PROPOSAL_ALIAS_FILE);
+      const node = isDraftsFile || isAliasesFile ? null : PROFILE_NODE_NAMES.find(name => file.name.includes(name));
+      if (!node && !isDraftsFile && !isAliasesFile) {
         unknown.push(file.name);
         return;
       }
       try {
         const parsed = JSON.parse(await file.text());
+        if (isAliasesFile) {
+          Object.assign(nextProposalAliases, parsed);
+          return;
+        }
         if (isDraftsFile) {
           // Файл може бути і вже зведеною мапою чернеток, і сирим вузлом
           // `{хто завів: {id: мутація}}` — другий зводиться тим самим кодом,
@@ -4625,6 +4704,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     if (Object.keys(nextDrafts).length) {
       setLocalDraftProfiles(current => ({ ...current, ...nextDrafts }));
       toast.success(`Прочитано чернеток: ${Object.keys(nextDrafts).length}`);
+    }
+    if (Object.keys(nextProposalAliases).length) {
+      setLocalProposalAliases(current => ({ ...current, ...nextProposalAliases }));
     }
 
     if (Object.keys(next).length) {
@@ -4668,6 +4750,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       const stats = await runLocalSearchIndexesWithCollections({
         nodeFiles: localNodeFiles,
         draftsData: localDraftProfiles,
+        proposalAliases: localProposalAliases,
         indexTypes: pendingLocalIndexTypes,
       });
       console.info('[localIndex] зібрано анкет', stats);
@@ -4685,6 +4768,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     pendingLocalIndexTypes,
     localNodeFiles,
     localDraftProfiles,
+    localProposalAliases,
     runLocalSearchIndexesWithCollections,
   ]);
 
@@ -5165,6 +5249,16 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     // GIT, що вантажив від найдавніших дат, кожна дописана сторінка лягала
     // *над* показаною, а стрічка й обрані втрачали власний порядок.
     // Картка поза порядком (щойно відкрита з пошуку) стає в кінець.
+    // «Нещодавні» — від найновішої зміни; картка, яку щойно зберегли тут
+    // же, піднімається нагору за своєю новою останньою дією.
+    if (currentFilter === RECENT_CHANGES_FILTER) {
+      return sortIdsByRecentChange(ids, id => Math.max(
+        Number(recentChangedAtRef.current.get(id)) || 0,
+        Number(users[id]?.lastAction) || 0,
+        Number(currentCardsById[id]?.lastAction) || 0,
+      ));
+    }
+
     if (currentFilter === CARD_LIST_FILTER) {
       const position = new Map(cardListOrderRef.current.map((id, index) => [id, index]));
       const rank = id => (position.has(id) ? position.get(id) : Number.MAX_SAFE_INTEGER);
@@ -5202,6 +5296,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     // стрічки: фільтри картотеки його не звужують.
     if (isDuplicateView || isSearchersView || isJsonProfileListView) return cards;
     if (searchBarQueryActive && !useSearchResultFilters) return cards;
+    // «Нещодавні» — журнал того, з чим працювали: фільтр картотеки сховав би
+    // щойно заведену чернетку, у якої ще немає полів, за якими він судить.
+    if (currentFilter === RECENT_CHANGES_FILTER && !searchBarQueryActive) return cards;
 
     // Стани позначки (кому дзвонити, заплановані…) тримає план двигуна, а не
     // показ: тут лише фільтри панелі, щоб звуження було видно одразу, ще до
@@ -5404,14 +5501,22 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     if (searchListIsolated) return 'search';
     if (currentFilter === 'CYCLE_FAVORITE') return 'cycle';
     if (currentFilter === OVERLAY_REVIEW_FILTER) return 'overlays';
+    if (currentFilter === RECENT_CHANGES_FILTER) return 'recent';
     if (currentFilter === CARD_LIST_FILTER) return 'list';
     return 'idle';
   })();
   // Черга доповнень, «хто шукав», дублікати й JSON фільтрами не звужуються
   // (`filterRenderCards`), тож і кнопки фільтрів біля них немає.
-  const listPanelFiltersApply = !['overlays', 'searchers', 'duplicates', 'json'].includes(listPanelView);
+  const listPanelFiltersApply = !['overlays', 'recent', 'searchers', 'duplicates', 'json'].includes(listPanelView);
   const activeListFilterChips = buildAdminFilterChips(filters);
   const listPanelSpecialViews = [
+    {
+      key: 'recent',
+      label: 'Нещодавні',
+      hint: 'Створені й змінені картки та чернетки — від найновіших.',
+      primary: true,
+      onSelect: () => openCardCollection(RECENT_CHANGES_FILTER),
+    },
     {
       key: 'cycle',
       label: 'Цикл',
@@ -5422,10 +5527,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     ...(isAdmin ? [
       {
         key: 'overlays',
-        label: 'Доповнення',
-        hint: 'Дописане читачами, що чекає вашого рішення: кожне значення окремо.',
-        // Черга рахує себе сама: «Карток немає» над нею означало б, що
-        // доповнень немає, тоді як список анкет тут просто не наповнюється.
+        label: 'Пропозиції',
+        hint: 'Нові анкети та окремі зміни до наявних анкет.',
+        // Черга пропозицій сама показує свій стан поза списком анкет.
         ownStatus: true,
         onSelect: () => openCardCollection(OVERLAY_REVIEW_FILTER),
       },
@@ -5802,6 +5906,10 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               // Адмін шукає в `searchId` і за початком значення: частина пошти
               // чи ніка знаходить картку (скан — лише адмінам, див. config.js).
               searchIdPrefixScan: true,
+              // Повтор того самого пошуку за контактом адмін бере з памʼяті
+              // вкладки 10 хвилин (`utils/liveSearchMemo`); будь-який запис
+              // анкети, `searchId` чи чернетки цю памʼять скидає.
+              liveLookupMemoMs: isAdmin ? LIVE_SEARCH_MEMO_ADMIN_TTL_MS : 0,
             }}
             searchHistoryLimit={15}
             suppressInitialSearchExecution={Boolean(
@@ -5914,7 +6022,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                     </svg>
                   ),
                 }}
-                overlayFieldAdditions={{}}
+                overlayFieldAdditions={topBlockOverlay.cardId && topBlockOverlay.cardId === state?.userId
+                  ? topBlockOverlay.fields
+                  : EMPTY_TOP_BLOCK_OVERLAY}
                 onSubmitHistorySnapshot={handleTopBlockSubmitHistorySnapshot}
                 stimulationScheduleToggle={shouldShowSchedule
                   ? {
@@ -5994,6 +6104,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               dataSource={profileSource}
               isAdmin={isAdmin}
               extendedMode={extendedMode}
+              onOverlayEntriesChange={setTopBlockOverlay}
             />
           </>
         ) : (
@@ -6086,7 +6197,11 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               onChange={handleLocalNodeFilesSelected}
             />
             {currentFilter === OVERLAY_REVIEW_FILTER && (
-              <OverlayReviewQueue onOpenCard={handleOpenProfileById} />
+              <ProposalReviewQueue
+                onOpenCard={handleOpenProfileById}
+                onOpenDraft={cardId => navigate(`/matching/create-profile?cardId=${encodeURIComponent(cardId)}`)}
+                readOnly={!canGrantProfilePrivileges(auth.currentUser?.uid)}
+              />
             )}
             {currentFilter === CARD_LIST_FILTER && !searchListIsolated && !searchLoading && !hasMore
               && countObjectKeys(users) === 0 && (

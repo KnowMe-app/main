@@ -1,3 +1,5 @@
+import { profileProposalPaths } from './profileProposalStoragePaths';
+
 /**
  * Чернетки — це теж анкети, і в `searchId` вони мають бути.
  *
@@ -12,12 +14,10 @@
  * опублікована анкета лишається під ним же. Тож запис індексу переживає
  * публікацію і не потребує переписування.
  *
- * Беруться самі лише чернетки **створення**. Незбережена правка наявної
- * анкети (`operation: 'update'`) свої значення в анкету ще не поклала, і
- * індексувати їх означало б відповідати на пошук карткою, у якій набраного
- * немає.
+ * Ця мапа містить тільки чернетки створення. Ідентифікатори доповнень
+ * збираються окремо в `profileProposalIndexing` і посилаються на ID цілі.
  */
-export const PROFILE_DRAFTS_INDEX_NODE = 'multiData/profileMutations';
+export const PROFILE_DRAFTS_INDEX_NODE = profileProposalPaths.create;
 
 /**
  * «Хто завів цю картку» — окремим вузлом, бо шлях до чернетки починається з
@@ -34,11 +34,10 @@ export const PROFILE_DRAFTS_INDEX_NODE = 'multiData/profileMutations';
  *
  * Тому тут лежить `{картка}: {автор}` — рівно стільки, щоб скласти шлях до
  * однієї чернетки, яку читач уже знайшов за точним контактом. Перелічити вузол
- * (тобто дізнатись усі id чернеток) і далі може лише службовий читач: `.read`
- * на корені — адмінський, на ключі — для кожного авторизованого. Це та сама
- * форма, що й у `searchId`.
+ * може лише службовий читач. Точковий ключ доступний власнику й службовому
+ * читачу, а іншим читачам лише для активної чернетки без канонічної анкети.
  */
-export const PROFILE_MUTATION_OWNERS_NODE = 'multiData/profileMutationOwners';
+export const PROFILE_MUTATION_OWNERS_NODE = profileProposalPaths.owners;
 
 export const getProfileMutationOwnerPath = cardId => (
   cardId ? `${PROFILE_MUTATION_OWNERS_NODE}/${cardId}` : ''

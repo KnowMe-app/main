@@ -11,7 +11,7 @@ You are a demanding art director, **not** an AI template selector or a QA-only b
 
 ## Read the product contract first
 
-1. Read `AGENTS.md`, `CLAUDE.md` (live QA plus the relevant screen and related workflows), and `design.md`. Understand existing React components, CSS tokens, QA accounts and role-dependent behavior.
+1. Read `AGENTS.md`, `CLAUDE.md`, complete relevant sections of `docs/knowme-contract.md` (live QA plus target screen and related workflows; use `docs/knowme-task-map.md`), and `design.md`. Understand existing React components, CSS tokens, QA accounts and role-dependent behavior.
 2. When reviewing `/my-profile`, explicitly inspect donor, intended-parent and agency roles at **390 px and desktop (at least 1280 px)**. Understand existing publication readiness versus overall completeness, photo loading/retry, field editing, navigation, visibility and relevant special access rules.
 3. Prefer the documented live app at `http://localhost:3000/` for observing the current implementation. Confirm environment variable presence without printing values. Never create accounts or change QA profile data just for a visual review.
 4. Read any **owner-approved** visual references. Extract concrete principles (proportions, density, typography, alignment, color usage), not entire site aesthetics. If references are unavailable, state that the direction is your own proposal, not a validated owner preference.
@@ -77,11 +77,11 @@ When the user has asked only for a concept, **do not edit production UI code yet
 
 ### 6. Implement only an approved direction, then verify
 
-Preserve product semantics in `CLAUDE.md`: roles, privacy, 53 px mobile navigation slot, shared matching role colors, real data, controls, publication and access. Do not mutate shared QA data for screenshots.
+Preserve product semantics in `CLAUDE.md` and `docs/knowme-contract.md`: roles, privacy, 53 px mobile navigation slot, shared matching role colors, real data, controls, publication and access. Do not mutate shared QA data for screenshots.
 
 Open the **running code under review**, using documented QA accounts. Capture **true before/after PNGs** with the same roles, viewport sizes and UI states. Look at both sets. Fix major **visual** regressions (not merely React/test failures), mobile overflow, awkward whitespace, contrast/focus and broken interactions. Run relevant tests; tests do not replace the live browser.
 
-When behavior, access or QA procedure changes, update the corresponding `CLAUDE.md` scenario and reread it before closing. Recheck related workflows and role visibility, including who must **not** see content. Restore any shared QA data that had to be changed.
+When behavior, access or QA procedure changes, update the corresponding `docs/knowme-contract.md` scenario and `CLAUDE.md` if shared policy changes; reread both before closing. Recheck related workflows and role visibility, including who must **not** see content. Restore any shared QA data that had to be changed.
 
 ## Response requirements
 

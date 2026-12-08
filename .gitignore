@@ -137,3 +137,7 @@ dist
 database-debug.log
 firebase-debug.log
 ui-debug.log
+
+# Generated before production build; only public information URLs.
+/public/sitemap-index.xml
+/public/sitemap-0.xml

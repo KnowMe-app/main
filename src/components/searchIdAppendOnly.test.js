@@ -80,8 +80,8 @@ describe('стерте значення йде з індексу', () => {
     // Якщо колись зʼявиться — цей тест нагадає, що знімання стало у двох
     // місцях, і їх треба звіряти.
     const legacyWriter = slice(
-      'export const updateDataInRealtimeDB = async',
-      'export const updateProfileNodesInRTDB = async',
+      'export const updateDataInRealtimeDB = ',
+      'export const updateProfileNodesInRTDB = ',
     );
     expect(legacyWriter).not.toContain('updateSearchId');
   });

@@ -32,11 +32,14 @@ import {
   getCanonicalCard,
   getOverlayHistoryForCard,
   pruneOverlaysMatchingCanonical,
-  settleOverlayValueForCard,
   settleSupersededOverlayValue,
 } from 'utils/multiAccountEdits';
 import { PROFILE_BACKEND_REFRESH_EVENT } from 'utils/profileBackendRefresh';
 import { loadProfileMutationHistory } from 'utils/profileMutations';
+import { profileProposalService } from 'utils/profileProposalRepository';
+import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
+import { areProposalValuesEqual } from 'utils/profileProposals';
+import { isTelegramMessageLink } from 'utils/profileFieldChanges';
 import { SCREEN_ACCESS_OPTIONS, encodeScreenAccess, isAdminUid, parseScreenAccess } from 'utils/accessLevel';
 import {
   PROFILE_DRAFT_SAVED_EVENT,
@@ -123,11 +126,18 @@ const PROFILE_FORM_TECHNICAL_FIELDS = new Set([
   MULTI_DATA_ACCESS_FIELD,
 ]);
 
+// Пропозиція іншого користувача у формі: теплий бурштин, як і в верхньому
+// блоці (там — світлий жовтий на кольоровому тлі, тут — темний на світлому).
+export const FOREIGN_OVERLAY_COLORS = Object.freeze({
+  text: '#8a4b00',
+  background: '#fff6e0',
+});
+
 const buildOverlayPaths = cardUserId => {
   const normalizedCardId = String(cardUserId || '').trim();
   if (!normalizedCardId) return [];
 
-  return [`multiData/edits/${normalizedCardId}`];
+  return [`${profileProposalPaths.update}/${normalizedCardId}`];
 };
 
 // Людські назви службових полів (22.11): адмін читав `lastCycle`,
@@ -823,6 +833,10 @@ export const ProfileForm = ({
   isAdmin = false,
   dataSource = '',
   overlayFieldAdditions = EMPTY_OVERLAY_FIELD_ADDITIONS,
+  // Чинні пропозиції редакторів, які адмін бачить біля полів, — для
+  // верхнього блоку картки (`TopBlock`): він зводить важливі дані з усіх
+  // джерел, тож доповнення мають стояти й там. Без другого читання бази.
+  onOverlayEntriesChange,
   refreshOverlayForEditor,
   deletingFieldsRef,
   // Batch 26 §8: whether the per-field backend-navigation arrows (SearchIdBackendButton) show at
@@ -1008,6 +1022,9 @@ export const ProfileForm = ({
     return { ...draftState, getInTouch: normalized };
   };
 
+  // Останнє запущене збереження форми: «ОК» пропозиції чекає на нього, щоб
+  // повільніший запис знімка з полем не перебив щойно прийняте значення.
+  const lastSubmissionRef = useRef(Promise.resolve());
   const submitWithNormalization = useCallback(async (nextState, overwrite, delCondition, options = {}) => {
     const payload =
       nextState && typeof nextState === 'object'
@@ -1017,6 +1034,7 @@ export const ProfileForm = ({
       const submission = Promise.resolve(
         handleSubmit(payload, overwrite, delCondition, 'submitWithNormalization')
       );
+      lastSubmissionRef.current = submission.catch(() => {});
       if (options?.propagateSubmitError) return submission;
       submission.catch(error => {
         console.error('Failed to submit profile changes', error);
@@ -1076,7 +1094,8 @@ export const ProfileForm = ({
 
   const getOverlayEntrySignature = entry => {
     const value = sanitizeOverlayValue(entry?.value);
-    return `${value}::${entry?.editorUserId || ''}::${entry?.isDeleted ? '1' : '0'}`;
+    const replaced = entry?.replacement ? JSON.stringify(entry.replacement.from) : '';
+    return `${value}::${entry?.editorUserId || ''}::${entry?.isDeleted ? '1' : '0'}::${replaced}`;
   };
 
   const getOverlayEntriesForField = fieldName => {
@@ -1101,6 +1120,37 @@ export const ProfileForm = ({
       }) === idx;
     });
   };
+
+  // Верхньому блоку — ті самі рядки, що й біля полів, крім попередніх версій
+  // правок (`superseded`): блок показує, що пропонують зараз. Батьківський
+  // стан оновлюється лише тоді, коли набір справді змінився, інакше кожен
+  // рендер форми тягнув би за собою рендер сторінки.
+  const reportedOverlayEntriesRef = useRef('');
+  useEffect(() => {
+    if (typeof onOverlayEntriesChange !== 'function') return;
+    const cardId = String(state?.userId || '');
+    const fieldNames = new Set([
+      ...Object.keys(autoOverlayFieldAdditions || {}),
+      ...Object.keys(overlayFieldAdditions || {}),
+    ]);
+    const fields = {};
+    fieldNames.forEach(fieldName => {
+      const entries = getOverlayEntriesForField(fieldName).filter(entry => !entry?.superseded);
+      if (entries.length) fields[fieldName] = entries;
+    });
+    const signature = JSON.stringify([cardId, Object.entries(fields).map(([fieldName, entries]) => [
+      fieldName, entries.map(getOverlayEntrySignature),
+    ])]);
+    if (reportedOverlayEntriesRef.current === signature) return;
+    reportedOverlayEntriesRef.current = signature;
+    onOverlayEntriesChange({ cardId, fields });
+    // `getOverlayEntriesForField` — звичайна функція рендера; її входи
+    // перелічено тут явно, щоб ефект не спрацьовував на кожен рендер.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    onOverlayEntriesChange, isAdmin, state?.userId, autoOverlayFieldAdditions,
+    overlayFieldAdditions, dismissedOverlayEntries, authoritativeOverlayCardId,
+  ]);
 
   const dismissOverlayEntry = useCallback((fieldName, entry) => {
     const signature = getOverlayEntrySignature(entry);
@@ -1187,7 +1237,10 @@ export const ProfileForm = ({
     const result = {};
     snapshots.forEach(item => {
       Object.entries(buildOverlayFieldEntries(item.rawValue) || {}).forEach(([fieldName, entries]) => {
-        result[fieldName] = [...(result[fieldName] || []), ...(entries || [])];
+        result[fieldName] = [
+          ...(result[fieldName] || []),
+          ...(entries || []).map(entry => ({ ...entry, expectedCurrent: item.rawValue[entry.editorUserId] })),
+        ];
       });
     });
 
@@ -1291,26 +1344,39 @@ export const ProfileForm = ({
     if (!fieldName || !entry?.editorUserId || !state?.userId) return;
 
     try {
-      // Попередня версія в шарі вже не лежить — рішення про неї підчищає
-      // журнал (і `searchId` при відхиленні), а не шар.
-      const settle = entry.superseded ? settleSupersededOverlayValue : settleOverlayValueForCard;
-      const result = await settle({
+      if (!entry.superseded && !entry.expectedCurrent) {
+        throw Object.assign(new Error('REVISION_CONFLICT'), { code: 'REVISION_CONFLICT' });
+      }
+      const decision = {
+        operation: 'update',
         editorUserId: entry.editorUserId,
         cardUserId: state.userId,
         fieldName,
         value: entry.value,
         acceptedValue,
         action,
-      });
+        expectedCurrent: entry.expectedCurrent,
+        replacement: entry.replacement,
+      };
+      // Попередня версія вже живе лише в журналі. Поточне доповнення
+      // приймається тим самим писачем, що й у черзі доповнень.
+      let result;
+      if (entry.superseded) result = await settleSupersededOverlayValue(decision);
+      else result = await profileProposalService.reviewDraft({ ...decision, action: action === 'accept' ? 'accept' : 'reject' });
       if (!result) throw new Error('Overlay value was not settled');
       // Після запису перечитуємо шари картки: доти список пропозицій жив із
       // пропса, який лишався тим самим, і прибраний рядок повертався на екран
       // з наступним перемальовуванням.
       if (typeof refreshOverlayForEditor === 'function') await refreshOverlayForEditor();
       await reconcileOverlayEntriesFromBackend(state.userId);
-      return true;
-    } catch {
-      toast.error(action === 'accept' ? 'Не вдалося прийняти пропозицію' : 'Не вдалося видалити пропозицію');
+      return result;
+    } catch (error) {
+      if (error?.code === 'REVISION_CONFLICT') {
+        toast.error('Анкету або пропозицію вже змінено. Перевірте оновлені дані.');
+        await reconcileOverlayEntriesFromBackend(state.userId).catch(() => {});
+      } else {
+        toast.error(action === 'accept' ? 'Не вдалося прийняти пропозицію' : 'Не вдалося видалити пропозицію');
+      }
       return false;
     }
   }, [reconcileOverlayEntriesFromBackend, refreshOverlayForEditor, state?.userId]);
@@ -1326,27 +1392,22 @@ export const ProfileForm = ({
     return queuedSettlement;
   }, [settleOverlayEntryInBackend]);
 
-  const removeOverlayValueFromState = useCallback((fieldName, entryValue) => {
-    if (!fieldName) return;
-
-    const currentValue = state?.[fieldName];
-
-    if (Array.isArray(currentValue)) {
-      const entryIndex = currentValue.findIndex(value => value === entryValue);
-      if (entryIndex !== -1) {
-        handleClear(fieldName, entryIndex);
-      }
-      return;
-    }
-
-    if (currentValue === entryValue || (typeof currentValue === 'string' && String(currentValue).trim() === String(entryValue).trim())) {
-      handleDelKeyValue(fieldName);
-    }
-  }, [handleClear, handleDelKeyValue, state]);
+  // Набране в полі зберігається на втрату фокуса (`handleBlur`). Хрестик і
+  // «ОК» рядка пропозиції фокуса не забирають (хрестик — навмисно, а на
+  // iPhone кнопка не фокусується взагалі), тож набране лишалось незаписаним
+  // аж до перезавантаження: «+» у групі крові потрапляв у базу вже після
+  // того, як нова сторінка прочитала старе значення. Перед рішенням про
+  // пропозицію незакінчена правка зберігається звичайним шляхом.
+  const flushFocusedFieldEdit = () => {
+    if (typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (!active || active === document.body || typeof active.blur !== 'function') return;
+    if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+    active.blur();
+  };
 
   const handleOverlayDismiss = async (fieldName, entry) => {
-    // Rejecting a deletion keeps/restores the canonical value; rejecting an
-    // addition removes the proposed value from the form.
+    flushFocusedFieldEdit();
     // Рядок ховається до мережевого round trip. Сам запис іде в послідовну
     // чергу, а при відмові рядок повертається без перезавантаження сторінки.
     dismissOverlayEntry(fieldName, entry);
@@ -1360,10 +1421,7 @@ export const ProfileForm = ({
         // Only restore optimistically when even the authoritative read failed.
         restoreOverlayEntry(fieldName, entry);
       }
-      return;
     }
-    if (entry?.isDeleted) adoptOverlayValue(fieldName, entry?.value);
-    else removeOverlayValueFromState(fieldName, entry?.value);
   };
 
   const getOverlayEntryDraftKey = (fieldName, entry) => `${fieldName}::${getOverlayEntrySignature(entry)}`;
@@ -1383,6 +1441,10 @@ export const ProfileForm = ({
   // В анкету їде виправлене, а з шару й індексу знімається надіслане: у шарі
   // редактора лежить саме його значення, і ключ `searchId` заведено на нього ж.
   const handleOverlayApply = async (fieldName, entry) => {
+    // Збереження, запущене втратою фокуса, має завершитись до прийняття:
+    // інакше його знімок (зі старим значенням поля) ліг би поверх прийнятого.
+    flushFocusedFieldEdit();
+    await lastSubmissionRef.current;
     // Accepting a deletion removes the canonical value; accepting an addition
     // adopts it. Deletion suggestions therefore invert the usual row action.
     // Приймається при цьому виправлене в рядку значення, а не сире надіслане:
@@ -1422,10 +1484,20 @@ export const ProfileForm = ({
       dismissOverlayEntry(fieldName, entry);
       return;
     }
+    const displayedId = state?.userId;
+    const displayedValue = state?.[fieldName];
     const settled = await enqueueOverlaySettlement(fieldName, entry, 'accept', acceptedValue);
     if (!settled) return;
-    if (entry?.isDeleted) removeOverlayValueFromState(fieldName, entry?.value);
-    else adoptOverlayValue(fieldName, acceptedValue);
+    setState(previous => {
+      if (previous?.userId !== displayedId || !areProposalValuesEqual(previous?.[fieldName], displayedValue)) {
+        return previous;
+      }
+      const next = { ...previous };
+      if (settled.value === null) delete next[fieldName];
+      else next[fieldName] = settled.value;
+      if (settled.draft) next.__profileMutationRevision = settled.draft.revision;
+      return next;
+    }, { source: 'overlayReview', reason: 'accepted-overlay' });
     dismissOverlayEntry(fieldName, entry);
   };
 
@@ -1436,10 +1508,13 @@ export const ProfileForm = ({
     }
 
     const existing = prevState[fieldName];
+    // Лінк на повідомлення групи — на початок (`isTelegramMessageLink`):
+    // видимим контактом лишається останній елемент.
+    const leading = fieldName === 'telegram' && isTelegramMessageLink(normalizedValue);
 
     if (Array.isArray(existing)) {
       if (existing.includes(normalizedValue)) return prevState;
-      return { ...prevState, [fieldName]: [...existing, normalizedValue] };
+      return { ...prevState, [fieldName]: leading ? [normalizedValue, ...existing] : [...existing, normalizedValue] };
     }
 
     if (existing === undefined || existing === null || existing === '') {
@@ -1450,19 +1525,7 @@ export const ProfileForm = ({
       return prevState;
     }
 
-    return { ...prevState, [fieldName]: [existing, normalizedValue] };
-  };
-
-  const adoptOverlayValue = (fieldName, value) => {
-    if (!fieldName) return;
-
-    setState(prevState => {
-      const mergedState = mergeOverlayValueIntoState(prevState, fieldName, value);
-      if (mergedState === prevState) return prevState;
-
-      submitWithNormalization(mergedState, 'overwrite');
-      return mergedState;
-    });
+    return { ...prevState, [fieldName]: leading ? [normalizedValue, existing] : [existing, normalizedValue] };
   };
 
   const collectEditorOverlayReplacements = useCallback(async () => {
@@ -2719,6 +2782,11 @@ ${entries.join('\n')}`;
               // рядка: ключ туди завів сам шар, і питання «а що там лежить»
               // виникає саме на цьому рядку.
               const draftValue = getOverlayEntryDraftValue(field.name, entry);
+              // Дані іншого користувача — своїм кольором (той самий бурштин,
+              // що й у верхньому блоці): адмін одразу відрізняє їх від даних
+              // картки, які стоять у рядку вище.
+              const isForeignOverlay = Boolean(entry.editorUserId)
+                && entry.editorUserId !== (auth.currentUser?.uid || '');
               return (
               <React.Fragment key={`overlay-${field.name}-${idx}`}>
               {/* Попередня версія правки — з журналу, а не з шару: читач її
@@ -2726,7 +2794,13 @@ ${entries.join('\n')}`;
                   рішення про поточну пропозицію. */}
               {entry.superseded && <OverlayVersionNote>Попередня версія правки</OverlayVersionNote>}
               <OverlayEntryRow>
-                <InputDiv $isOverlaySuggestion $isDeletedOverlay={entry.isDeleted}>
+                <InputDiv
+                  $isOverlaySuggestion
+                  $isForeignOverlay={isForeignOverlay}
+                  $isDeletedOverlay={entry.isDeleted}
+                  data-overlay-entry={isForeignOverlay ? 'foreign' : 'own'}
+                  title={isForeignOverlay ? 'Пропозиція іншого користувача — «ОК» прийме її в картку' : undefined}
+                >
                   <InputFieldContainer fieldName={field.name} value={draftValue}>
                     <InputField
                       fieldName={field.name}
@@ -2734,6 +2808,7 @@ ${entries.join('\n')}`;
                       aria-label={`Пропозиція: ${getFieldDisplayLabel(field)}`}
                       value={draftValue}
                       $isOverlaySuggestion
+                      $isForeignOverlay={isForeignOverlay}
                       $isDeletedOverlay={entry.isDeleted}
                       onFocus={() => handleFieldFocus && handleFieldFocus(field.name)}
                       onChange={e => setOverlayEntryDraftValue(field.name, entry, e.target.value)}
@@ -3125,7 +3200,8 @@ const InputDiv = styled.div`
   position: relative;
   margin: 0;
   padding: 0;
-  --field-bg: ${({ $isDeletedOverlay, $isOverlaySuggestion }) => {
+  --field-bg: ${({ $isDeletedOverlay, $isOverlaySuggestion, $isForeignOverlay }) => {
+    if ($isOverlaySuggestion && $isForeignOverlay) return FOREIGN_OVERLAY_COLORS.background;
     if ($isOverlaySuggestion) return uiTokens.colors.cardBg;
     if ($isDeletedOverlay) return uiTokens.colors.mutedBg;
     return uiTokens.colors.cardBg;
@@ -3190,7 +3266,11 @@ const InputField = styled.input`
   max-width: 100%;
   min-width: 0;
   pointer-events: auto;
-  color: ${({ $isDeletedOverlay }) => ($isDeletedOverlay ? uiTokens.colors.textSecondary : uiTokens.colors.textPrimary)};
+  color: ${({ $isDeletedOverlay, $isForeignOverlay }) => {
+    if ($isDeletedOverlay) return uiTokens.colors.textSecondary;
+    if ($isForeignOverlay) return FOREIGN_OVERLAY_COLORS.text;
+    return uiTokens.colors.textPrimary;
+  }};
   box-sizing: border-box;
   width: 100%;
   min-height: 36px;

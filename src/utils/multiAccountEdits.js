@@ -1,8 +1,12 @@
-import { get as firebaseGet, push, ref as ref2, remove, runTransaction, set, update } from 'firebase/database';
+import { get as firebaseGet, onValue, push, ref as ref2, remove, runTransaction, set, update } from 'firebase/database';
 import { withAdminDownloadToast } from 'utils/backendDownloadToast';
+import { applyOverlayToCard, isPlainObject, normalizeArray, normalizeOverlayFields, uniq } from 'utils/profileFieldChanges';
 import { isLongFormatUserId } from 'utils/userIdFormat';
 import { mergeProfileNodes } from 'utils/profileNodeMerge';
 import { PROFILE_NODES } from 'utils/profileNodeSchema';
+import { areProposalValuesEqual } from 'utils/profileProposals';
+import { appendProfileProposalJournal } from 'utils/profileProposalJournal';
+import { profileProposalPaths, usesUnifiedProposalStorage } from 'utils/profileProposalStoragePaths';
 import { buildSearchIdValueKey, SEARCH_ID_INDEXED_FIELDS } from 'utils/searchKeyUtils';
 import {
   forgetOwnOverlayCardLocally,
@@ -10,7 +14,10 @@ import {
   rememberOwnOverlayCardLocally,
 } from 'utils/ownOverlayCardsStorage';
 
-import { database, fetchProfileDraftById, updateSearchId } from 'components/config';
+import { auth, database, fetchProfileDraftById, updateSearchId } from 'components/config';
+import { canGrantProfilePrivileges } from 'utils/accessLevel';
+
+export { applyOverlayToCard, buildOverlayFromDraft, normalizeOverlayFields } from 'utils/profileFieldChanges';
 
 const get = (...args) =>
   withAdminDownloadToast(firebaseGet(...args), {
@@ -19,76 +26,102 @@ const get = (...args) =>
     path: args[0],
   });
 
-const EDITS_ROOT = 'multiData/edits';
+export const EDITS_ROOT = profileProposalPaths.update;
 // Append-only journal of every overlay change ever written for a card. The
 // overlay node itself only ever holds an editor's *current* delta (each save
 // rewrites it), so without this log an earlier edit is unrecoverable the
 // moment its author edits the same field again. Only admins read it - other
 // editors see the stacked result, never who changed what or what came before.
-const EDITS_HISTORY_ROOT = 'multiData/editsHistory';
+const EDITS_HISTORY_ROOT = profileProposalPaths.updateHistory;
 // A durable roster of everybody who has ever edited a card. The overlay node
 // is emptied as soon as an edit is settled - and its journal entries are
 // purged with it - so by the time the card is published there is nothing left
 // to tell who worked on it. Those editors must keep access to the card they
 // helped build, so their ids are recorded here once and never removed.
-const EDITS_CONTRIBUTORS_ROOT = 'multiData/editsContributors';
+const EDITS_CONTRIBUTORS_ROOT = profileProposalPaths.contributors;
 // Перелік карток, які доповнював один читач, — під його власним uid.
 //
 // Оверлеї лежать під карткою, тож без цього вузла питання «що я дописував»
 // коштує читання на кожен рядок стрічки. Пишеться він best-effort, як і
 // журнал: доповнення дорожче за свій індекс.
-const EDITS_BY_EDITOR_ROOT = 'multiData/editsByEditor';
+const EDITS_BY_EDITOR_ROOT = profileProposalPaths.byEditor;
 const TECHNICAL_FIELD_NAMES = new Set(['lastAction', 'cachedAt', 'cacheVersion']);
-
-const isPlainObject = value => value && typeof value === 'object' && !Array.isArray(value);
-
-const normalizeArray = value => {
-  if (Array.isArray(value)) {
-    // Empty rows are a form affordance, not card data. A cleared value is
-    // represented by `removed` against the canonical array and preserved in
-    // editsHistory, rather than by adding an empty historical value.
-    return value.filter(item => item !== undefined && item !== null && item !== '');
-  }
-  if (value === undefined || value === null || value === '') {
-    return [];
-  }
-  return [value];
-};
-
-const uniq = values => Array.from(new Set(values));
 
 const areArraysEqual = (a, b) => {
   if (a.length !== b.length) return false;
   return a.every((item, idx) => item === b[idx]);
 };
 
-const shouldSkipField = key => key === 'userId' || key === 'photos';
-
 const normalizeCardKey = value => String(value || '').trim();
+const overlayError = (code, cause) => Object.assign(new Error(code), { code, cause });
+const valueLabel = value => String(value ?? '').trim();
+const hasValue = (values, candidate) => values.some(value => areProposalValuesEqual(value, candidate));
+const sameReplacement = (left, right) => (
+  Boolean(left && right) && areProposalValuesEqual(left.from, right.from) && areProposalValuesEqual(left.to, right.to)
+);
+
+const readReplacementMap = proposal => {
+  try {
+    const replacements = JSON.parse(proposal?.replacements || '{}');
+    return isPlainObject(replacements) ? replacements : {};
+  } catch {
+    return {};
+  }
+};
+
+const listChange = (added, removed) => ({
+  ...(added.length && { added }),
+  ...(removed.length && { removed }),
+});
+
+export const getOverlayListReviewValues = change => {
+  const { added, removed, replacements } = change ?? {};
+  const additions = normalizeArray(added);
+  const removals = normalizeArray(removed);
+  const pairs = Array.isArray(replacements) ? replacements.filter(pair => (
+    isPlainObject(pair) && valueLabel(pair.from) && valueLabel(pair.to) && hasValue(removals, pair.from)
+  )) : [];
+  return {
+    pairs,
+    added: additions.filter(value => !pairs.some(pair => areProposalValuesEqual(pair.to, value))),
+    removed: removals.filter(value => !pairs.some(pair => areProposalValuesEqual(pair.from, value))),
+  };
+};
+
+export const getOverlayReviewFields = overlay => {
+  const fields = normalizeOverlayFields(overlay?.fields);
+  const replacementMap = readReplacementMap(overlay?.proposal);
+  return Object.fromEntries(Object.entries(fields).map(([field, change]) => {
+    if ('to' in change || !Array.isArray(replacementMap[field])) return [field, change];
+    const { pairs } = getOverlayListReviewValues({ ...change, replacements: replacementMap[field] });
+    return [field, pairs.length ? { ...change, replacements: pairs } : change];
+  }));
+};
+
+// Транзакція бере перше значення з кешу SDK. Тримаємо активне читання
+// до завершення транзакції, щоб порожній кеш не виглядав як видалений шар.
+const replaceOverlayIfUnchanged = async (overlayRef, expectedCurrent, nextOverlay) => {
+  let unsubscribe;
+  try {
+    await new Promise((resolve, reject) => {
+      unsubscribe = onValue(overlayRef, resolve, reject);
+    });
+    const result = await runTransaction(overlayRef, current => (
+      areProposalValuesEqual(current, expectedCurrent) ? nextOverlay : undefined
+    ), { applyLocally: false });
+    if (!result.committed) throw overlayError('REVISION_CONFLICT');
+    return result.snapshot.val();
+  } finally {
+    unsubscribe?.();
+  }
+};
+
 const shouldDropOverlayByFieldNames = fieldNames => {
   if (!Array.isArray(fieldNames) || !fieldNames.length) return true;
   return fieldNames.every(fieldName => TECHNICAL_FIELD_NAMES.has(fieldName));
 };
 
-const cleanupOverlayIfOnlyTechnicalFields = async ({ editorUserId, cardUserId }) => {
-  if (!editorUserId || !cardUserId) return;
-
-  const editorRef = ref2(database, `${EDITS_ROOT}/${cardUserId}/${editorUserId}`);
-  const fieldsSnapshot = await get(ref2(database, `${EDITS_ROOT}/${cardUserId}/${editorUserId}/fields`));
-  if (!fieldsSnapshot?.exists?.()) {
-    await remove(editorRef);
-    await forgetOwnOverlayCard({ cardUserId, editorUserId });
-    return;
-  }
-
-  const fieldNames = Object.keys(fieldsSnapshot.val() || {});
-  if (shouldDropOverlayByFieldNames(fieldNames)) {
-    await remove(editorRef);
-    await forgetOwnOverlayCard({ cardUserId, editorUserId });
-  }
-};
-
-const normalizeEditorNode = (overlay, cardUserId, editorUserId) => {
+const normalizeEditorNode = (overlay, cardUserId, editorUserId, includeRecord = false) => {
   if (!isPlainObject(overlay) || !isPlainObject(overlay.fields)) return null;
 
   return {
@@ -97,6 +130,7 @@ const normalizeEditorNode = (overlay, cardUserId, editorUserId) => {
     cardUserId: overlay.cardUserId || cardUserId,
     editorUserId: overlay.editorUserId || editorUserId,
     ...(overlay.adminOnly === true ? { adminOnly: true } : {}),
+    ...(includeRecord && { expectedCurrent: overlay }),
   };
 };
 
@@ -148,43 +182,6 @@ export const getCanonicalCard = async cardUserId => {
   return merged;
 };
 
-export const buildOverlayFromDraft = (canonical, draft) => {
-  if (!draft || typeof draft !== 'object') return {};
-
-  const overlayFields = {};
-  const keys = new Set([...Object.keys(canonical || {}), ...Object.keys(draft || {})]);
-
-  keys.forEach(key => {
-    if (shouldSkipField(key)) return;
-
-    const mainValue = canonical?.[key];
-    const draftValue = draft?.[key];
-
-    if (Array.isArray(mainValue) || Array.isArray(draftValue)) {
-      const mainArray = uniq(normalizeArray(mainValue));
-      const draftArray = uniq(normalizeArray(draftValue));
-      const added = draftArray.filter(item => !mainArray.includes(item));
-      const removed = mainArray.filter(item => !draftArray.includes(item));
-      if (added.length || removed.length) {
-        overlayFields[key] = {
-          ...(added.length ? { added } : {}),
-          ...(removed.length ? { removed } : {}),
-        };
-      }
-      return;
-    }
-
-    const safeMain = mainValue ?? '';
-    const safeDraft = draftValue ?? '';
-
-    if (safeMain !== safeDraft) {
-      overlayFields[key] = { from: safeMain, to: safeDraft };
-    }
-  });
-
-  return overlayFields;
-};
-
 /**
  * Значення, які доповнення подало в картку, — разом із полем.
  *
@@ -200,10 +197,15 @@ export const buildOverlayFromDraft = (canonical, draft) => {
 export const collectOverlayIndexValues = (fields = {}) =>
   Object.entries(normalizeOverlayFields(fields)).flatMap(([fieldName, change]) => {
     if (!isPlainObject(change) || !SEARCH_ID_INDEXED_FIELDS.has(fieldName)) return [];
-    const values = 'to' in change ? [change.to] : normalizeArray(change.added);
+    const values = 'to' in change ? [change.to] : [
+      ...normalizeArray(change.added),
+      ...getOverlayListReviewValues(change).pairs.map(pair => pair.to),
+    ];
     return uniq(values.map(value => String(value ?? '').trim()).filter(Boolean))
       .map(value => ({ field: fieldName, value }));
   });
+
+export const collectOverlaySearchIdValues = overlay => collectOverlayIndexValues(getOverlayReviewFields(overlay));
 
 /**
  * Індексується весь поточний оверлей, а не сама лише різниця цього збереження:
@@ -212,14 +214,16 @@ export const collectOverlayIndexValues = (fields = {}) =>
  * `updateSearchId`, а відмова там не валить збереження — доповнення дорожче за
  * ключ індексу.
  */
-const indexOverlayValuesInSearchId = async ({ cardUserId, fields }) => {
+const indexOverlayValuesInSearchId = async ({ cardUserId, fields, verify }) => {
   for (const { field, value } of collectOverlayIndexValues(fields)) {
     // eslint-disable-next-line no-await-in-loop
-    await updateSearchId(field, value, cardUserId, 'add');
+    await updateSearchId(field, value, cardUserId, 'add', ...(verify ? [{ verify: true }] : []));
   }
 };
 
-export const saveOverlayForUserCard = async ({ editorUserId, cardUserId, fields }) => {
+export const saveOverlayForUserCard = async ({
+  editorUserId, cardUserId, fields, expectedCurrent, proposal, actorUid, updatedAt,
+}) => {
   if (!editorUserId || !cardUserId) return;
 
   const normalizedCardId = normalizeCardKey(cardUserId);
@@ -249,36 +253,71 @@ export const saveOverlayForUserCard = async ({ editorUserId, cardUserId, fields 
     return acc;
   }, {});
 
+  const usesRevisionCheck = expectedCurrent !== undefined;
+  if (usesUnifiedProposalStorage && !usesRevisionCheck) throw overlayError('INVALID_DRAFT');
+  if (expectedCurrent?.reviewClaim) throw overlayError('REVISION_CONFLICT');
   if (shouldDropOverlayByFieldNames(Object.keys(sanitized))) {
+    if (usesRevisionCheck) throw overlayError('INVALID_DRAFT');
     await remove(cardRef);
     await forgetOwnOverlayCard({ cardUserId: normalizedCardId, editorUserId });
     return;
   }
 
-  let previousFields = null;
-  try {
-    const previousSnapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}/fields`));
-    previousFields = previousSnapshot?.exists?.() ? previousSnapshot.val() : null;
-  } catch {
-    previousFields = null;
+  let previousFields = expectedCurrent?.fields ?? null;
+  if (!usesRevisionCheck) {
+    try {
+      const previousSnapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}/fields`));
+      previousFields = previousSnapshot?.exists?.() ? previousSnapshot.val() : null;
+    } catch {
+      previousFields = null;
+    }
   }
 
-  await set(cardRef, { fields: sanitized, updatedAt: Date.now(), cardUserId: normalizedCardId, editorUserId });
-
-  await rememberCardContributor({ cardUserId: normalizedCardId, editorUserId });
-
-  await rememberOwnOverlayCard({ cardUserId: normalizedCardId, editorUserId });
-
-  // Після запису оверлея, а не до нього: право дописати id у `searchId` дають
-  // правила саме за наявністю оверлея цього редактора на цій картці.
-  await indexOverlayValuesInSearchId({ cardUserId: normalizedCardId, fields: sanitized });
-
-  await appendOverlayHistory({
+  const overlay = {
+    fields: sanitized,
+    updatedAt: updatedAt ?? Date.now(),
     cardUserId: normalizedCardId,
     editorUserId,
-    action: 'edit',
-    fields: diffOverlayFields(previousFields, sanitized),
-  });
+  };
+  let committed;
+  if (usesRevisionCheck) {
+    committed = await replaceOverlayIfUnchanged(cardRef, expectedCurrent, {
+      ...overlay,
+      ...(expectedCurrent?.adminOnly === true && { adminOnly: true }),
+      ...(proposal && { proposal }),
+    });
+  } else {
+    await set(cardRef, overlay);
+  }
+
+  try {
+    await rememberCardContributor({ cardUserId: normalizedCardId, editorUserId });
+
+    const remembered = await rememberOwnOverlayCard({ cardUserId: normalizedCardId, editorUserId });
+
+    // Після запису оверлея, а не до нього: право дописати id у `searchId` дають
+    // правила саме за наявністю оверлея цього редактора на цій картці.
+    const nextHistoryFields = usesRevisionCheck ? getOverlayReviewFields({ fields: sanitized, proposal }) : sanitized;
+    await indexOverlayValuesInSearchId({
+      cardUserId: normalizedCardId, fields: nextHistoryFields, verify: usesRevisionCheck,
+    });
+
+    const previousHistoryFields = usesRevisionCheck ? getOverlayReviewFields(expectedCurrent) : previousFields;
+    await appendOverlayHistory({
+      cardUserId: normalizedCardId,
+      editorUserId,
+      action: 'edit',
+      fields: diffOverlayFields(previousHistoryFields, nextHistoryFields),
+      actorUid,
+      revision: proposal?.revision,
+      throwOnError: usesRevisionCheck,
+    });
+    if (usesRevisionCheck && !remembered) throw new Error('Overlay author index was not saved');
+  } catch (error) {
+    if (usesRevisionCheck) throw overlayError('PARTIAL_WRITE', error);
+    throw error;
+  }
+  return committed;
 };
 
 /**
@@ -333,7 +372,7 @@ export const forgetOwnOverlayCard = async ({ editorUserId, cardUserId, throwOnEr
  * браузері — зокрема й до того викочування. Відмова читання не порожній
  * список, а просто менше знань: лишається локальна памʼять.
  */
-export const getOwnOverlayCardIndex = async editorUserId => {
+export const getOwnOverlayCardIndex = async (editorUserId, { throwOnError = false } = {}) => {
   if (!editorUserId) return { cardUserIds: [], remoteCardUserIds: [] };
 
   const ids = new Set(readOwnOverlayCardIds(editorUserId));
@@ -350,6 +389,7 @@ export const getOwnOverlayCardIndex = async editorUserId => {
       });
     }
   } catch (error) {
+    if (throwOnError) throw error;
     console.warn('[multiAccountEdits] own overlay index unreadable', error);
   }
 
@@ -383,7 +423,7 @@ export const rememberCardContributor = async ({ cardUserId, editorUserId }) => {
 // Everybody who should keep access to the card once it is published: the
 // roster above, plus whoever still has an unsettled overlay on it (a card
 // edited before the roster existed has only the latter).
-export const getCardContributorIds = async cardUserId => {
+export const getCardContributorIds = async (cardUserId, { throwOnError = false } = {}) => {
   const normalizedCardId = normalizeCardKey(cardUserId);
   if (!normalizedCardId) return [];
 
@@ -399,6 +439,7 @@ export const getCardContributorIds = async cardUserId => {
   try {
     Object.keys(await getOverlaysForCard(normalizedCardId)).forEach(editorUserId => contributors.add(editorUserId));
   } catch (error) {
+    if (throwOnError) throw error;
     console.warn('[multiAccountEdits] pending overlays unavailable', error);
   }
 
@@ -455,6 +496,40 @@ export const getOwnOverlayFieldsForCards = async ({
   return Object.fromEntries(entries);
 };
 
+export const readOverlayRecord = async ({ editorUserId, cardUserId }) => {
+  const normalizedCardId = normalizeCardKey(cardUserId);
+  if (!editorUserId || !normalizedCardId) return null;
+
+  const snapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}`));
+  return snapshot.exists() ? snapshot.val() : null;
+};
+
+export const claimOverlayValueForReview = async ({
+  editorUserId, cardUserId, fieldName, value, acceptedValue, expectedCurrent, replacement,
+}) => {
+  const claim = {
+    fieldName, value,
+    ...(acceptedValue !== undefined && { acceptedValue }),
+    ...(replacement && { replacement }),
+  };
+  if (!expectedCurrent || (expectedCurrent.reviewClaim && !areProposalValuesEqual(expectedCurrent.reviewClaim, claim))) {
+    throw overlayError('REVISION_CONFLICT');
+  }
+  return replaceOverlayIfUnchanged(
+    ref2(database, `${EDITS_ROOT}/${cardUserId}/${editorUserId}`),
+    expectedCurrent,
+    { ...expectedCurrent, reviewClaim: claim },
+  );
+};
+
+export const releaseOverlayValueReview = ({ editorUserId, cardUserId, claimed }) => {
+  const restored = { ...claimed };
+  delete restored.reviewClaim;
+  return replaceOverlayIfUnchanged(
+    ref2(database, `${EDITS_ROOT}/${cardUserId}/${editorUserId}`), claimed, restored,
+  );
+};
+
 export const getOverlayForUserCard = async ({ editorUserId, cardUserId }) => {
   if (!cardUserId) return null;
 
@@ -462,11 +537,9 @@ export const getOverlayForUserCard = async ({ editorUserId, cardUserId }) => {
   if (!normalizedCardId) return null;
 
   if (editorUserId) {
-    const directSnapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}`));
-    if (directSnapshot.exists()) {
-      const normalized = normalizeEditorNode(directSnapshot.val(), normalizedCardId, editorUserId);
-      if (normalized) return normalized;
-    }
+    const record = await readOverlayRecord({ editorUserId, cardUserId: normalizedCardId });
+    const normalized = normalizeEditorNode(record, normalizedCardId, editorUserId);
+    if (normalized) return normalized;
   }
 
   const overlaysByEditor = await getOverlaysForCard(cardUserId);
@@ -489,7 +562,9 @@ export const getOverlayForUserCard = async ({ editorUserId, cardUserId }) => {
  * стирало дописане раніше. Свій шар (`edits/{картка}/{читач}`) правила
  * відкривають кожному, тож на відмові читаємо саме його.
  */
-export const getOverlaysForCard = async (cardUserId, { includeAdminOnly = true, editorUserId = '' } = {}) => {
+export const getOverlaysForCard = async (
+  cardUserId, { includeAdminOnly = true, editorUserId = '', includeRecords = false } = {},
+) => {
   if (!cardUserId) return {};
   const normalizedCardId = normalizeCardKey(cardUserId);
   if (!normalizedCardId) return {};
@@ -499,8 +574,8 @@ export const getOverlaysForCard = async (cardUserId, { includeAdminOnly = true, 
     snapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}`));
   } catch (error) {
     if (!editorUserId) throw error;
-    const ownSnapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}`));
-    const own = ownSnapshot.exists() ? normalizeEditorNode(ownSnapshot.val(), normalizedCardId, editorUserId) : null;
+    const record = await readOverlayRecord({ editorUserId, cardUserId: normalizedCardId });
+    const own = normalizeEditorNode(record, normalizedCardId, editorUserId, includeRecords);
     if (!own || (!includeAdminOnly && own.adminOnly)) return {};
     return { [editorUserId]: own };
   }
@@ -509,7 +584,7 @@ export const getOverlaysForCard = async (cardUserId, { includeAdminOnly = true, 
   const result = {};
   const overlays = snapshot.val();
   Object.entries(overlays).forEach(([editorUserId, overlay]) => {
-    const normalized = normalizeEditorNode(overlay, normalizedCardId, editorUserId);
+    const normalized = normalizeEditorNode(overlay, normalizedCardId, editorUserId, includeRecords);
     if (!normalized) return;
     if (!includeAdminOnly && normalized.adminOnly) return;
     result[editorUserId] = normalized;
@@ -518,78 +593,9 @@ export const getOverlaysForCard = async (cardUserId, { includeAdminOnly = true, 
   return result;
 };
 
-// Older overlays were written with `add` where the current shape uses
-// `added`. Normalizing here keeps every reader (stacking, previews, accept)
-// working off one shape instead of each re-implementing the alias.
-export const normalizeOverlayFields = fields => {
-  if (!isPlainObject(fields)) return {};
-
-  return Object.entries(fields).reduce((acc, [fieldName, change]) => {
-    if (!isPlainObject(change)) return acc;
-
-    if ('add' in change && !('added' in change)) {
-      const { add, ...rest } = change;
-      acc[fieldName] = { ...rest, added: add };
-      return acc;
-    }
-
-    // Заміна, у якої хоч один бік — список (так шар писали до розкладу
-    // масивів на `added`/`removed`), — це різниця двох наборів. Інакше
-    // `String(['A', 'B'])` давав одну пропозицію «A,B»: адмін бачив два номери
-    // склеєними в одному полі, а «ОК» записав би їх в анкету одним рядком.
-    if (('to' in change || 'from' in change) && (Array.isArray(change.to) || Array.isArray(change.from))) {
-      const toItems = uniq(normalizeArray(change.to).map(item => String(item ?? '').trim()).filter(Boolean));
-      const fromItems = uniq(normalizeArray(change.from).map(item => String(item ?? '').trim()).filter(Boolean));
-      const added = toItems.filter(item => !fromItems.includes(item));
-      const removed = fromItems.filter(item => !toItems.includes(item));
-      if (!added.length && !removed.length) return acc;
-      acc[fieldName] = {
-        ...(added.length ? { added } : {}),
-        ...(removed.length ? { removed } : {}),
-      };
-      return acc;
-    }
-
-    acc[fieldName] = change;
-    return acc;
-  }, {});
-};
-
 // Одна зміна в тій самій формі, що й у шарі (див. `normalizeOverlayFields`):
 // журнал правок зберігає зміни як були записані, зокрема заміни зі списками.
 const normalizeOverlayChange = change => (isPlainObject(change) ? normalizeOverlayFields({ value: change }).value || {} : change);
-
-export const applyOverlayToCard = (canonical, overlayFields = {}) => {
-  const merged = { ...(canonical || {}) };
-
-  Object.entries(normalizeOverlayFields(overlayFields)).forEach(([fieldName, change]) => {
-    if (!isPlainObject(change)) return;
-
-    if ('to' in change) {
-      merged[fieldName] = change.to ?? '';
-      return;
-    }
-
-    const base = uniq(normalizeArray(merged[fieldName]));
-    const removed = uniq(normalizeArray(change.removed));
-    const added = uniq(normalizeArray(change.added));
-
-    const next = base.filter(item => !removed.includes(item));
-    added.forEach(item => {
-      if (!next.includes(item)) next.push(item);
-    });
-
-    if (next.length === 0) {
-      delete merged[fieldName];
-    } else if (next.length === 1) {
-      merged[fieldName] = next[0];
-    } else {
-      merged[fieldName] = next;
-    }
-  });
-
-  return merged;
-};
 
 // Every editor's overlay is a delta against the card as that editor saw it,
 // so the order they get replayed in decides the visible value of a field two
@@ -640,18 +646,24 @@ export const getStackedOverlayFieldNames = (overlaysByEditor = {}) => {
   return Array.from(fieldNames);
 };
 
-const buildHistoryEntries = ({ cardUserId, editorUserId, action, fields, at }) =>
+const buildHistoryEntries = ({ cardUserId, editorUserId, action, fields, at, actorUid, revision }) =>
   Object.entries(fields || {}).reduce((acc, [fieldName, change]) => {
     if (!isPlainObject(change)) return acc;
     if (TECHNICAL_FIELD_NAMES.has(fieldName)) return acc;
-    acc.push({ cardUserId, editorUserId, action, fieldName, change, at });
+    acc.push({
+      cardUserId, editorUserId, action, fieldName, change, at,
+      ...(actorUid && { actorUid }),
+      ...(revision !== undefined && { revision }),
+    });
     return acc;
   }, []);
 
 // Best-effort by design: the journal is an admin-only audit trail, so a
 // failure to append it (rules not deployed yet, offline, ...) must never turn
 // a successful edit into a failed one for the editor who made it.
-export const appendOverlayHistory = async ({ cardUserId, editorUserId, action = 'edit', fields }) => {
+export const appendOverlayHistory = async ({
+  cardUserId, editorUserId, action = 'edit', fields, actorUid, revision, throwOnError = false,
+}) => {
   const normalizedCardId = normalizeCardKey(cardUserId);
   if (!normalizedCardId) return [];
 
@@ -662,38 +674,19 @@ export const appendOverlayHistory = async ({ cardUserId, editorUserId, action = 
     action,
     fields,
     at,
+    actorUid,
+    revision,
   });
   if (!entries.length) return [];
 
   try {
-    const historyRef = ref2(database, `${EDITS_HISTORY_ROOT}/${normalizedCardId}`);
-    const updates = entries.reduce((acc, entry) => {
-      const key = push(historyRef).key;
-      if (key) acc[key] = entry;
-      return acc;
-    }, {});
-
-    if (Object.keys(updates).length) {
-      await update(historyRef, updates);
-    }
+    await appendProfileProposalJournal(database, 'update', normalizedCardId, entries);
   } catch (error) {
     console.warn('[multiAccountEdits] failed to append overlay history', error);
+    if (throwOnError) throw error;
   }
 
   return entries;
-};
-
-// Every value a change mentions, whatever shape it was stored in. Used to
-// match a settled edit against the journal entries that describe it.
-const changeValueList = rawChange => {
-  const change = normalizeOverlayChange(rawChange);
-  if (!isPlainObject(change)) return [];
-
-  const values = [];
-  if ('from' in change || 'to' in change) values.push(change.from, change.to);
-  values.push(...normalizeArray(change.added ?? change.add), ...normalizeArray(change.removed));
-
-  return uniq(values.map(value => String(value ?? '').trim()).filter(Boolean));
 };
 
 // Те, що зміна **пропонує**, без того, від чого вона відштовхувалась: нове
@@ -714,11 +707,27 @@ const changeProposalValues = rawChange => {
     .filter(Boolean));
 };
 
+const isUnresolvedOverlayHistory = entry => isPlainObject(entry) && (entry.action || 'edit') === 'edit';
+
 // Та сама зміна без розсуджених значень — або `null`, коли пропонувати в ній
 // більше нічого. Заміна (`from`/`to`) несе одне значення, тож від неї
 // лишитись нічого не може; масив — може.
 const withoutSettledValues = (change, settledValues) => {
   if (!isPlainObject(change) || 'from' in change || 'to' in change) return null;
+  const { pairs } = getOverlayListReviewValues(change);
+  if (pairs.length) {
+    return {
+      ...listChange(
+        normalizeArray(change.added).filter(value => (
+          !settledValues.has(valueLabel(value)) || pairs.some(pair => areProposalValuesEqual(pair.to, value))
+        )),
+        normalizeArray(change.removed).filter(value => (
+          !settledValues.has(valueLabel(value)) || pairs.some(pair => areProposalValuesEqual(pair.from, value))
+        )),
+      ),
+      replacements: pairs,
+    };
+  }
   const keep = values => uniq(normalizeArray(values)
     .map(value => String(value ?? '').trim())
     .filter(value => value && !settledValues.has(value)));
@@ -731,6 +740,29 @@ const withoutSettledValues = (change, settledValues) => {
   };
 };
 
+const removeHistoricalReplacement = (change, replacement, remainingReplacements) => {
+  const { pairs } = getOverlayListReviewValues(change);
+  if (pairs.length) {
+    if (!pairs.some(pair => sameReplacement(pair, replacement))) return change;
+    const split = splitPairedListChange(change, replacement);
+    return {
+      ...split.remainingChange,
+      ...(split.remainingReplacements.length && { replacements: split.remainingReplacements }),
+    };
+  }
+
+  // Старі записи не позначали пари. Обидва кінці повинні бути в тому самому
+  // записі, інакше можна стерти чуже незалежне додавання або видалення.
+  const added = normalizeArray(change?.added ?? change?.add);
+  const removed = normalizeArray(change?.removed);
+  if (!hasValue(added, replacement.to) || !hasValue(removed, replacement.from)) return change;
+  const targetStillProposed = remainingReplacements.some(pair => areProposalValuesEqual(pair.to, replacement.to));
+  return listChange(
+    added.filter(value => targetStillProposed || !areProposalValuesEqual(value, replacement.to)),
+    removed.filter(value => !areProposalValuesEqual(value, replacement.from)),
+  );
+};
+
 // A settled edit must leave nothing behind: once a value has been saved into
 // the card or thrown away, the journal entries that only described that value
 // are deleted too, so the review queue never grows a tail of memos about work
@@ -741,6 +773,9 @@ export const purgeOverlayHistoryEntries = async ({
   editorUserId,
   fieldName,
   values = [],
+  replacement,
+  remainingReplacements = [],
+  beforeWrite,
   throwOnError = false,
 }) => {
   const normalizedCardId = normalizeCardKey(cardUserId);
@@ -751,30 +786,44 @@ export const purgeOverlayHistoryEntries = async ({
   try {
     const historyRef = ref2(database, `${EDITS_HISTORY_ROOT}/${normalizedCardId}`);
     const snapshot = await get(historyRef);
-    if (!snapshot?.exists?.()) return 0;
+    if (!snapshot?.exists?.() && !beforeWrite) return 0;
 
-    const updates = Object.entries(snapshot.val() || {}).reduce((acc, [entryId, entry]) => {
+    const history = snapshot?.exists?.() ? snapshot.val() || {} : {};
+    const removedAliases = [];
+    const updates = Object.entries(history).reduce((acc, [entryId, entry]) => {
       if (!isPlainObject(entry) || entry.fieldName !== fieldName) return acc;
       if (editorUserId && entry.editorUserId && entry.editorUserId !== editorUserId) return acc;
 
-      const entryValues = changeProposalValues(entry.change);
-      if (settledValues.size && entryValues.length && !entryValues.some(value => settledValues.has(value))) return acc;
+      if (!replacement) {
+        const entryValues = changeProposalValues(entry.change);
+        if (settledValues.size && entryValues.length && !entryValues.some(value => settledValues.has(value))) return acc;
+      }
 
-      acc[entryId] = null;
       // Один запис журналу — це одне збереження поля, і несе він усе, що в
       // тому збереженні було: `{ added: [A, B] }`. Розсудили лише A — а B
       // мусить лишитись, інакше він зникає з «попередніх версій» разом із
       // чужим рішенням. Частково переписати запис правила не дають (його
       // можна лише створити й видалити), тож старий знімається, а замість
       // нього пишеться новий — із рештою значень, тим самим автором і часом.
-      const remainingChange = settledValues.size ? withoutSettledValues(entry.change, settledValues) : null;
-      if (remainingChange) {
+      const remainingChange = replacement
+        ? removeHistoricalReplacement(entry.change, replacement, remainingReplacements)
+        : (settledValues.size ? withoutSettledValues(entry.change, settledValues) : null);
+      if ((replacement && remainingChange === entry.change)
+        || (remainingChange && areProposalValuesEqual(remainingChange, entry.change))) return acc;
+      acc[entryId] = null;
+      if (beforeWrite && isUnresolvedOverlayHistory(entry)) {
+        removedAliases.push(...collectOverlayIndexValues({ [fieldName]: entry.change }));
+      }
+      if (remainingChange && Object.keys(remainingChange).length) {
         const key = push(historyRef).key;
         if (key) acc[key] = { ...entry, change: remainingChange };
       }
       return acc;
     }, {});
 
+    if (beforeWrite) {
+      await beforeWrite(Object.values({ ...history, ...updates }).filter(Boolean), removedAliases);
+    }
     if (Object.keys(updates).length) await update(historyRef, updates);
     // Лічильник — знятих записів; переписані замість них сюди не входять.
     return Object.values(updates).filter(value => value === null).length;
@@ -829,14 +878,33 @@ const diffOverlayFields = (previousFields, nextFields) => {
   }, {});
 };
 
-export const removeOverlayForUserCard = async ({ editorUserId, cardUserId }) => {
+export const removeOverlayForUserCard = async ({ editorUserId, cardUserId, expectedCurrent }) => {
   if (!editorUserId || !cardUserId) return;
 
   const normalizedCardId = normalizeCardKey(cardUserId);
   if (!normalizedCardId) return;
 
-  await remove(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}`));
-  await forgetOwnOverlayCard({ cardUserId: normalizedCardId, editorUserId });
+  const overlayRef = ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}`);
+  const usesRevisionCheck = expectedCurrent !== undefined;
+  if (expectedCurrent?.reviewClaim) throw overlayError('REVISION_CONFLICT');
+  const canPruneAliases = canGrantProfilePrivileges(auth?.currentUser?.uid);
+  const withdrawn = canPruneAliases ? (
+    usesRevisionCheck ? expectedCurrent : await readOverlayRecord({ cardUserId: normalizedCardId, editorUserId })
+  ) : null;
+  if (usesRevisionCheck) await replaceOverlayIfUnchanged(overlayRef, expectedCurrent, null);
+  else await remove(overlayRef);
+
+  try {
+    await forgetOwnOverlayCard({ cardUserId: normalizedCardId, editorUserId, throwOnError: usesRevisionCheck });
+    if (withdrawn) {
+      // Журнал ще доступний для перегляду. Його версії тримають ключ пошуку,
+      // доки адміністратор явно не вирішить про значення.
+      await pruneUnclaimedOverlayAliases(normalizedCardId, collectOverlaySearchIdValues(withdrawn));
+    }
+  } catch (error) {
+    if (!usesRevisionCheck) throw error;
+    throw overlayError('PARTIAL_WRITE', error);
+  }
 };
 
 export const acceptOverlayForUserCard = async ({
@@ -899,92 +967,9 @@ export const formatOverlayPreview = ({ fieldName, change, canonicalValue }) => {
   };
 };
 
-export const patchOverlayField = async ({ editorUserId, cardUserId, fieldName, change, historyAction }) => {
-  if (!editorUserId || !cardUserId || !fieldName) return;
-
-  const normalizedCardId = normalizeCardKey(cardUserId);
-  if (!normalizedCardId) return;
-
-  const path = `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}/fields/${fieldName}`;
-  if (!change || (!change.to && !change.from && !change.added && !change.removed)) {
-    await remove(ref2(database, path));
-    await cleanupOverlayIfOnlyTechnicalFields({ editorUserId, cardUserId: normalizedCardId });
-    await appendOverlayHistory({
-      cardUserId: normalizedCardId,
-      editorUserId,
-      action: historyAction || 'discard',
-      fields: { [fieldName]: { discarded: true } },
-    });
-    return;
-  }
-
-  await update(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}/fields`), {
-    [fieldName]: change,
-  });
-  await cleanupOverlayIfOnlyTechnicalFields({ editorUserId, cardUserId: normalizedCardId });
-  await appendOverlayHistory({
-    cardUserId: normalizedCardId,
-    editorUserId,
-    action: historyAction || 'edit',
-    fields: { [fieldName]: change },
-  });
-};
-
 const hasOverlayChangeValues = change => Boolean(
   change && (change.to || change.from || change.added?.length || change.removed?.length)
 );
-
-// Settles one *value* of an editor's field change - accept or discard - and
-// leaves the rest of that field's change pending. Accepting one of three
-// proposed phone numbers must not throw the other two away, so the caller
-// passes what it settled and what remains; the journal records only the
-// settled part, under the action that settled it.
-//
-// `purgeHistory` inverts that last part: instead of writing one more journal
-// entry, the entries about the settled value are deleted. That is what the
-// review UI's save/delete buttons use - a settled edit disappears from the
-// backend completely rather than turning into another line of history.
-export const settleOverlayFieldValue = async ({
-  editorUserId,
-  cardUserId,
-  fieldName,
-  settledChange,
-  remainingChange,
-  historyAction = 'discard',
-  purgeHistory = false,
-}) => {
-  if (!editorUserId || !cardUserId || !fieldName) return;
-
-  const normalizedCardId = normalizeCardKey(cardUserId);
-  if (!normalizedCardId) return;
-
-  const fieldsPath = `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}/fields`;
-
-  if (hasOverlayChangeValues(remainingChange)) {
-    await update(ref2(database, fieldsPath), { [fieldName]: remainingChange });
-  } else {
-    await remove(ref2(database, `${fieldsPath}/${fieldName}`));
-  }
-
-  await cleanupOverlayIfOnlyTechnicalFields({ editorUserId, cardUserId: normalizedCardId });
-
-  if (purgeHistory) {
-    await purgeOverlayHistoryEntries({
-      cardUserId: normalizedCardId,
-      editorUserId,
-      fieldName,
-      values: changeValueList(settledChange),
-    });
-    return;
-  }
-
-  await appendOverlayHistory({
-    cardUserId: normalizedCardId,
-    editorUserId,
-    action: historyAction,
-    fields: { [fieldName]: settledChange || { discarded: true } },
-  });
-};
 
 /**
  * Пропозиції редакторів — по одній на **значення**, а не на поле.
@@ -998,17 +983,20 @@ export const settleOverlayFieldValue = async ({
  * Тому розкладка тут одна на всі екрани: кожне значення — окремий запис із
  * автором, і саме на нього дивиться і кнопка «ОК», і хрестик.
  */
-export const buildOverlayFieldEntries = (overlaysByEditor = {}) => {
+export const buildOverlayFieldEntries = (overlaysByEditor = {}, { recordsByEditor } = {}) => {
   const result = {};
 
   const pushEntry = (fieldName, entry) => {
     const fieldEntries = result[fieldName] || [];
-    if (fieldEntries.some(item => item.value === entry.value && item.editorUserId === entry.editorUserId)) return;
+    if (fieldEntries.some(item => (
+      item.value === entry.value && item.editorUserId === entry.editorUserId
+      && ((!item.replacement && !entry.replacement) || sameReplacement(item.replacement, entry.replacement))
+    ))) return;
     result[fieldName] = [...fieldEntries, entry];
   };
 
   Object.entries(overlaysByEditor || {}).forEach(([editorUserId, overlay]) => {
-    const fields = normalizeOverlayFields(overlay?.fields);
+    const fields = getOverlayReviewFields(recordsByEditor?.[editorUserId] ?? overlay?.expectedCurrent ?? overlay);
 
     Object.entries(fields).forEach(([fieldName, change]) => {
       if (TECHNICAL_FIELD_NAMES.has(fieldName) || fieldName === 'editor') return;
@@ -1027,12 +1015,20 @@ export const buildOverlayFieldEntries = (overlaysByEditor = {}) => {
         return;
       }
 
-      normalizeArray(change.added).forEach(value => {
+      const { pairs, added, removed } = getOverlayListReviewValues(change);
+      pairs.forEach(replacement => pushEntry(fieldName, {
+        value: valueLabel(replacement.to),
+        previousValue: valueLabel(replacement.from),
+        editorUserId,
+        isDeleted: false,
+        replacement,
+      }));
+      added.forEach(value => {
         const normalized = String(value ?? '').trim();
         if (normalized) pushEntry(fieldName, { value: normalized, editorUserId, isDeleted: false });
       });
 
-      normalizeArray(change.removed).forEach(value => {
+      removed.forEach(value => {
         const normalized = String(value ?? '').trim();
         if (normalized) pushEntry(fieldName, { value: normalized, editorUserId, isDeleted: true });
       });
@@ -1089,33 +1085,108 @@ export const splitOverlayChangeByValue = (change, value) => {
   };
 };
 
-/**
- * Чи лишається кому тримати це значення в `searchId` після відхилення.
- *
- * Ключ індексу веде на картку, а не на шар, тож знімати його можна лише тоді,
- * коли значення не лишилось ані в самій анкеті, ані в чужому шарі на цій
- * картці. Інакше відхилений дубль зносив би з пошуку номер, який в анкеті
- * стоїть.
- */
-const isValueStillClaimedByCard = ({ canonical, overlaysByEditor, fieldName, value, editorUserId }) => {
-  const normalizedValueKey = buildSearchIdValueKey(fieldName, value);
-  if (!normalizedValueKey) return true;
+const splitPairedListChange = (change, replacement) => {
+  const { pairs } = getOverlayListReviewValues(change);
+  const remainingReplacements = pairs.filter(pair => !sameReplacement(pair, replacement));
+  const added = normalizeArray(change.added).filter(value => (
+    !areProposalValuesEqual(value, replacement.to)
+    || remainingReplacements.some(pair => areProposalValuesEqual(pair.to, value))
+  ));
+  const removed = normalizeArray(change.removed).filter(value => !areProposalValuesEqual(value, replacement.from));
+  return {
+    settledChange: { added: [replacement.to], removed: [replacement.from] },
+    remainingChange: listChange(added, removed),
+    remainingReplacements,
+    replacement,
+  };
+};
 
-  // `searchId` owns normalized keys (digits-only phones, normalized social
-  // handles, etc.), so ownership must be compared in exactly that domain.
-  // Comparing display strings can treat two spellings of the same key as
-  // different and remove an index entry still used by the canonical card:
-  // «38 093 112 06 78» в анкеті і «380931120678» у шарі — це один ключ.
-  const matches = candidate => buildSearchIdValueKey(fieldName, candidate) === normalizedValueKey;
-  if (normalizeArray(canonical?.[fieldName]).some(matches)) return true;
+export const splitOverlayReviewChange = (record, fieldName, value, replacement) => {
+  const change = getOverlayReviewFields(record)[fieldName];
+  const { pairs, added, removed } = getOverlayListReviewValues(change);
+  if (!pairs.length && !replacement) return splitOverlayChangeByValue(change, value);
 
-  return Object.entries(overlaysByEditor || {}).some(([otherEditorUserId, overlay]) => {
-    if (otherEditorUserId === editorUserId) return false;
-    const change = normalizeOverlayFields(overlay?.fields)[fieldName];
-    if (!isPlainObject(change)) return false;
-    if ('to' in change) return matches(change.to);
-    return normalizeArray(change.added).some(matches);
-  });
+  const matches = pairs.filter(pair => (
+    valueLabel(pair.to) === valueLabel(value) && (!replacement || sameReplacement(pair, replacement))
+  ));
+  if (matches.length === 1) return splitPairedListChange(change, matches[0]);
+  if (replacement || matches.length > 1) return { settledChange: null };
+
+  // A replacement's original value must not be settled as a separate removal.
+  const selectedAdded = added.filter(item => valueLabel(item) === valueLabel(value));
+  const selectedRemoved = removed.filter(item => valueLabel(item) === valueLabel(value));
+  if (!selectedAdded.length && !selectedRemoved.length) return { settledChange: null };
+  return {
+    settledChange: listChange(selectedAdded, selectedRemoved),
+    remainingChange: listChange(
+      normalizeArray(change.added).filter(item => !hasValue(selectedAdded, item)),
+      normalizeArray(change.removed).filter(item => !hasValue(selectedRemoved, item)),
+    ),
+  };
+};
+
+const aliasKey = ({ field, value }) => {
+  const key = buildSearchIdValueKey(field, value);
+  return key ? JSON.stringify([field, key]) : null;
+};
+
+// Ключ `searchId` називає картку. Різні написання контакту в анкеті,
+// залишку шару того самого автора й ще не розсудженому журналі можуть
+// посилатись на цей самий ключ. Відмова читання не доводить відсутності.
+const pruneUnclaimedOverlayAliases = async (cardUserId, aliases, remainingHistory) => {
+  const candidates = new Map(aliases.map(alias => [aliasKey(alias), alias]));
+  candidates.delete(null);
+  if (!candidates.size) return;
+
+  const [canonical, overlays, history] = await Promise.all([
+    getCanonicalCard(cardUserId),
+    getOverlaysForCard(cardUserId, { includeRecords: true }),
+    remainingHistory ?? getOverlayHistoryForCard(cardUserId),
+  ]);
+  const referenced = new Set([
+    ...Object.values(overlays).flatMap(overlay => collectOverlaySearchIdValues(overlay.expectedCurrent ?? overlay)),
+    ...history.filter(isUnresolvedOverlayHistory).flatMap(entry => (
+      collectOverlayIndexValues({ [entry.fieldName]: entry.change })
+    )),
+  ].map(aliasKey));
+
+  for (const [key, { field, value }] of candidates) {
+    const inCanonical = normalizeArray(canonical?.[field]).some(candidate => aliasKey({ field, value: candidate }) === key);
+    if (!inCanonical && !referenced.has(key)) {
+      // eslint-disable-next-line no-await-in-loop
+      await updateSearchId(field, value, cardUserId, 'remove', { verify: true, throwOnError: true });
+    }
+  }
+};
+
+const buildSettledOverlay = ({
+  overlay, fieldName, remainingChange, acceptedOriginal, remainingReplacements, guarded,
+}) => {
+  const fields = { ...(overlay?.fields || {}) };
+  if (hasOverlayChangeValues(remainingChange)) fields[fieldName] = remainingChange;
+  else delete fields[fieldName];
+  if (shouldDropOverlayByFieldNames(Object.keys(fields))) return null;
+
+  const next = { ...overlay, fields };
+  if (guarded) {
+    delete next.reviewClaim;
+    if (Number.isSafeInteger(next.proposal?.revision)) {
+      next.proposal = { ...next.proposal, revision: next.proposal.revision + 1 };
+      if (remainingReplacements) {
+        const replacements = readReplacementMap(next.proposal);
+        if (remainingReplacements.length) replacements[fieldName] = remainingReplacements;
+        else delete replacements[fieldName];
+        next.proposal.replacements = JSON.stringify(replacements);
+      }
+      if (acceptedOriginal || !hasOverlayChangeValues(remainingChange)) {
+        const originals = JSON.parse(next.proposal.originalValues || '{}');
+        if (hasOverlayChangeValues(remainingChange)) originals[fieldName] = acceptedOriginal;
+        else delete originals[fieldName];
+        next.proposal.originalValues = JSON.stringify(originals);
+      }
+    }
+  }
+  return next;
 };
 
 /**
@@ -1134,6 +1205,9 @@ export const settleOverlayValueForCard = async ({
   value,
   acceptedValue,
   action = 'discard',
+  expectedCurrent,
+  acceptedOriginal,
+  replacement,
 }) => {
   if (!editorUserId || !cardUserId || !fieldName) return null;
 
@@ -1149,36 +1223,69 @@ export const settleOverlayValueForCard = async ({
   // read yet, so that first value is `null`; returning `undefined` below then
   // aborts the transaction before Firebase ever supplies the server value.
   // Prime the cache and fail explicitly when the proposal really disappeared.
-  const editorSnapshot = await get(editorRef);
-  if (!editorSnapshot?.exists?.()) return null;
-  const prefetchedOverlay = editorSnapshot.val();
+  let prefetchedOverlay;
+  if (expectedCurrent === undefined) {
+    const editorSnapshot = await get(editorRef);
+    if (!editorSnapshot?.exists?.()) return null;
+    prefetchedOverlay = editorSnapshot.val();
+  }
 
   let settledChange = null;
   let remainingChange = null;
+  let settledReplacement;
+  let remainingReplacements;
   let removedEditorOverlay = false;
-  const transaction = await runTransaction(editorRef, currentOverlay => {
-    // `get()` normally primes the cache, but using its value as the first
-    // transaction baseline also makes the behavior explicit and testable.
-    // If the server changed meanwhile, RTDB retries this callback with the
-    // newer value before committing.
-    const effectiveOverlay = currentOverlay || prefetchedOverlay;
-    const currentChange = normalizeOverlayFields(effectiveOverlay?.fields)[fieldName];
-    const split = splitOverlayChangeByValue(currentChange, value);
+  let remainingOverlay;
+  const removeSelectedValue = effectiveOverlay => {
+    if (effectiveOverlay?.reviewClaim && (expectedCurrent === undefined || action !== 'accept')) return undefined;
+    const split = splitOverlayReviewChange(effectiveOverlay, fieldName, value, replacement);
     settledChange = split.settledChange;
     remainingChange = split.remainingChange;
-    if (!settledChange) return undefined;
+    settledReplacement = split.replacement;
+    remainingReplacements = split.remainingReplacements;
+    if (!settledChange || (settledReplacement && expectedCurrent === undefined)) return undefined;
 
-    const nextFields = { ...(effectiveOverlay?.fields || {}) };
-    if (hasOverlayChangeValues(remainingChange)) nextFields[fieldName] = remainingChange;
-    else delete nextFields[fieldName];
-
-    removedEditorOverlay = shouldDropOverlayByFieldNames(Object.keys(nextFields));
-    if (removedEditorOverlay) return null;
-    return { ...effectiveOverlay, fields: nextFields };
-  });
-  if (!transaction.committed || !settledChange) return null;
+    const next = buildSettledOverlay({
+      overlay: effectiveOverlay, fieldName, remainingChange, acceptedOriginal, remainingReplacements,
+      guarded: expectedCurrent !== undefined,
+    });
+    removedEditorOverlay = next === null;
+    return next;
+  };
+  if (expectedCurrent === undefined) {
+    const transaction = await runTransaction(editorRef, currentOverlay => (
+      removeSelectedValue(currentOverlay || prefetchedOverlay)
+    ));
+    if (!transaction.committed || !settledChange) return null;
+  } else {
+    const next = removeSelectedValue(expectedCurrent);
+    if (next === undefined) return null;
+    remainingOverlay = await replaceOverlayIfUnchanged(editorRef, expectedCurrent, next);
+  }
+  const result = {
+    settledChange, remainingChange,
+    ...(expectedCurrent !== undefined && { remainingOverlay }),
+  };
 
   if (removedEditorOverlay) await forgetOwnOverlayCard({ editorUserId, cardUserId: normalizedCardId });
+  const submitted = valueLabel(value);
+  const correctedValue = valueLabel(acceptedValue ?? value);
+  const indexedField = SEARCH_ID_INDEXED_FIELDS.has(fieldName);
+  const corrected = action === 'accept' && indexedField && correctedValue && correctedValue !== submitted
+    && (expectedCurrent === undefined || settledChange.to || settledChange.added?.length);
+  const retired = action === 'accept'
+    ? [
+      ...(corrected ? [submitted] : []),
+      ...(indexedField && expectedCurrent !== undefined ? normalizeArray(settledChange.removed ?? settledChange.from) : []),
+    ].map(oldValue => ({ field: fieldName, value: oldValue }))
+    : collectOverlayIndexValues({ [fieldName]: settledChange });
+  const beforeWrite = retired.length || corrected ? async history => {
+    if (corrected) {
+      await updateSearchId(fieldName, correctedValue, normalizedCardId, 'add', { verify: true, throwOnError: true });
+    }
+    await pruneUnclaimedOverlayAliases(normalizedCardId, retired, history);
+  } : undefined;
+
   // Розсуджене значення не лишає по собі нічого: ні рядка «прийнято», ні
   // рядка «відхилено». Доти кожне рішення адміна дописувало в журнал ще один
   // запис, і журнал, який мав тримати **непрочитані** версії правок, ріс
@@ -1189,49 +1296,13 @@ export const settleOverlayValueForCard = async ({
     editorUserId,
     fieldName,
     values: changeProposalValues(settledChange),
+    replacement: settledReplacement,
+    remainingReplacements,
+    beforeWrite,
     throwOnError: true,
   });
 
-  if (action === 'accept') {
-    const normalizedAcceptedValue = String(acceptedValue ?? value ?? '').trim();
-    const normalizedOriginalValue = String(value ?? '').trim();
-    if (
-      SEARCH_ID_INDEXED_FIELDS.has(fieldName) &&
-      normalizedAcceptedValue &&
-      normalizedAcceptedValue !== normalizedOriginalValue
-    ) {
-      // The overlay claimed the submitted value. If an admin corrects it in
-      // the review input, transfer that claim instead of leaving the stale
-      // identifier searchable for this card.
-      await updateSearchId(fieldName, normalizedOriginalValue, normalizedCardId, 'remove');
-      await updateSearchId(fieldName, normalizedAcceptedValue, normalizedCardId, 'add');
-    }
-    return { settledChange, remainingChange };
-  }
-
-  if (!SEARCH_ID_INDEXED_FIELDS.has(fieldName)) return { settledChange, remainingChange };
-
-  let canonical;
-  try {
-    canonical = await getCanonicalCard(normalizedCardId);
-  } catch (error) {
-    // Absence of a readable canonical card is not evidence that it no longer
-    // claims the key. Keep the append-only index rather than destructively
-    // guessing after a transient/permission failure.
-    console.warn('[multiAccountEdits] canonical card unavailable during searchId cleanup', error);
-    return { settledChange, remainingChange };
-  }
-  const overlaysByEditor = await getOverlaysForCard(normalizedCardId);
-  const stillClaimed = isValueStillClaimedByCard({
-    canonical,
-    overlaysByEditor,
-    fieldName,
-    value,
-    editorUserId,
-  });
-  if (!stillClaimed) await updateSearchId(fieldName, value, normalizedCardId, 'remove');
-
-  return { settledChange, remainingChange };
+  return result;
 };
 
 /**
@@ -1306,7 +1377,7 @@ export const buildSupersededOverlayEntries = ({ historyEntries = [], overlaysByE
   const result = {};
   const seen = new Set();
   [...(historyEntries || [])]
-    .filter(entry => isPlainObject(entry) && (entry.action || 'edit') === 'edit')
+    .filter(isUnresolvedOverlayHistory)
     .sort((a, b) => Number(a.at || 0) - Number(b.at || 0))
     .forEach(entry => {
       const { fieldName, editorUserId } = entry;
@@ -1340,8 +1411,8 @@ export const buildSupersededOverlayEntries = ({ historyEntries = [], overlaysByE
  * У шарі цього значення вже немає, тож знімати там нічого: рішення — це
  * підчистити журнал, щоб версія не повертались у форму, і, якщо її
  * відхилили, зняти ключ `searchId`, який шар завів на неї тоді, коли вона
- * була поточною. Ключ знімається лише тоді, коли значення не тримає ні
- * анкета, ні жоден поточний шар.
+ * була поточною. Ключ знімається після перевірки самої анкети, поточних
+ * шарів і нерозсуджених записів журналу.
  */
 export const settleSupersededOverlayValue = async ({
   editorUserId,
@@ -1355,26 +1426,19 @@ export const settleSupersededOverlayValue = async ({
   const normalizedValue = String(value ?? '').trim();
   if (!normalizedCardId || !fieldName || !normalizedValue) return null;
 
-  if (SEARCH_ID_INDEXED_FIELDS.has(fieldName) && action === 'accept') {
-    const normalizedAcceptedValue = String(acceptedValue ?? normalizedValue).trim();
-    if (normalizedAcceptedValue && normalizedAcceptedValue !== normalizedValue) {
-      await updateSearchId(fieldName, normalizedValue, normalizedCardId, 'remove');
-      await updateSearchId(fieldName, normalizedAcceptedValue, normalizedCardId, 'add');
+  const correctedValue = valueLabel(acceptedValue ?? normalizedValue);
+  const corrected = action === 'accept' && correctedValue && correctedValue !== normalizedValue;
+  const beforeWrite = SEARCH_ID_INDEXED_FIELDS.has(fieldName) && (corrected || action === 'discard')
+    ? async (history, removedAliases) => {
+      const selected = aliasKey({ field: fieldName, value: normalizedValue });
+      const retired = removedAliases.filter(alias => aliasKey(alias) === selected);
+      if (!retired.length) return;
+      if (corrected) {
+        await updateSearchId(fieldName, correctedValue, normalizedCardId, 'add', { verify: true, throwOnError: true });
+      }
+      await pruneUnclaimedOverlayAliases(normalizedCardId, retired, history);
     }
-  } else if (SEARCH_ID_INDEXED_FIELDS.has(fieldName)) {
-    const canonical = await getCanonicalCard(normalizedCardId);
-    const overlaysByEditor = await getOverlaysForCard(normalizedCardId);
-    const stillClaimed = isValueStillClaimedByCard({
-      canonical,
-      overlaysByEditor,
-      fieldName,
-      value: normalizedValue,
-      // Порожній автор: тут рахуються всі поточні шари, і власний теж —
-      // версію редактор міг повернути собі наступним збереженням.
-      editorUserId: '',
-    });
-    if (!stillClaimed) await updateSearchId(fieldName, normalizedValue, normalizedCardId, 'remove');
-  }
+    : undefined;
 
   // Індекс перевіряється першим: якщо читання чи зняття ключа не вдалося,
   // журнал лишається видимим і рішення можна безпечно повторити.
@@ -1383,6 +1447,7 @@ export const settleSupersededOverlayValue = async ({
     editorUserId,
     fieldName,
     values: [normalizedValue],
+    beforeWrite,
     throwOnError: true,
   });
   return { settled: true };
@@ -1407,7 +1472,7 @@ export const pruneOverlaysMatchingCanonical = async ({ cardUserId, canonical, ov
 
   const redundant = [];
   Object.entries(overlaysByEditor || {}).forEach(([editorUserId, overlay]) => {
-    Object.entries(normalizeOverlayFields(overlay?.fields)).forEach(([fieldName, change]) => {
+    Object.entries(getOverlayReviewFields(overlay?.expectedCurrent ?? overlay)).forEach(([fieldName, change]) => {
       if (!isPlainObject(change) || TECHNICAL_FIELD_NAMES.has(fieldName) || fieldName === 'editor') return;
       const canonicalKeys = canonicalValueKeys(canonical, fieldName);
       if ('to' in change || 'from' in change) {
@@ -1419,13 +1484,14 @@ export const pruneOverlaysMatchingCanonical = async ({ cardUserId, canonical, ov
         }
         return;
       }
-      normalizeArray(change.added ?? change.add).forEach(value => {
+      const { added, removed } = getOverlayListReviewValues(change);
+      added.forEach(value => {
         const trimmed = String(value ?? '').trim();
         if (trimmed && canonicalKeys.has(overlayValueKey(fieldName, trimmed))) {
           redundant.push({ editorUserId, fieldName, value: trimmed });
         }
       });
-      normalizeArray(change.removed).forEach(value => {
+      removed.forEach(value => {
         const trimmed = String(value ?? '').trim();
         if (trimmed && !canonicalKeys.has(overlayValueKey(fieldName, trimmed))) {
           redundant.push({ editorUserId, fieldName, value: trimmed });
@@ -1435,16 +1501,25 @@ export const pruneOverlaysMatchingCanonical = async ({ cardUserId, canonical, ov
   });
 
   let pruned = 0;
+  const currentByEditor = new Map(Object.entries(overlaysByEditor || {}).map(([editorId, overlay]) => (
+    [editorId, overlay?.expectedCurrent ?? overlay]
+  )));
   for (const item of redundant) {
     try {
+      const expectedCurrent = currentByEditor.get(item.editorUserId);
+      if (usesUnifiedProposalStorage && !expectedCurrent) continue;
       // eslint-disable-next-line no-await-in-loop
       const result = await settleOverlayValueForCard({
         ...item,
         cardUserId: normalizedCardId,
         acceptedValue: item.value,
         action: 'accept',
+        ...(usesUnifiedProposalStorage && { expectedCurrent }),
       });
-      if (result) pruned += 1;
+      if (result) {
+        pruned += 1;
+        if (usesUnifiedProposalStorage) currentByEditor.set(item.editorUserId, result.remainingOverlay);
+      }
     } catch (error) {
       console.warn('[multiAccountEdits] failed to prune overlay value present on the card', { ...item, error });
     }
@@ -1452,66 +1527,10 @@ export const pruneOverlaysMatchingCanonical = async ({ cardUserId, canonical, ov
   return pruned;
 };
 
-// ---------------------------------------------------------------------------
-// Admin review operations. An admin is the only role that can turn a pending
-// overlay into canonical data, and the only one who gets to see the journal
-// these write into.
-// ---------------------------------------------------------------------------
-
-// Accept a single field from a single editor: the rest of that editor's
-// overlay - and every other editor's - stays pending.
-export const acceptOverlayFieldForUserCard = async ({
-  editorUserId,
-  cardUserId,
-  fieldName,
-  persistCard,
-}) => {
-  if (!editorUserId || !cardUserId || !fieldName) return null;
-
-  const overlays = await getOverlaysForCard(cardUserId);
-  const change = normalizeOverlayFields(overlays?.[editorUserId]?.fields)[fieldName];
-  if (!change) return null;
-
-  const canonical = await getCanonicalCard(cardUserId);
-  const merged = applyOverlayToCard(canonical, { [fieldName]: change });
-
-  await persistCard(merged);
-  await patchOverlayField({
-    editorUserId,
-    cardUserId,
-    fieldName,
-    change: null,
-    historyAction: 'accept',
-  });
-
-  return { canonical, merged, change };
-};
-
-// Accept everything pending on the card at once: the stacked result is
-// exactly what every editor already sees, so accepting it changes nothing
-// visually - it just makes those values canonical and clears the queue.
-export const acceptAllOverlaysForCard = async ({ cardUserId, persistCard }) => {
-  const overlays = await getOverlaysForCard(cardUserId);
-  const orderedOverlays = sortOverlaysByAppliedOrder(overlays);
-  if (!orderedOverlays.length) return null;
-
-  const canonical = await getCanonicalCard(cardUserId);
-  const merged = applyOverlaysToCard(canonical, overlays);
-
-  await persistCard(merged);
-  await removeAllOverlaysForCard(cardUserId, { historyAction: 'accept' });
-
-  return { canonical, merged, overlays };
-};
-
-// Clears the whole queue for a card in one write. `historyAction` records
-// why: 'accept' when the values were just written to the card, 'discard'
-// when the admin threw them away.
 /**
  * Знести все, що про цю картку знає шар доповнень, — разом із карткою.
  *
- * `removeAllOverlaysForCard` знімає самі шари, але лишає журнал, перелік
- * дописувачів і позначки в переліках самих редакторів: там це сліди правок
+ * Журнал, перелік дописувачів і позначки в переліках редакторів — сліди правок
  * живої картки, і знімати їх при звичайному «розсудили» не можна. А коли
  * картки більше немає, ці сліди вказують у порожнечу: журнал під `cardId`,
  * якого не існує, і рядок у власному переліку доповнень, що відкриває
@@ -1521,37 +1540,63 @@ export const acceptAllOverlaysForCard = async ({ cardUserId, persistCard }) => {
  * «картка → хто дописував» немає (див. `listPendingOverlayCards`), тож читаємо
  * вузол картки, поки він ще є, і аж потім зносимо.
  */
-export const purgeCardOverlays = async cardUserId => {
+export const purgeCardOverlays = async (cardUserId, { throwOnError = false, removeSearchAliases = false } = {}) => {
   const normalizedCardId = normalizeCardKey(cardUserId);
   if (!normalizedCardId) return { editorUserIds: [] };
 
   // Перелік уже зводить обидва джерела — вузол дописувачів і самі шари — і
   // відмову кожного з них переживає окремо: прочитати їх може не вийти
   // (правила), і це не привід лишити картку напівживою.
-  const editorUserIds = await getCardContributorIds(normalizedCardId);
+  const editorUserIds = await getCardContributorIds(normalizedCardId, { throwOnError });
   const historyEntries = await getOverlayHistoryForCard(normalizedCardId).catch(error => {
+    if (throwOnError) throw error;
     console.warn('[multiAccountEdits] журнал правок не прочитано', error);
     return [];
   });
+
+  // Видалення цілі знімає її ID зі спільного індексу, поки значення ще є у
+  // головних записах і журналі. Відмова лишає джерела доступними для повтору.
+  if (removeSearchAliases) {
+    const overlays = await getOverlaysForCard(normalizedCardId, { includeRecords: true });
+    const candidates = [
+      ...Object.values(overlays).flatMap(overlay => collectOverlaySearchIdValues(overlay.expectedCurrent ?? overlay)),
+      ...historyEntries.flatMap(entry => collectOverlayIndexValues({ [entry.fieldName]: entry.change })),
+    ];
+    const aliases = new Map(candidates.map(candidate => [aliasKey(candidate), candidate]));
+    await Promise.all([...aliases.values()].map(({ field, value }) => (
+      updateSearchId(field, value, normalizedCardId, 'remove', { throwOnError: true })
+    )));
+  }
 
   // Зноситься поіменно, а не вузлом картки, і це не про акуратність, а про
   // права: у `database.rules.json` `.write` стоїть на `edits/$картка/$редактор`
   // і на `editsHistory/$картка/$запис`, а на самій картці його немає — запис у
   // батьківський вузол відхиляється цілком. Один `remove` по картці виглядав би
   // як «видалено», лишаючи і шари, і журнал на місці.
-  await Promise.allSettled([
+  const [roster, ...results] = await Promise.allSettled([
+    remove(ref2(database, `${EDITS_CONTRIBUTORS_ROOT}/${normalizedCardId}`)),
     ...editorUserIds.map(editorUserId => remove(
       ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}`),
     )),
     ...historyEntries.map(entry => remove(
       ref2(database, `${EDITS_HISTORY_ROOT}/${normalizedCardId}/${entry.backendEntryId}`),
     )),
-    remove(ref2(database, `${EDITS_CONTRIBUTORS_ROOT}/${normalizedCardId}`)),
     ...editorUserIds.map(editorUserId => forgetOwnOverlayCard({
       editorUserId,
       cardUserId: normalizedCardId,
+      throwOnError,
     })),
   ]);
+  if (throwOnError) {
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    // У старих правил немає дозволу на реєстр. Інші збої очищення цього
+    // вузла важливі, коли він доступний.
+    if (roster.status === 'rejected'
+      && ![roster.reason?.code, roster.reason?.message].some(value => (
+        /permission[-_ ]denied/i.test(value || '')
+      ))) throw roster.reason;
+  }
 
   return { editorUserIds };
 };
@@ -1576,41 +1621,6 @@ export const clearCardOverlays = async cardUserId => {
   if (Object.keys(remaining).length) throw new Error('OVERLAY_CLEAR_INCOMPLETE');
 };
 
-export const removeAllOverlaysForCard = async (cardUserId, { historyAction = 'discard' } = {}) => {
-  const normalizedCardId = normalizeCardKey(cardUserId);
-  if (!normalizedCardId) return null;
-
-  const overlays = await getOverlaysForCard(normalizedCardId);
-  const orderedOverlays = sortOverlaysByAppliedOrder(overlays);
-  if (!orderedOverlays.length) return null;
-
-  for (const overlay of orderedOverlays) {
-    if (historyAction === 'accept') {
-      // Accepted values are canonical now. Remove their earlier audit rows
-      // instead of adding another permanent "accept" row to the journal.
-      for (const [fieldName, change] of Object.entries(overlay.fields || {})) {
-        await purgeOverlayHistoryEntries({
-          cardUserId: normalizedCardId,
-          editorUserId: overlay.editorUserId,
-          fieldName,
-          values: changeValueList(change),
-        });
-      }
-      continue;
-    }
-    await appendOverlayHistory({
-      cardUserId: normalizedCardId,
-      editorUserId: overlay.editorUserId,
-      action: historyAction,
-      fields: overlay.fields,
-    });
-  }
-
-  await remove(ref2(database, `${EDITS_ROOT}/${normalizedCardId}`));
-
-  return { overlays };
-};
-
 // ---------------------------------------------------------------------------
 // Черга доповнень цілком — вхід адміна в перегляд «усе, що дописали».
 // ---------------------------------------------------------------------------
@@ -1631,11 +1641,13 @@ export const removeAllOverlaysForCard = async (cardUserId, { historyAction = 'di
  * показати причину (найімовірніша — нерозгорнуті правила), інакше «черга
  * порожня» бреше рівно тоді, коли доповнень найбільше.
  */
-export const listPendingOverlayCards = async () => {
+export const readOverlayRecordsForReview = async () => {
   const snapshot = await get(ref2(database, EDITS_ROOT));
-  if (!snapshot.exists()) return [];
+  return snapshot.exists() ? snapshot.val() || {} : {};
+};
 
-  const byCard = snapshot.val() || {};
+export const listPendingOverlayCards = async ({ includeRecords = false } = {}) => {
+  const byCard = await readOverlayRecordsForReview();
 
   return Object.entries(byCard)
     .map(([cardUserId, editors]) => {
@@ -1656,7 +1668,10 @@ export const listPendingOverlayCards = async () => {
         0,
       );
 
-      return { cardUserId, overlaysByEditor, editorIds, fieldNames, updatedAt };
+      return {
+        cardUserId, overlaysByEditor, editorIds, fieldNames, updatedAt,
+        ...(includeRecords && { recordsByEditor: editors }),
+      };
     })
     .filter(Boolean)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.cardUserId.localeCompare(b.cardUserId));

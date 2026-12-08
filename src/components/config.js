@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { RULES_DEPLOY_HINT } from '../utils/rulesDeployHint';
+import { invalidatingLiveSearchMemo } from 'utils/liveSearchMemo';
 import { getAuth } from 'firebase/auth';
 import { getDownloadURL as firebaseGetDownloadURL, getStorage, uploadBytes, ref, deleteObject, listAll as firebaseListAll, getBytes, getMetadata, updateMetadata } from 'firebase/storage';
 import {
@@ -55,6 +56,8 @@ import {
   collectDraftProfilesForIndexing,
   getProfileMutationOwnerPath,
 } from '../utils/profileDraftIndexing';
+import { getProfileDraftCardPath, profileDraftCardToMutation } from '../utils/profileDraftCard';
+import { usesUnifiedProposalStorage } from '../utils/profileProposalStoragePaths';
 import {
   SEARCH_ID_INDEXED_FIELDS,
   SEARCH_ID_ROOT,
@@ -69,6 +72,7 @@ import {
   makeSearchKeyValue,
   normalizeSearchIdInput,
   normalizeSearchDateComparableValue,
+  readSearchIdEntryIds,
   readSearchIdEntryMatches,
   removeSearchIdEntryId,
   shouldSkipBroadFallbackForExactSearchId,
@@ -92,7 +96,10 @@ import { resolveProfileFieldCountBucket } from '../utils/fieldCountBuckets';
 import { buildProfileNodePatch } from '../utils/profileNodeWriter';
 import { mergeProfileNodes, hasAnyProfileNode } from '../utils/profileNodeMerge';
 import { mergeProfileNodeCollections, PROFILE_NODE_NAMES } from '../utils/profileNodeCollections';
-import { PROFILE_CONTACT_FIELDS, PROFILE_NODES, resolveFieldOwnerNode, resolveCanonicalFieldName } from '../utils/profileNodeSchema';
+import {
+  ACCESS_CONTROL_FIELDS, OWNER_MULTI_DATA_FIELD_NAMES, PROFILE_CONTACT_FIELDS, PROFILE_NODES,
+  PROFILE_TECHNICAL_FIELDS, PROFILE_WORKFLOW_FIELDS, SECRET_FIELDS, resolveFieldOwnerNode, resolveCanonicalFieldName,
+} from '../utils/profileNodeSchema';
 import {
   MATCHING_CARDS_ROOT,
   MATCHING_CARD_FEED_FIELD,
@@ -3262,11 +3269,12 @@ export const renameFlowCategory = async ({ ownerId, fromGroupPath, toGroupPath, 
  * Відмова в правах — не помилка анкети. `profileContacts` може бути закритий
  * для цього читача, і картка має відкритись без контактів, а не впасти.
  */
-const readProfileNodePart = async (node, id) => {
+const readProfileNodePart = async (node, id, { required = false } = {}) => {
   try {
     const snapshot = await get(ref2(database, `${node}/${id}`));
     return snapshot.exists() ? snapshot.val() : null;
   } catch (error) {
+    if (required) throw error;
     console.warn('[profileNodes] вузол не прочитано', { node, userId: id, error });
     return null;
   }
@@ -3280,6 +3288,7 @@ export const readProfileFromNodes = async (userId, options = {}) => {
     includeContacts = true,
     includeWorkflow = true,
     includeTechnical = false,
+    requireLikedAudienceAccess = false,
   } = options;
 
   // Картка читається першою — саме від неї залежить, які вузли взагалі можна
@@ -3310,8 +3319,15 @@ export const readProfileFromNodes = async (userId, options = {}) => {
     profileId: id,
     viewerId: auth.currentUser?.uid || '',
   });
-  const sharedWithViewer = !privileged && !isCardInMatchingFeed(card)
-    && isCardSharedWithLikedAudience(card) && await isViewerInLikedAudienceOf(id);
+  const limitedToLikedAudience = !privileged && isCardSharedWithLikedAudience(card);
+  const verifyAudience = limitedToLikedAudience && requireLikedAudienceAccess;
+  // Форма доповнення мусить довести доступ до цілі: проєкція картки й
+  // обернений індекс можуть лишатися доступними після зняття вподобання.
+  const verifiedDetails = verifyAudience
+    ? await readProfileNodePart(PROFILE_NODES.profileDetails, id, { required: true })
+    : null;
+  const sharedWithViewer = verifyAudience || (limitedToLikedAudience && !isCardInMatchingFeed(card)
+    && await isViewerInLikedAudienceOf(id));
   const mayReadPrivateNodes = privileged || isCardInMatchingFeed(card) || sharedWithViewer;
   // Робочі дані (`profileWorkflow`) і позначки ведення картки (`writer`,
   // `stimulationSchedule`) — службові. Правила відкривають `profileWorkflow`
@@ -3323,7 +3339,7 @@ export const readProfileFromNodes = async (userId, options = {}) => {
 
   const [details, contacts, workflow, technical] = mayReadPrivateNodes
     ? await Promise.all([
-      readProfileNodePart(PROFILE_NODES.profileDetails, id),
+      verifyAudience ? verifiedDetails : readProfileNodePart(PROFILE_NODES.profileDetails, id),
       includeContacts ? readProfileNodePart(PROFILE_NODES.profileContacts, id) : null,
       includeWorkflow && handlesCardWork ? readProfileNodePart(PROFILE_NODES.profileWorkflow, id) : null,
       includeTechnical ? readProfileNodePart(PROFILE_NODES.profileTechnical, id) : null,
@@ -3778,65 +3794,72 @@ const readProfileForSearchHit = async userId => readProfileFromNodes(userId);
  * окремий шлях (`personalDraftSearchMatches`); адмінка ж на той самий номер
  * відповідала порожнечею.
  *
- * Читається лише те, що читачеві й так відкрито правилами: спершу власна
- * чернетка (точкове читання `multiData/profileMutations/{читач}/{картка}` —
- * це піддерево відкрите самому авторові), а потім, якщо читач має право на
- * вузол цілком (адмін і службовий доступ), весь перелік. Перелік читається
- * **раз на таб** — і відмова в правах теж запамʼятовується, щоб звичайний
- * читач не платив за нього повторно на кожному влучанні.
+ * Читається власна чернетка або точкова адреса з мапи авторів. Адмін та
+ * інспектор можуть відновити відсутню адресу зі старого загального списку.
+ * У памʼяті від того списку лишаються тільки адреси, а дані й актуальний
+ * статус завжди приходять із точкового читання.
  *
  * Показане звідси несе ту саму позначку, що й власні чернетки в стрічці
  * (`__profileMutationOperation`), — за нею рядок і вирішує, що це чернетка, а
  * не анкета.
  */
-let allProfileDraftsPromise = null;
-const readAllProfileDraftsOnce = () => {
-  if (!allProfileDraftsPromise) {
-    allProfileDraftsPromise = get(ref2(database, PROFILE_DRAFTS_INDEX_NODE))
-      .then(snapshot => (snapshot.exists() ? collectDraftMutationsByCardId(snapshot.val()) : {}))
-      .catch(error => {
-        if (!isSearchIdPermissionDenied(error)) {
-          console.warn('[config] перелік чернеток не прочитано', error);
-        }
-        return {};
-      });
-  }
-  return allProfileDraftsPromise;
-};
-
-const collectDraftMutationsByCardId = (mutationsByCreator = {}) => {
-  const byCardId = {};
-  Object.values(mutationsByCreator || {}).forEach(creatorMutations => {
-    if (!creatorMutations || typeof creatorMutations !== 'object') return;
-    Object.entries(creatorMutations).forEach(([cardId, mutation]) => {
-      if (cardId && isIndexableProfileDraft(mutation)) byCardId[cardId] = mutation;
+let draftOwnerLookup = null;
+const readLegacyDraftOwners = viewerId => {
+  if (draftOwnerLookup?.viewerId === viewerId) return draftOwnerLookup.owners;
+  const owners = get(ref2(database, PROFILE_DRAFTS_INDEX_NODE))
+    .then(snapshot => collectDraftOwnersByCardId(snapshot.val()))
+    .catch(error => {
+      if (draftOwnerLookup?.owners === owners) draftOwnerLookup = null;
+      if (!isSearchIdPermissionDenied(error)) console.warn('[config] перелік чернеток не прочитано', error);
+      return {};
     });
-  });
-  return byCardId;
+  draftOwnerLookup = { viewerId, owners };
+  return owners;
 };
 
-const isIndexableProfileDraft = mutation => Boolean(
-  mutation
-  && typeof mutation === 'object'
-  && mutation.operation === 'create'
+const isActiveCreateDraft = (mutation, creatorUid, cardId) => Boolean(
+  mutation?.operation === 'create'
+  && mutation.cardId === cardId && mutation.createdBy === creatorUid
   && INDEXABLE_DRAFT_STATUSES.has(mutation.status)
-  && mutation.data
-  && typeof mutation.data === 'object',
+  && mutation.data && typeof mutation.data === 'object' && !Array.isArray(mutation.data),
 );
+
+const collectDraftOwnersByCardId = (mutationsByCreator = {}) => {
+  const owners = Object.create(null);
+  for (const [creatorUid, mutations] of Object.entries(mutationsByCreator || {})) {
+    for (const [cardId, mutation] of Object.entries(mutations || {})) {
+      if (isActiveCreateDraft(mutation, creatorUid, cardId)) owners[cardId] = creatorUid;
+    }
+  }
+  return owners;
+};
 
 // Розгорнута чернетка несе з собою адресу свого джерела: хто автор
 // (`multiData/profileMutations/{автор}/{картка}`) і яка ревізія прочитана.
 // Без них екран, що отримав чернетку з видачі, не мав як ні перечитати її, ні
 // записати назад — і писав у вузли готової анкети, яких у чернетки немає
 // (див. `utils/profileRecordSource.js`).
-const expandProfileDraft = (cardId, mutation) => ({
-  ...mutation.data,
-  userId: cardId,
-  __profileMutationOperation: 'create',
-  __profileMutationStatus: mutation.status,
-  __profileMutationCreatedBy: mutation.createdBy || '',
-  __profileMutationRevision: Number(mutation.revision) || 0,
-});
+const privateDraftPreviewFields = new Set([
+  ...ACCESS_CONTROL_FIELDS, ...OWNER_MULTI_DATA_FIELD_NAMES, ...PROFILE_TECHNICAL_FIELDS,
+  ...PROFILE_WORKFLOW_FIELDS, ...SECRET_FIELDS, 'myComment',
+]);
+
+const expandProfileDraft = (cardId, mutation, viewerId) => {
+  const privileged = viewerId === mutation.createdBy || isAdminUid(viewerId);
+  const data = Object.fromEntries(Object.entries(mutation.data).filter(([key]) => (
+    !key.startsWith('__') && (privileged || !privateDraftPreviewFields.has(resolveCanonicalFieldName(key)))
+  )));
+  return {
+    ...(privileged ? data : stripPrivilegedProfileFields(data, viewerId)),
+    userId: cardId,
+    __profileMutationOperation: 'create',
+    __profileMutationStatus: mutation.status,
+    __profileMutationCreatedBy: mutation.createdBy,
+    __profileMutationRevision: Number(mutation.revision) || 0,
+    ...(mutation.proposalId ? { __profileMutationProposalId: mutation.proposalId } : {}),
+    ...(mutation.projectionOnly ? { __profileDraftProjectionOnly: true } : {}),
+  };
+};
 
 /**
  * Чужа чернетка читається точково — через «хто її завів».
@@ -3849,11 +3872,11 @@ const expandProfileDraft = (cardId, mutation) => ({
  * номер тримає заявка на унікальність. Пошук казав «такої немає» рівно там, де
  * вона є.
  *
- * Тепер автора називає `multiData/profileMutationOwners/{картка}` (ключ
- * відкритий кожному авторизованому, перелік — ні), і читання коштує два
- * точкові запити замість вузла на всю базу. Вузол цілком лишився **запасним
- * шляхом**: чернетки, заведені до появи цієї мапи, автора в ній ще не мають, і
- * службовий читач мусить знаходити їх як і раніше.
+ * Для доступної чернетки автора називає `multiData/profileMutationOwners/{картка}`.
+ * Читання коштує два точкові запити замість вузла на всю базу.
+ * Для адміна й інспектора старий
+ * вузол лишився запасним джерелом адреси до появи мапи авторів. Після цього
+ * сам запис однаково читається точково.
  */
 const readProfileDraftOwnerId = async cardId => {
   try {
@@ -3868,11 +3891,13 @@ const readProfileDraftOwnerId = async cardId => {
   }
 };
 
-const readProfileDraftAt = async (creatorUid, cardId) => {
+const readProfileDraftAt = async (creatorUid, cardId, viewerId) => {
   try {
     const snapshot = await get(ref2(database, `${PROFILE_DRAFTS_INDEX_NODE}/${creatorUid}/${cardId}`));
-    const mutation = snapshot.exists() ? snapshot.val() : null;
-    return isIndexableProfileDraft(mutation) ? mutation : null;
+    const mutation = snapshot.val();
+    if (auth.currentUser?.uid !== viewerId || !isActiveCreateDraft(mutation, creatorUid, cardId)) return null;
+    const mayReadPrivate = creatorUid === viewerId || isAdminUid(viewerId);
+    return mutation.status !== 'private' || mayReadPrivate ? mutation : null;
   } catch (error) {
     if (!isSearchIdPermissionDenied(error)) {
       console.warn('[config] чернетку не прочитано', { cardId, creatorUid, error });
@@ -3885,36 +3910,76 @@ const readProfileDraftAt = async (creatorUid, cardId) => {
 // за старим номером, але показувати нікому, крім адміна, їй нічого: авторка
 // сказала, що тут нікого немає. Адмін бачить її, щоб читати історію правок.
 const showProfileDraftHit = async (cardId, mutation, viewerId) => {
-  if (!isAdminUid(viewerId) && !hasFilledProfileDraftData(mutation?.data)) return null;
-
-  const draft = expandProfileDraft(cardId, mutation);
+  if (auth.currentUser?.uid !== viewerId) return null;
+  const draft = expandProfileDraft(cardId, mutation, viewerId);
+  if (!isAdminUid(viewerId) && !hasFilledProfileDraftData(draft)) return null;
   const [getInTouchMark, writerMark, stimulationScheduleMark] = await Promise.all([
     readOwnerValueForProfile(OWNER_GET_IN_TOUCH_PATH, viewerId, cardId, { hasLegacyGroups: ownerGetInTouchHasLegacyGroups }),
     readOwnerValueForProfile(OWNER_WRITER_PATH, viewerId, cardId),
     readOwnerValueForProfile(OWNER_STIMULATION_SCHEDULE_PATH, viewerId, cardId),
   ]);
+  if (auth.currentUser?.uid !== viewerId) return null;
   if (getInTouchMark.found) draft.getInTouch = getInTouchMark.value;
   if (writerMark.found) draft.writer = writerMark.value;
   if (stimulationScheduleMark.found) draft.stimulationSchedule = stimulationScheduleMark.value;
   return draft;
 };
 
-const readProfileDraftForSearchHit = async cardId => {
-  const viewerId = String(auth.currentUser?.uid || '').trim();
-  if (!viewerId) return null;
+/**
+ * Чужа чернетка для стороннього читача — її картка, а не запис.
+ *
+ * Повний запис чернетки (з контактами) читають автор, адміни й інспектор.
+ * Решта бачить картку (`utils/profileDraftCard`): ту саму проєкцію, що й у
+ * рядка стрічки, за будь-якого стану чернетки — і на розгляді, і повернутої
+ * автору. Система не чекає адміна: знайдене видно одразу, але обмежено.
+ */
+const readProfileDraftCardAt = async (cardId, viewerId) => {
+  if (!usesUnifiedProposalStorage) return null;
+  try {
+    const snapshot = await get(ref2(database, getProfileDraftCardPath(cardId)));
+    if (auth.currentUser?.uid !== viewerId) return null;
+    return profileDraftCardToMutation(cardId, snapshot.val());
+  } catch (error) {
+    if (!isSearchIdPermissionDenied(error)) {
+      console.warn('[config] картку чернетки не прочитано', { cardId, error });
+    }
+    return null;
+  }
+};
 
-  const own = await readProfileDraftAt(viewerId, cardId);
-  if (own) return showProfileDraftHit(cardId, own, viewerId);
+const findProfileDraft = async (cardId, viewerId) => {
+  const own = await readProfileDraftAt(viewerId, cardId, viewerId);
+  if (own) return own;
+  if (usesUnifiedProposalStorage && !isAdminUid(viewerId)) return readProfileDraftCardAt(cardId, viewerId);
 
   const ownerId = await readProfileDraftOwnerId(cardId);
   if (ownerId && ownerId !== viewerId) {
-    const foreign = await readProfileDraftAt(ownerId, cardId);
-    if (foreign) return showProfileDraftHit(cardId, foreign, viewerId);
+    if (auth.currentUser?.uid !== viewerId) return null;
+    const foreign = await readProfileDraftAt(ownerId, cardId, viewerId);
+    if (foreign) return foreign;
   }
 
-  const all = await readAllProfileDraftsOnce();
-  const mutation = all[cardId];
-  return mutation ? showProfileDraftHit(cardId, mutation, viewerId) : null;
+  if (!isAdminUid(viewerId) || auth.currentUser?.uid !== viewerId) return null;
+  const owners = await readLegacyDraftOwners(viewerId);
+  const legacyOwner = owners[cardId];
+  if (!legacyOwner || legacyOwner === ownerId || legacyOwner === viewerId || auth.currentUser?.uid !== viewerId) return null;
+  return readProfileDraftAt(legacyOwner, cardId, viewerId);
+};
+
+const readProfileDraftForSearchHit = cardId => fetchProfileDraftById(cardId);
+
+export const fetchProfileDraftMutationById = async (cardId, { creatorUid = '' } = {}) => {
+  const id = String(cardId || '').trim();
+  const viewerId = auth.currentUser?.uid;
+  if (!id || !viewerId) return null;
+  const creator = String(creatorUid || '').trim();
+  const mutation = creator
+    ? (await readProfileDraftAt(creator, id, viewerId)
+      || (creator !== viewerId && !isAdminUid(viewerId) ? await readProfileDraftCardAt(id, viewerId) : null))
+    : await findProfileDraft(id, viewerId);
+  if (auth.currentUser?.uid !== viewerId || !mutation) return null;
+  if (!isAdminUid(viewerId) && mutation.createdBy !== viewerId && !hasFilledProfileDraftData(mutation.data)) return null;
+  return mutation;
 };
 
 /**
@@ -3923,17 +3988,12 @@ const readProfileDraftForSearchHit = async cardId => {
  * чернетку), це один точковий запит саме за її адресою; інакше — шлях через
  * мапу авторів, як у пошуку.
  */
-export const fetchProfileDraftById = async (cardId, { creatorUid = '' } = {}) => {
+export const fetchProfileDraftById = async (cardId, options) => {
   const id = String(cardId || '').trim();
-  if (!id) return null;
-  const viewerId = String(auth.currentUser?.uid || '').trim();
+  const viewerId = auth.currentUser?.uid;
   if (!viewerId) return null;
-  const creator = String(creatorUid || '').trim();
-  if (creator) {
-    const mutation = await readProfileDraftAt(creator, id);
-    return mutation ? showProfileDraftHit(id, mutation, viewerId) : null;
-  }
-  return readProfileDraftForSearchHit(id);
+  const mutation = await fetchProfileDraftMutationById(id, options);
+  return mutation ? showProfileDraftHit(id, mutation, viewerId) : null;
 };
 
 const addSearchHit = async (userId, users) => {
@@ -4439,8 +4499,10 @@ export const readSharedMatchingCard = async (cardId, { keepHidden = false } = {}
 // сховані анкети, і пошук йому їх не замовчує (`orderMatchingSearchResults`
 // ставить їх останніми). Решті читачів сховане не показується ніде.
 export const searchUsersOnly = async (searchedValue, options = {}) => {
+  const viewerId = auth.currentUser?.uid;
   const result = await searchUsersOnlyUnfiltered(searchedValue, options);
-  return options?.keepHidden ? result : filterFeedDeniedSearchResult(result);
+  const visible = options?.keepHidden && isAdminUid(viewerId) ? result : await filterFeedDeniedSearchResult(result);
+  return auth.currentUser?.uid === viewerId ? visible : {};
 };
 
 const searchUsersOnlyUnfiltered = async (searchedValue, options = {}) => {
@@ -5589,7 +5651,14 @@ const invalidateOwnerValueMap = (path, ownerId) => {
  * Один запис в одну адресу: значення лежить значенням, тож зміна позначки —
  * це запис, а не переїзд між ключами. Зняття — `null` у тій самій адресі.
  */
-const setOwnerValue = async (path, ownerId, profileId, value, { stringOnly = false } = {}) => {
+// Позначка власника (`writer`, `getInTouch`, графік) теж міняє те, що віддає
+// пошук за контактом, — памʼять такого пошуку (`utils/liveSearchMemo`)
+// скидається й на неї, зокрема на перенесення з таблиці порівняння.
+const setOwnerValue = async (path, ownerId, profileId, value, options = {}) => (
+  invalidatingLiveSearchMemo(writeOwnerValue)(path, ownerId, profileId, value, options)
+);
+
+const writeOwnerValue = async (path, ownerId, profileId, value, { stringOnly = false } = {}) => {
   const owner = String(ownerId || '').trim();
   const id = String(profileId || '').trim();
   if (!owner || !id) return false;
@@ -6080,7 +6149,7 @@ export const updateProfileRole = async (userId, nextRole) => {
   });
 };
 
-export const updateDataInRealtimeDB = async (userId, uploadedInfo, condition, { revisionNeutral = false } = {}) => {
+export const updateDataInRealtimeDB = invalidatingLiveSearchMemo(async (userId, uploadedInfo, condition, { revisionNeutral = false } = {}) => {
   try {
     // Права (`multiDataSourceUserIds`, `screenAccess`) видають лише адміни, і
     // правила бази відкидають їх від будь-кого іншого — разом з усім вузлом.
@@ -6103,7 +6172,7 @@ export const updateDataInRealtimeDB = async (userId, uploadedInfo, condition, { 
     );
     throw error;
   }
-};
+});
 
 /**
  * Зберегти анкету, яка живе тільки в нових вузлах.
@@ -6113,7 +6182,7 @@ export const updateDataInRealtimeDB = async (userId, uploadedInfo, condition, { 
  * тож і дзеркалити нема куди. Натомість цей писач сам тримає в актуальному
  * стані `searchId`: анкету, заведену у вебі, шукають саме за контактами.
  */
-export const updateProfileNodesInRTDB = async (userId, uploadedInfo, condition, skipIndexing = false) => {
+export const updateProfileNodesInRTDB = invalidatingLiveSearchMemo(async (userId, uploadedInfo, condition, skipIndexing = false) => {
   try {
     uploadedInfo = sanitizeUploadedInfoPhones(uploadedInfo);
     // Попередній стан потрібен лише для звірки пошукових індексів. Коли анкету
@@ -6202,7 +6271,7 @@ export const updateProfileNodesInRTDB = async (userId, uploadedInfo, condition, 
     console.error('Сталася помилка під час збереження даних в Realtime Database3:', error);
     throw error;
   }
-};
+});
 // export const auth = getAuth(app);
 
 export const deletePhotos = async (userId, photoUrls = []) => {
@@ -6544,7 +6613,9 @@ const readPhotosFromProfileNode = async userId => {
     const snapshot = await get(ref2(database, `${PROFILE_NODES.profileDetails}/${userId}/photos`));
     return snapshot.exists() ? normalizePhotoValues(snapshot.val()) : null;
   } catch (error) {
-    console.error('Error loading user photos from profileDetails:', error);
+    // Відмова правил — звичайна відповідь для чернетки й схованої анкети:
+    // `profileDetails` під ними закритий, фото там немає й бути не може.
+    if (!isSearchIdPermissionDenied(error)) console.error('Error loading user photos from profileDetails:', error);
     return null;
   }
 };
@@ -6757,6 +6828,7 @@ export const syncMatchingCardIndex = async (userId, nextData = {}, options = {})
 
   try {
     const existing = options.existingCard !== undefined ? options.existingCard : await readMatchingCardRaw(id);
+    if (options.onlyIfMissing && existing) return existing;
     const knownAvatar = typeof options.avatar === 'string'
       ? options.avatar
       : await resolveMatchingCardAvatar(id, nextData, { includeStorage: options.includeStorageAvatar !== false });
@@ -6835,6 +6907,15 @@ export const syncMatchingCardIndex = async (userId, nextData = {}, options = {})
     // відкидали картку з ними цілком. З 09.11 правила викочує CI разом з
     // кодом, тож відмова — справжня помилка, і картку без полів, які людина
     // щойно заповнила, тихо не пишемо: її ловить `catch` нижче.
+    if (options.onlyIfMissing) {
+      const insertion = await runTransaction(
+        buildMatchingCardRef(id),
+        current => (current ? undefined : projectionPatch),
+        { applyLocally: false },
+      );
+      return insertion.committed ? projection : insertion.snapshot.val();
+    }
+
     await update(buildMatchingCardRef(id), projectionPatch);
     await restoreProgramsVersion();
     return projection;
@@ -6954,7 +7035,7 @@ const ORPHAN_COMMENT_LIVENESS_PATHS = [
   PROFILE_NODES.profileContacts,
   PROFILE_NODES.profileWorkflow,
   PROFILE_NODES.profileTechnical,
-  'multiData/profileMutationOwners',
+  PROFILE_MUTATION_OWNERS_NODE,
 ];
 
 const normalizeOrphanCommentText = text => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -7865,12 +7946,7 @@ export const reportSearchIdIndexFailure = ({ searchIdKey, action, error }) => {
 };
 
 // Функція для оновлення або видалення пар у searchId
-export const updateSearchId = async (searchKey, searchValue, userId, action) => {
-  if (isDev) {
-    console.log('searchKey!!!!!!!!! :>> ', searchKey);
-    console.log('searchValue!!!!!!!!! :>> ', searchValue);
-    console.log('action!!!!!!!!!!! :>> ', action);
-  }
+export const updateSearchId = invalidatingLiveSearchMemo(async (searchKey, searchValue, userId, action, { verify = false, throwOnError = false } = {}) => {
   // Ключ потрібен і в `catch`: без нього тост каже «щось не записалось», а це
   // та сама мовчанка, тільки гучніша.
   let failedSearchIdKey = '';
@@ -7901,52 +7977,40 @@ export const updateSearchId = async (searchKey, searchValue, userId, action) => 
     failedSearchIdKey = `${valueKey}/${searchKey}`;
     if (isDev) console.log('searchIdPath in updateSearchId :>> ', searchIdPath);
 
-    if (action === 'add') {
-      if (confirmedSearchIdEntries.has(entryToken)) return;
+    if (action !== 'add' && action !== 'remove') {
+      console.error('Unknown action provided:', action);
+      return;
+    }
+    if (action === 'add' && !verify && confirmedSearchIdEntries.has(entryToken)) return;
+    confirmedSearchIdEntries.delete(entryToken);
 
-      const searchIdSnapshot = await get(searchIdRef);
-      const existingValue = searchIdSnapshot.exists() ? searchIdSnapshot.val() : null;
-      const updatedValue = appendSearchIdEntryId(existingValue, userId);
-
-      if (JSON.stringify(updatedValue) !== JSON.stringify(existingValue)) {
-        await update(ref2(database, `${SEARCH_ID_ROOT}/${valueKey}`), { [searchKey]: updatedValue });
-        if (isDev) console.log(`Записано ${searchIdPath} :>> `, updatedValue);
-      } else if (isDev) {
-        console.log(`Ключ уже містить userId: ${searchIdPath}`);
-      }
-
-      // Позначка ставиться лише тут — після того, як запис у базі відбувся або
-      // виявився вже наявним. Виняток вище (`catch`) сюди не доходить, тож
-      // ключ, який не записався, наступне збереження спробує знову.
-      rememberConfirmedSearchIdEntry(entryToken);
-    } else if (action === 'remove') {
-      confirmedSearchIdEntries.delete(entryToken);
-
-      const searchIdSnapshot = await get(searchIdRef);
-      if (!searchIdSnapshot.exists()) {
-        if (isDev) console.log(`Ключ не знайдено для видалення: ${searchIdPath}`);
+    // Автор може знову запропонувати значення після рішення адміністратора
+    // в іншій вкладці. Для цього запису підтвердження вкладки вже недостатньо.
+    if (verify || action === 'remove') {
+      const snapshot = await get(searchIdRef);
+      const present = readSearchIdEntryIds(snapshot.val()).includes(userId);
+      if (action === 'remove' && !present) return;
+      if (action === 'add' && present) {
+        rememberConfirmedSearchIdEntry(entryToken);
         return;
       }
-
-      const updatedValue = removeSearchIdEntryId(searchIdSnapshot.val(), userId);
-
-      if (updatedValue === null) {
-        // Порожнє поле знімається цілком; коли полів більше не лишилось, база
-        // прибирає й сам ключ значення.
-        await remove(searchIdRef);
-        if (isDev) console.log(`Видалено ${searchIdPath}`);
-      } else {
-        await update(ref2(database, `${SEARCH_ID_ROOT}/${valueKey}`), { [searchKey]: updatedValue });
-        if (isDev) console.log(`Оновлено ${searchIdPath} :>> `, updatedValue);
-      }
-    } else {
-      console.error('Unknown action provided:', action);
     }
+
+    // Спільне значення може одночасно змінювати й інша анкета. Транзакція
+    // повторює дію з поточним списком, зберігаючи решту ID.
+    await runTransaction(searchIdRef, current => {
+      const present = readSearchIdEntryIds(current).includes(userId);
+      if (action === 'add') return present ? undefined : appendSearchIdEntryId(current, userId);
+      if (current == null) return null; // SDK може спочатку викликати нас без кешу.
+      return present ? removeSearchIdEntryId(current, userId) : undefined;
+    }, { applyLocally: false });
+    if (action === 'add') rememberConfirmedSearchIdEntry(entryToken);
   } catch (error) {
     console.error('Error in updateSearchId:', error);
     reportSearchIdIndexFailure({ searchIdKey: failedSearchIdKey, action, error });
+    if (throwOnError) throw error;
   }
-};
+});
 
 const extractIndexableFieldValues = rawValue => {
   if (rawValue === undefined || rawValue === null) return [];
@@ -11050,7 +11114,7 @@ export const createSearchIds = async onProgress => {
 };
 
 // Функція для видалення пар у searchId
-export const removeSearchId = async userId => {
+export const removeSearchId = invalidatingLiveSearchMemo(async userId => {
   const db = getDatabase();
 
   // Отримуємо всі пари в searchId
@@ -11084,10 +11148,10 @@ export const removeSearchId = async userId => {
       console.log(`Знято з searchId записів: ${Object.keys(updates).length}`);
     }
   }
-};
+});
 
 // Функція для видалення пар у searchId
-export const removeSpecificSearchId = async (userId, searchedValue) => {
+export const removeSpecificSearchId = invalidatingLiveSearchMemo(async (userId, searchedValue) => {
   const db = getDatabase();
 
   const [searchKey, searchValue] = Object.entries(searchedValue)[0];
@@ -11110,7 +11174,7 @@ export const removeSpecificSearchId = async (userId, searchedValue) => {
       console.log(`Видалено пару в searchId: ${key}`);
     }
   }
-};
+});
 
 // Фільтр за роллю користувача
 const filterByUserRole = value => {
@@ -11850,7 +11914,7 @@ const removePublicCommentsOfDeletedCard = async userId => {
   }
 };
 
-export const removeCardAndSearchId = async (userId, { notify = true } = {}) => {
+export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, { purgeProposals = false, notify = true, strict = false } = {}) => {
   const db = getDatabase();
 
   try {
@@ -11920,6 +11984,10 @@ export const removeCardAndSearchId = async (userId, { notify = true } = {}) => {
     if (failedPaths.length) {
       throw new Error(`Не вдалося видалити вузли анкети: ${failedPaths.join(', ')}`);
     }
+    if (purgeProposals) {
+      const { purgeCardOverlays } = await import('../utils/multiAccountEdits');
+      await purgeCardOverlays(userId, { throwOnError: true, removeSearchAliases: true });
+    }
     console.log(`Картка користувача та її профільні вузли видалені: ${userId}`);
 
     // Відгуки йдуть разом з карткою: інакше вони лишаються сиротами під id,
@@ -11957,9 +12025,9 @@ export const removeCardAndSearchId = async (userId, { notify = true } = {}) => {
     }
   } catch (error) {
     console.error(`Помилка під час видалення searchId для userId: ${userId}`, error);
-    throw error;
+    if (purgeProposals || strict) throw error;
   }
-};
+});
 /**
  * Усі анкети одним читанням — з вузлів, а не з legacy-колекції.
  *

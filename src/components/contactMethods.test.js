@@ -1,11 +1,21 @@
 import {
   CONTACT_FIELDS,
   CONTACT_LINK_BUILDERS,
+  isSafeContactHref,
   getAvailableContactFields,
   getContactEntries,
 } from './contactMethods';
 
 describe('contactMethods', () => {
+  it('builds a Telegram app link from an id<number> label, not a phone link', () => {
+    expect(CONTACT_LINK_BUILDERS.telegram('id928529981')).toBe('tg://user?id=928529981');
+    expect(getContactEntries({ telegram: 'id928529981' }))
+      .toEqual([expect.objectContaining({ key: 'telegram', href: 'tg://user?id=928529981' })]);
+    // Мітка першою версією, нік останньою: показується нік.
+    expect(getContactEntries({ telegram: ['id928529981', 'Anna_FlyArt'] }))
+      .toEqual([expect.objectContaining({ value: 'Anna_FlyArt', href: 'https://t.me/Anna_FlyArt' })]);
+  });
+
   it('filters internal УК СМ telegram values', () => {
     expect(getContactEntries({ telegram: ['УК СМ internal', '@public'] }))
       .toEqual(expect.arrayContaining([expect.objectContaining({ key: 'telegram', value: '@public' })]));
@@ -81,4 +91,35 @@ describe('contactMethods', () => {
 it('builds a Telegram deep link from a phone with a leading plus', () => {
   expect(CONTACT_LINK_BUILDERS.telegramFromPhone('380 50 111 22 33')).toBe('https://t.me/+380501112233');
   expect(CONTACT_LINK_BUILDERS.telegramFromPhone('+380501112233')).toBe('https://t.me/+380501112233');
+});
+
+/* eslint-disable no-script-url */
+describe('безпечні схеми посилань контактів', () => {
+  it('javascript: і data: не стають посиланням', () => {
+    expect(CONTACT_LINK_BUILDERS.otherLink('javascript:alert(1)')).toBe('');
+    expect(CONTACT_LINK_BUILDERS.telegram('data:text/html,<b>x</b>')).toBe('');
+    expect(isSafeContactHref('JavaScript:alert(1)')).toBe(false);
+  });
+
+  it('звичайні контакти лишаються посиланнями', () => {
+    expect(CONTACT_LINK_BUILDERS.telegram('id5103869132')).toBe('tg://user?id=5103869132');
+    expect(CONTACT_LINK_BUILDERS.otherLink('https://example.com')).toBe('https://example.com');
+    expect(CONTACT_LINK_BUILDERS.phone('+380 67 000')).toMatch(/^tel:/);
+  });
+});
+/* eslint-enable no-script-url */
+
+describe('Telegram ID на Android', () => {
+  const originalUserAgent = navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: originalUserAgent, configurable: true });
+  });
+
+  it('веде на openmessage, бо Android не знає tg://user?id=', () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
+      configurable: true,
+    });
+    expect(CONTACT_LINK_BUILDERS.telegram('id5103869132')).toBe('tg://openmessage?user_id=5103869132');
+  });
 });

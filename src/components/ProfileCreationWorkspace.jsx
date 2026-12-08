@@ -18,6 +18,8 @@ import {
   fetchDislikeUsers,
   fetchFavoriteUsers,
   fetchPublicProfileComments,
+  fetchProfileDraftById,
+  fetchProfileDraftMutationById,
   fetchUserById,
   fetchUserComments,
   fetchUsersByIds,
@@ -34,6 +36,7 @@ import { resolveMyProfileFieldText, resolveMyProfileSectionTitle } from '../util
 import SearchBar, { detectSearchParams } from './SearchBar';
 import { getCurrentValue, hasCurrentValue } from './getCurrentValue';
 import { hasFilledProfileDraftData } from '../utils/profileDraftContent';
+import { usesUnifiedProposalStorage } from '../utils/profileProposalStoragePaths';
 import { CONTACT_FIELDS, isHiddenTelegramValue } from './contactMethods';
 import { listProfileRoles } from '../utils/matchingPeerVisibility';
 import { fieldAcceptsMultipleValues } from 'utils/profileFieldRows';
@@ -52,6 +55,7 @@ import { NOTE_TEXT_LINE_HEIGHT, NOTE_TEXT_SIZE } from './noteTypography';
 import { useAutoResize } from '../hooks/useAutoResize';
 import { profileUiText } from 'utils/profileTexts';
 import { useAppSettings } from '../hooks/useAppSettings';
+import { useProfileProposalEditor } from '../hooks/useProfileProposalEditor';
 import { uiText } from 'utils/uiTranslations';
 import { formatDateTime } from 'utils/formatDateTime';
 import { FieldComment } from './smallCard/FieldComment';
@@ -69,33 +73,21 @@ import { PROFILE_ROLE_OPTIONS } from 'utils/profileRoleOptions';
 import { getProfileAge, getProfileLocation, getProfilePhotos, getProfileRole, getRoleCode, getRoleLabel } from './profileLayoutConfig';
 import { normalizeProfileFieldInput } from '../utils/profileNormalization';
 import { stripSectionEmoji } from '../utils/sectionTitle';
-import {
-  buildCardFormTarget,
-  readCardFormPending,
-  rememberCardFormPending,
-  settleCardFormPending,
-} from '../utils/cardFormPendingEdits';
+import { buildCardFormTarget, readCardFormPending } from '../utils/cardFormPendingEdits';
 import {
   applyOverlayToCard,
   applyOverlaysToCard,
-  getStackedCardViews,
-  buildOverlayFromDraft,
   getOverlayHistoryForCard,
   getOverlaysForCard,
   purgeOverlayHistoryEntries,
   clearCardOverlays,
-  saveOverlayForUserCard,
-  settleOverlayFieldValue,
 } from 'utils/multiAccountEdits';
 import {
   buildFieldVersionHistory,
   buildPendingFieldEdits,
   dropVersionsPresentIn,
-  splitOverlayChangeValue,
-  withEditedValue,
 } from 'utils/draftFieldEdits';
 import {
-  acceptCreateProfileMutation,
   deleteCreateProfileMutation,
   getEffectiveProfile,
   loadAllCreateProfileMutations,
@@ -104,8 +96,9 @@ import {
   purgeProfileMutationHistoryValue,
   loadSharedProfileMutations,
   reserveProfileCardId,
-  saveCreateProfileMutation,
 } from 'utils/profileMutations';
+import { profileProposalService } from 'utils/profileProposalRepository';
+import { asProfileMutation, createEditorSnapshot, proposalEditorKey } from 'utils/profileProposalEditor';
 
 // Чернетку й доповнення заповнює не та людина, про яку картка, а підписи
 // «Мого профілю» звертаються до власника: «Про вас», «Як до вас
@@ -356,7 +349,7 @@ const NoteFieldShell = styled.div`
  * Картки ще немає, тож і підписаних відгуків під нею бути не може: відгук тут
  * — це поле анкети `publicComment`, і хрестик знімає саме його.
  */
-const PlainNoteField = ({ value, placeholder, onChange, onBlur, onClear, clearLabel }) => {
+const PlainNoteField = ({ value, placeholder, readOnly, onChange, onBlur, onClear, clearLabel }) => {
   const ref = useRef(null);
   const autoResize = useAutoResize(ref, value);
   return <NoteFieldRow>
@@ -365,13 +358,14 @@ const PlainNoteField = ({ value, placeholder, onChange, onBlur, onClear, clearLa
       rows={1}
       value={value}
       placeholder={placeholder}
-      onChange={event => {
+      readOnly={readOnly}
+      onChange={readOnly ? undefined : event => {
         onChange(event.target.value);
         autoResize(event.target);
       }}
-      onBlur={onBlur}
+      onBlur={readOnly ? undefined : onBlur}
     />
-    {value && <NoteClearButton type="button" aria-label={clearLabel} title={clearLabel} onMouseDown={event => event.preventDefault()} onClick={onClear}>×</NoteClearButton>}
+    {!readOnly && value && <NoteClearButton type="button" aria-label={clearLabel} title={clearLabel} onMouseDown={event => event.preventDefault()} onClick={onClear}>×</NoteClearButton>}
   </NoteFieldRow>;
 };
 const ReviewCard = styled(Card)`background:color-mix(in srgb, var(--km-accent-mid) 8%, var(--km-card));`;
@@ -446,6 +440,29 @@ const AutosaveLine = styled.p`
   font-size: 12px;
   color: ${({ $error }) => ($error ? 'var(--km-danger, #b42318)' : 'var(--km-muted, #6b655e)')};
 `;
+
+const describeAutosave = (autosave, { deviceOnline, showingExistingCard, language }) => {
+  switch (autosave.state) {
+  case 'conflict':
+    return uiText('Профіль уже змінено. Правки збережено на цьому пристрої.', language);
+  case 'saving':
+    return uiText(deviceOnline ? 'Зберігаємо…' : 'Немає звʼязку — збережемо, щойно він зʼявиться', language);
+  case 'modified':
+    return uiText('Є незбережені правки. Вийдіть із поля, щоб зберегти.', language);
+  case 'error':
+    return uiText('Останню зміну не збережено — див. повідомлення вище', language);
+  case 'saved': {
+    const date = new Date(autosave.at);
+    const time = [date.getHours(), date.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');
+    return uiText('Збережено о {time}', language, { time });
+  }
+  default:
+    return uiText(showingExistingCard
+      ? 'Дані анкети й ваші правки. Зміни анкети потребують розгляду.'
+      : 'Зберігається саме, щойно ви виходите з поля', language);
+  }
+};
+
 const DraftPreview = styled(MatchingThemeScope)`
   max-width:460px; margin:0 auto 16px; border-radius:18px;
 `;
@@ -475,11 +492,11 @@ const PendingFieldEdit = ({ row, label, authorName, disabled, onSave, onDelete, 
         <EditValueInput
           value={value}
           $kind={row.kind}
-          readOnly={isRemoval}
+          readOnly={disabled || isRemoval}
           aria-label={uiText('{label}: запропоноване значення', language, { label })}
-          onChange={event => setValue(event.target.value)}
+          onChange={disabled || isRemoval ? undefined : event => setValue(event.target.value)}
           onKeyDown={event => {
-            if (event.key !== 'Enter') return;
+            if (disabled || event.key !== 'Enter') return;
             event.preventDefault();
             onSave(value);
           }}
@@ -525,10 +542,11 @@ export const HistoricalFieldEdit = ({ row, label, authorName, disabled, onRestor
         <EditValueInput
           value={value}
           $kind={currentKind}
+          readOnly={disabled}
           aria-label={uiText('{label}: значення з історії', language, { label })}
-          onChange={event => setValue(event.target.value)}
+          onChange={disabled ? undefined : event => setValue(event.target.value)}
           onKeyDown={event => {
-            if (event.key !== 'Enter') return;
+            if (disabled || event.key !== 'Enter') return;
             event.preventDefault();
             onRestore(value);
           }}
@@ -923,15 +941,9 @@ export const ProfileCreationWorkspace = () => {
   const [showDraftHistory, setShowDraftHistory] = useState(false);
   const [overlayTarget, setOverlayTarget] = useState(null);
   const [saving, setSaving] = useState(false);
-  // Стан автозбереження для рядка під шапкою. Форма зберігає кожне поле на
-  // blur, але мовчки: кнопки «Зберегти» немає, і людина, яка набрала анкету,
-  // не знала, чи щось лягло в базу.
-  const [autosave, setAutosave] = useState({ state: 'idle', at: 0 });
-  // Ціль, яку форма щойно відкрила (`buildCardFormTarget`): ефект відновлення
-  // незбереженого чекає на неї, а не на будь-яке оновлення форми.
-  const [formLoadedTarget, setFormLoadedTarget] = useState('');
   const deviceOnline = useSyncExternalStore(subscribeOnlineStatus, readOnlineStatus, () => true);
   const [overlayLoading, setOverlayLoading] = useState(false);
+  const [editorUnavailable, setEditorUnavailable] = useState(false);
   const [search, setSearch] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchExecuted, setSearchExecuted] = useState(false);
@@ -961,18 +973,30 @@ export const ProfileCreationWorkspace = () => {
   // немає» виглядали б однаково — порожньою доріжкою під полем запису.
   const [publicCommentsState, setPublicCommentsState] = useState({ loading: false, loaded: false });
   const draftRef = useRef(draft);
-  const persistedDraftRef = useRef(draft);
+  const activeMutationRef = useRef(activeMutation);
   // The draft as its author stored it, before anybody's overlay is replayed
   // onto it. Own/admin saves are written against this, never against the
   // stacked view, so another editor's pending value is never silently
   // promoted into the draft itself.
   const draftBaseRef = useRef(null);
-  // What the editor is currently looking at: draftBase + every overlay, in
-  // save order. A shared-draft save is diffed against this (minus the
-  // editor's own overlay) to work out what *they* changed.
-  const stackedDraftRef = useRef(null);
-  const draftOverlaysRef = useRef({});
   const accessRef = useRef(null);
+  const {
+    editorRef: proposalEditorRef, beginEditor, endEditor, markLoaded, autosave, persistDraft, rememberTyping,
+  } = useProfileProposalEditor({
+    uid,
+    onRestore(restored) {
+      draftRef.current = restored;
+      setDraft(restored);
+    },
+    onCreateSaved(saved) {
+      const mutation = asProfileMutation(saved);
+      activeMutationRef.current = mutation;
+      draftBaseRef.current = saved.data;
+      setActiveMutation(mutation);
+    },
+    onSaved: saved => reportDuplicateConflicts(saved?.duplicateConflicts),
+    onError: error => reportSaveError(error, describeSaveError(error)),
+  });
 
   const sortByRecency = items => (
     [...items].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
@@ -997,7 +1021,10 @@ export const ProfileCreationWorkspace = () => {
     // have to allow; until they do, a denial must leave the user's own
     // workspace fully usable instead of blanking the page.
     try {
-      setSharedMutations(sortByRecency(await loadSharedProfileMutations(userId)));
+      // Перелік чужих чернеток читають лише службові ролі. Звичайний читач
+      // знаходить чужу чернетку пошуком і відкриває її картку точково, тож
+      // запит, що щоразу закінчувався відмовою, тут не потрібен.
+      setSharedMutations(usesUnifiedProposalStorage ? [] : sortByRecency(await loadSharedProfileMutations(userId)));
     } catch (error) {
       console.warn('[ProfileCreationWorkspace] shared drafts unavailable', error);
       setSharedMutations([]);
@@ -1006,8 +1033,6 @@ export const ProfileCreationWorkspace = () => {
 
   const resetDraftOverlayState = useCallback(nextBase => {
     draftBaseRef.current = nextBase || null;
-    stackedDraftRef.current = nextBase || null;
-    draftOverlaysRef.current = {};
     setDraftOverlays({});
     setDraftHistory([]);
     setShowDraftHistory(false);
@@ -1019,6 +1044,7 @@ export const ProfileCreationWorkspace = () => {
   // on screen are always the draft's latest state, whoever last touched them.
   const refreshDraftOverlays = useCallback(async () => {
     const current = activeMutationRef.current;
+    const editor = proposalEditorRef.current;
     if (!current?.cardId) return;
 
     const base = draftBaseRef.current
@@ -1027,21 +1053,28 @@ export const ProfileCreationWorkspace = () => {
 
     let overlays = {};
     try {
-      overlays = await getOverlaysForCard(current.cardId, { editorUserId: uidRef.current });
+      overlays = await getOverlaysForCard(current.cardId, {
+        editorUserId: uidRef.current,
+        includeRecords: Boolean(accessRef.current?.isAdmin),
+      });
     } catch (error) {
       console.warn('[ProfileCreationWorkspace] draft overlays unavailable', error);
     }
 
+    if (proposalEditorRef.current !== editor) return;
     const stacked = applyOverlaysToCard(base, overlays);
     draftBaseRef.current = base;
-    draftOverlaysRef.current = overlays;
-    stackedDraftRef.current = stacked;
     // An admin reviews the author's own data with every pending edit shown
     // inline, next to the field it changes - so their form holds the base
     // card. Every other editor keeps working on the stacked card.
     const visible = accessRef.current?.isAdmin ? base : stacked;
+    if (editor) {
+      editor.base = base;
+      editor.rawBase = base;
+      editor.visible = visible;
+      editor.protectContributions = !accessRef.current?.isAdmin && Object.keys(overlays).length > 0;
+    }
     draftRef.current = visible;
-    persistedDraftRef.current = visible;
     setDraftOverlays(overlays);
     setDraft(visible);
 
@@ -1058,28 +1091,49 @@ export const ProfileCreationWorkspace = () => {
         getOverlayHistoryForCard(current.cardId),
         loadProfileMutationHistory(current.cardId),
       ]);
+      if (proposalEditorRef.current !== editor) return;
       setDraftHistory([...overlayHistory, ...revisionHistory]
         .sort((a, b) => Number(b.at || 0) - Number(a.at || 0)));
     } catch (error) {
       console.warn('[ProfileCreationWorkspace] draft history unavailable', error);
       setDraftHistory([]);
     }
-  }, []);
+  }, [proposalEditorRef]);
 
   const openMutation = useCallback(async mutation => {
     if (!mutation?.cardId) return;
 
+    const editorUid = uidRef.current;
+    const shared = isSharedDraft(mutation, editorUid, accessRef.current?.isAdmin);
+    const locator = { operation: shared ? 'update' : 'create', createdBy: shared ? editorUid : mutation.createdBy, cardId: mutation.cardId };
+    const editor = beginEditor({
+      uid: editorUid,
+      locator,
+      target: buildCardFormTarget({ draftCardId: mutation.cardId }),
+      expected: shared || mutation.localOnly ? null : createEditorSnapshot(mutation),
+      targetCreateProposalId: shared ? createEditorSnapshot(mutation)?.id : null,
+      readOnly: isReadOnlyAdminUid(editorUid) && mutation.createdBy !== editorUid,
+    });
+    setEditorUnavailable(false);
     setOverlayTarget(null);
+    setDraft(null);
+    setOverlayLoading(true);
     activeMutationRef.current = mutation;
     setActiveMutation(mutation);
     setShowDraftHistory(false);
     draftBaseRef.current = getEffectiveProfile({ mutation }) || { userId: mutation.cardId };
-    // Адреса форми — це та сама сторінка, а не новий крок: запис в історії
-    // кладе ефект нижче, один на відкриту форму, і саме його знімає «назад».
     setSearchParams({ cardId: mutation.cardId }, { replace: true });
+    if (shared) {
+      try { editor.expected = await profileProposalService.getDraft(locator); }
+      catch (error) { editor.failure = error; }
+    }
+    if (proposalEditorRef.current !== editor) return;
     await refreshDraftOverlays();
-    setFormLoadedTarget(buildCardFormTarget({ draftCardId: mutation.cardId }));
-  }, [refreshDraftOverlays, setSearchParams]);
+    if (proposalEditorRef.current === editor) {
+      setOverlayLoading(false);
+      markLoaded(editor);
+    }
+  }, [beginEditor, markLoaded, proposalEditorRef, refreshDraftOverlays, setSearchParams]);
 
   useEffect(() => onAuthStateChanged(auth, async user => {
     if (!user) {
@@ -1205,14 +1259,35 @@ export const ProfileCreationWorkspace = () => {
     rollBackPublicCommentOnRejection(delivered, previousComment, profileId);
   }, [publicComments, rollBackPublicCommentOnRejection]);
 
+  const requestedDraftId = searchParams.get('overlay') === '1' ? '' : searchParams.get('cardId');
   useEffect(() => {
-    const requestedCardId = searchParams.get('cardId');
-    if (!requestedCardId) return;
+    const requestedCardId = requestedDraftId;
+    if (!requestedCardId || !uid || activeMutation?.cardId === requestedCardId) return undefined;
     const mutation = [...mutations, ...sharedMutations].find(item => item.cardId === requestedCardId);
-    if (mutation && activeMutation?.cardId !== mutation.cardId) {
+    if (mutation) {
       openMutation(mutation);
+      return undefined;
     }
-  }, [activeMutation?.cardId, mutations, sharedMutations, searchParams, openMutation]);
+    const locator = { operation: 'create', createdBy: uid, cardId: requestedCardId };
+    const local = readCardFormPending(uid, buildCardFormTarget({ draftCardId: requestedCardId }));
+    if (local?.expected === null && local.targetKey === proposalEditorKey(locator)) {
+      openMutation({ cardId: requestedCardId, createdBy: uid, revision: 0, status: 'pendingReview', localOnly: true, data: local.basis || {} });
+      return undefined;
+    }
+    let active = true;
+    // Знайдена чужа чернетка має точкову адресу. Загальний перелік для
+    // такого дописувача закритий, тож відкриваємо саме дозволений запис.
+    Promise.resolve().then(() => fetchProfileDraftMutationById(requestedCardId)).then(found => {
+      if (!active || uidRef.current !== uid) return undefined;
+      if (found) return openMutation(found);
+      setEditorUnavailable(true);
+      return undefined;
+    }).catch(error => {
+      if (active && uidRef.current === uid) setEditorUnavailable(true);
+      console.warn('[ProfileCreationWorkspace] draft link unavailable', error);
+    });
+    return () => { active = false; };
+  }, [activeMutation?.cardId, mutations, sharedMutations, requestedDraftId, openMutation, uid]);
 
   const startNew = (queryText, { allowContactPrefill = true } = {}) => {
     const cardId = reserveProfileCardId();
@@ -1222,6 +1297,13 @@ export const ProfileCreationWorkspace = () => {
     // completely: it never reaches profileMutations, so it cannot even show
     // up in "Ваші картки" or a later search.
     const mutation = { cardId, revision: 0, status: 'pendingReview', createdBy: uid };
+    beginEditor({
+      uid,
+      locator: { operation: 'create', createdBy: uid, cardId },
+      target: buildCardFormTarget({ draftCardId: cardId }),
+      expected: null, visible: null,
+    });
+    setEditorUnavailable(false);
     activeMutationRef.current = mutation;
     setActiveMutation(mutation);
     setOverlayTarget(null);
@@ -1236,11 +1318,15 @@ export const ProfileCreationWorkspace = () => {
       : {};
     const nextDraft = { userId: cardId, ...initialSearchData };
     draftRef.current = nextDraft;
-    persistedDraftRef.current = nextDraft;
     resetDraftOverlayState(nextDraft);
     setDraft(nextDraft);
     setSearchParams({ cardId }, { replace: true });
-    persistDraft(nextDraft).catch(error => reportSaveError(error, describeSaveError(error)));
+    // Порожню форму не зберігаємо: кожне «Створити», яке людина відкрила й
+    // покинула, клало в чергу адміна порожню «Нову анкету». Набране з пошуку
+    // — уже дані, тож воно зберігається одразу; решта — з першим полем.
+    if (Object.keys(initialSearchData).length) {
+      persistDraft(nextDraft).catch(error => reportSaveError(error, describeSaveError(error)));
+    }
   };
 
   const applySearchUsers = value => {
@@ -1375,6 +1461,8 @@ export const ProfileCreationWorkspace = () => {
   );
 
   const closeEditor = () => {
+    endEditor();
+    setEditorUnavailable(false);
     // `replace` тут навмисний: запис історії, яким відкрилась форма, уже знято
     // (див. ефект нижче), і цей перехід стає на його місце замість того, щоб
     // дописати ще один крок «назад» у нікуди.
@@ -1388,6 +1476,7 @@ export const ProfileCreationWorkspace = () => {
     setActiveMutation(null);
     activeMutationRef.current = null;
     setOverlayTarget(null);
+    setOverlayLoading(false);
     resetDraftOverlayState(null);
     setSearchParams({}, { replace: true });
     // The list cards (name, status, revision, updatedAt) were snapshotted
@@ -1431,7 +1520,7 @@ export const ProfileCreationWorkspace = () => {
 
   // Відкрита форма кладе в історію рівно один запис; апаратна кнопка «назад»
   // (і «назад» браузера) його знімає — саме це й закриває форму.
-  const formOpen = Boolean(draft) || overlayLoading;
+  const formOpen = Boolean(draft) || overlayLoading || editorUnavailable;
   useEffect(() => {
     if (!formOpen) return undefined;
     window.history.pushState({ profileCreationForm: true }, '');
@@ -1475,44 +1564,61 @@ export const ProfileCreationWorkspace = () => {
   const startExistingProfileOverlay = async profile => {
     if (!profile?.userId) return;
 
+    const locator = { operation: 'update', cardId: profile.userId, createdBy: uid };
+    const editor = beginEditor({
+      uid, locator, additive: true, expected: null,
+      target: buildCardFormTarget({ overlayCardId: profile.userId }),
+    });
+    setEditorUnavailable(false);
+    setOverlayTarget(null);
+    activeMutationRef.current = null;
     setActiveMutation(null);
+    setDraft(null);
     setOverlayLoading(true);
     setSearchParams({ cardId: profile.userId, overlay: '1' }, { replace: true });
-    let canonical = profile;
+    let canonical;
     try {
-      const full = await readProfileFromNodes(profile.userId, { includeWorkflow: false });
-      if (full) canonical = { ...profile, ...full };
+      const full = await readProfileFromNodes(profile.userId, {
+        includeWorkflow: false, requireLikedAudienceAccess: true,
+      });
+      canonical = full || await fetchProfileDraftById(profile.userId);
     } catch (error) {
-      // Відмова означає лише «більше не видно» — форма відкривається з тим,
-      // що вже принесла видача пошуку.
       console.warn('[ProfileCreationWorkspace] canonical card unavailable', error);
     }
-    const canonicalPrefill = buildOverlayPrefill(canonical, profile.userId, {
+    if (proposalEditorRef.current !== editor || uidRef.current !== uid) return;
+    if (!canonical) {
+      endEditor();
+      setOverlayLoading(false);
+      setEditorUnavailable(true);
+      return;
+    }
+    editor.base = buildOverlayPrefill(canonical, profile.userId, {
       keepAdminTelegram: Boolean(accessRef.current?.isAdmin),
     });
-    let overlays = {};
+    editor.rawBase = canonical;
     try {
-      overlays = await getOverlaysForCard(profile.userId, { editorUserId: uid });
+      editor.expected = await profileProposalService.getDraft(locator);
+      const creator = canonical.__profileMutationCreatedBy;
+      if (canonical.__profileMutationOperation === 'create' && canonical.__profileMutationProposalId && creator !== uid) {
+        // Стороннєму читачеві повний запис чернетки закритий; ID пропозиції
+        // приходить разом із карткою чернетки.
+        editor.targetCreateProposalId = canonical.__profileMutationProposalId;
+      } else if (canonical.__profileMutationOperation === 'create' && creator) {
+        const parent = await profileProposalService.getDraft({ operation: 'create', cardId: profile.userId, createdBy: creator });
+        editor.targetCreateProposalId = parent?.id;
+      }
     } catch (error) {
-      console.warn('[ProfileCreationWorkspace] existing overlay unavailable', error);
+      editor.failure = error;
     }
-    const { stacked, baseWithoutOwnOverlay } = getStackedCardViews({
-      canonical: canonicalPrefill,
-      overlaysByEditor: overlays,
-      editorUserId: uid,
-    });
-    // `canonical` — це база для порівняння правок, і в ній лише поля форми:
-    // все, чого форма не показує, не має права поїхати в оверлей. Але верхньому
-    // блоку потрібна сама картка — роль, вік, локація, фото, — тож вона їде
-    // поруч і використовується лише на показ.
-    setOverlayTarget({ userId: profile.userId, canonical: baseWithoutOwnOverlay, card: canonical });
-    const nextDraft = stacked;
-    persistedDraftRef.current = nextDraft;
+    if (proposalEditorRef.current !== editor) return;
+    const nextDraft = applyOverlayToCard(editor.base, editor.expected?.changes);
+    editor.visible = nextDraft;
+    setOverlayTarget({ userId: profile.userId, canonical: editor.base, card: canonical });
     draftRef.current = nextDraft;
     resetDraftOverlayState(null);
     setDraft(nextDraft);
     setOverlayLoading(false);
-    setFormLoadedTarget(buildCardFormTarget({ overlayCardId: profile.userId }));
+    markLoaded(editor);
   };
 
   /**
@@ -1561,13 +1667,7 @@ export const ProfileCreationWorkspace = () => {
   // Kept in sync via effects below so the async save path always reads the
   // latest values instead of a stale closure captured at render time.
   useEffect(() => { draftRef.current = draft; }, [draft]);
-  const activeMutationRef = useRef(activeMutation);
   useEffect(() => { activeMutationRef.current = activeMutation; }, [activeMutation]);
-  // Chains saves so two rapid blurs (or a blur racing the Save button) apply
-  // in order against the revision the previous one actually committed,
-  // instead of two saves reading the same stale revision and one of them
-  // failing with a false REVISION_CONFLICT.
-  const saveQueueRef = useRef(Promise.resolve());
 
   // Етапи й цілі збереження — теж напис на екрані, тож ідуть мовою інтерфейсу.
   const safeSaveStageNames = {
@@ -1593,7 +1693,7 @@ export const ProfileCreationWorkspace = () => {
       || message.includes('PERMISSION_DENIED') || message.includes('PERMISSION DENIED')) {
       return 'PERMISSION_DENIED';
     }
-    if (message === 'REVISION_CONFLICT' || message === 'DUPLICATE_PROFILE') return message;
+    if (message === 'DUPLICATE_PROFILE') return message;
     return '';
   };
 
@@ -1651,156 +1751,9 @@ export const ProfileCreationWorkspace = () => {
     );
   };
 
-  const reportDuplicateConflictsRef = useRef(reportDuplicateConflicts);
-  reportDuplicateConflictsRef.current = reportDuplicateConflicts;
-
-  const describeSaveError = error => uiText(error?.message === 'REVISION_CONFLICT'
-    ? 'Профіль уже змінено. Оновіть сторінку.'
+  const describeSaveError = error => uiText((error?.code || error?.message) === 'REVISION_CONFLICT'
+    ? 'Профіль уже змінено. Правки збережено на цьому пристрої.'
     : error?.message === 'DUPLICATE_PROFILE' ? 'Профіль з такими контактами вже існує або очікує перевірки.' : 'Не вдалося зберегти профіль', language);
-
-  const reportSaveErrorRef = useRef(reportSaveError);
-  reportSaveErrorRef.current = reportSaveError;
-  const describeSaveErrorRef = useRef(describeSaveError);
-  describeSaveErrorRef.current = describeSaveError;
-
-  const persistDraft = useCallback(nextDraft => {
-    const run = async () => {
-      if (overlayTarget) {
-        const canonical = overlayTarget.canonical || { userId: overlayTarget.userId };
-        // Compare only fields the editor actually touched. Missing fields in
-        // this deliberately blank form must never become removal operations.
-        const touchedCanonical = Object.keys(nextDraft || {}).reduce((result, fieldName) => {
-          if (Object.prototype.hasOwnProperty.call(canonical, fieldName)) result[fieldName] = canonical[fieldName];
-          return result;
-        }, { userId: overlayTarget.userId });
-        const additiveDraft = Object.entries(nextDraft || {}).reduce((result, [fieldName, value]) => {
-          if (fieldName === 'userId' || !Object.prototype.hasOwnProperty.call(touchedCanonical, fieldName)) {
-            result[fieldName] = value;
-            return result;
-          }
-          const canonicalValues = Array.isArray(touchedCanonical[fieldName])
-            ? touchedCanonical[fieldName]
-            : [touchedCanonical[fieldName]];
-          const enteredValues = Array.isArray(value) ? value : [value];
-          result[fieldName] = [...canonicalValues, ...enteredValues];
-          return result;
-        }, {});
-        const overlayFields = buildOverlayFromDraft(touchedCanonical, additiveDraft);
-        await saveOverlayForUserCard({
-          editorUserId: uid,
-          cardUserId: overlayTarget.userId,
-          fields: overlayFields,
-        });
-        persistedDraftRef.current = nextDraft;
-        return null;
-      }
-      const current = activeMutationRef.current;
-      const base = draftBaseRef.current || getEffectiveProfile({ mutation: current }) || { userId: current.cardId };
-      const overlays = draftOverlaysRef.current || {};
-
-      // Somebody else's draft: nothing this editor types may touch the
-      // author's node. Their whole delta - added values, cleared contacts,
-      // everything - is stored as their own overlay, diffed against the card
-      // as it looks with the *other* editors' overlays already applied, so it
-      // never absorbs (or credits them with) another editor's change.
-      if (isSharedDraft(current, uid, accessRef.current?.isAdmin)) {
-        const baseWithoutOwnOverlay = applyOverlaysToCard(base, overlays, { excludeEditorUserId: uid });
-        await saveOverlayForUserCard({
-          editorUserId: uid,
-          cardUserId: current.cardId,
-          fields: buildOverlayFromDraft(baseWithoutOwnOverlay, nextDraft),
-        });
-
-        let refreshedOverlays = overlays;
-        try {
-          refreshedOverlays = await getOverlaysForCard(current.cardId, { editorUserId: uid });
-        } catch (error) {
-          console.warn('[ProfileCreationWorkspace] draft overlays unavailable after save', error);
-        }
-        draftOverlaysRef.current = refreshedOverlays;
-        stackedDraftRef.current = applyOverlaysToCard(base, refreshedOverlays);
-        setDraftOverlays(refreshedOverlays);
-        persistedDraftRef.current = nextDraft;
-        return null;
-      }
-
-      // The author (or an admin) writes into the draft itself. The author sees
-      // the stacked card, so saving it verbatim would quietly promote every
-      // pending overlay into the draft - only an explicit accept may do that.
-      // Persist just the delta this save introduced on top of what was on
-      // screen, applied to the author's own data. An admin's form already
-      // holds that base data, so it is saved as it is.
-      const stacked = stackedDraftRef.current || applyOverlaysToCard(base, overlays);
-      const hasPendingOverlays = Object.keys(overlays).length > 0;
-      const nextData = hasPendingOverlays && !accessRef.current?.isAdmin
-        ? applyOverlayToCard(base, buildOverlayFromDraft(stacked, nextDraft))
-        : nextDraft;
-
-      let saved;
-      try {
-        saved = await saveCreateProfileMutation({
-          cardId: current.cardId,
-          creatorUid: current.createdBy || uid,
-          actorUid: uid,
-          data: nextData,
-          expectedRevision: current.revision,
-        });
-      } catch (error) {
-        if (!error.profileSaveStage) error.profileSaveStage = 'identity-claim-or-mutation';
-        throw error;
-      }
-      // Через ref: функція бере мову й права з поточного рендера, а
-      // `persistDraft` живе довше за рендер.
-      reportDuplicateConflictsRef.current(saved?.duplicateConflicts);
-      activeMutationRef.current = saved;
-      draftBaseRef.current = saved?.data || nextData;
-      stackedDraftRef.current = applyOverlaysToCard(draftBaseRef.current, overlays);
-      persistedDraftRef.current = nextDraft;
-      setActiveMutation(saved);
-      return saved;
-    };
-
-    // Набране лягає на пристрій до запису: без звʼязку запис висить у
-    // памʼяті вкладки, і закрита вкладка губила його (`utils/cardFormPendingEdits`).
-    const pendingTarget = buildCardFormTarget({
-      overlayCardId: overlayTarget?.userId,
-      draftCardId: activeMutationRef.current?.cardId,
-    });
-    const pendingAt = rememberCardFormPending(uid, pendingTarget, nextDraft);
-    const settlePending = () => settleCardFormPending(uid, pendingTarget, pendingAt);
-
-    setAutosave(previous => (previous.state === 'saving' ? previous : { ...previous, state: 'saving' }));
-    const queued = saveQueueRef.current.catch(() => {}).then(run);
-    saveQueueRef.current = queued.catch(() => {});
-    queued.then(
-      () => { settlePending(); setAutosave({ state: 'saved', at: Date.now() }); },
-      () => { settlePending(); setAutosave(previous => ({ ...previous, state: 'error' })); },
-    );
-    return queued;
-  }, [overlayTarget, uid]);
-
-  /*
-   * Відкрили картку — незбережене з минулого разу (вкладку закрили, поки
-   * запис висів без звʼязку) лягає поверх того, що прочитано з бази, і
-   * дописується тим самим `persistDraft`. Ефект, а не виклик у завантажувачі:
-   * `persistDraft` бере ціль доповнення зі стану, а той оновиться лише після
-   * рендера.
-   */
-  useEffect(() => {
-    if (!formLoadedTarget || !uid) return;
-    const currentTarget = buildCardFormTarget({
-      overlayCardId: overlayTarget?.userId,
-      draftCardId: activeMutation?.cardId,
-    });
-    if (currentTarget !== formLoadedTarget) return;
-    setFormLoadedTarget('');
-    const pending = readCardFormPending(uid, currentTarget);
-    if (!pending) return;
-    const restored = { ...(draftRef.current || {}), ...pending.draft };
-    draftRef.current = restored;
-    setDraft(restored);
-    persistDraft(restored).catch(error => reportSaveErrorRef.current(error, describeSaveErrorRef.current(error)));
-  }, [activeMutation?.cardId, formLoadedTarget, overlayTarget, persistDraft, uid]);
 
   // Fires on every field blur/chip click - the primary save path now, so a
   // draft is never lost by someone filling the form and never pressing the
@@ -1814,9 +1767,10 @@ export const ProfileCreationWorkspace = () => {
 
   const toFieldValues = value => Array.isArray(value) ? value : [value ?? ''];
   const updateDraftFieldItem = (fieldName, index, value) => {
-    const values = toFieldValues(draftRef.current?.[fieldName]);
+    const values = [...toFieldValues(draftRef.current?.[fieldName])];
     values[index] = value;
     const nextDraft = { ...(draftRef.current || {}), [fieldName]: values };
+    rememberTyping(nextDraft);
     draftRef.current = nextDraft;
     setDraft(nextDraft);
   };
@@ -1909,37 +1863,25 @@ export const ProfileCreationWorkspace = () => {
   // Інспектор тут адмін і відкриває чужі чернетки з черги, але їхнє
   // автозбереження пише у вузол авторки, куди правила його не пускають. Своя
   // картка й доповнення зберігаються, тож позначка — лише над чужою чернеткою.
-  const inspectorOnForeignDraft = isReadOnlyAdminUid(uid)
+  const inspectorReview = isReadOnlyAdminUid(uid);
+  const inspectorOnForeignDraft = inspectorReview
     && Boolean(activeMutation?.createdBy) && activeMutation.createdBy !== uid;
 
-  // --- Admin review of the pending overlays on the open draft ----------------
-  // Two decisions per proposed value, and both clear the backend behind them -
-  // a settled edit leaves neither a pending overlay nor a journal memo:
-  //   зберегти - the value (or the admin's corrected version of it) is applied
-  //              to the draft, whether the proposal added, replaced or removed
-  //              it, and leaves the queue;
-  //   видалити - the proposal is dropped, the draft is untouched.
-  const persistDraftData = async (nextData, { skipRevisionHistory = false } = {}) => {
-    const current = activeMutationRef.current;
-    const saved = await saveCreateProfileMutation({
-      cardId: current.cardId,
-      creatorUid: current.createdBy || uid,
-      actorUid: uid,
-      data: nextData,
-      expectedRevision: current.revision,
-      skipRevisionHistory,
-    });
-    reportDuplicateConflicts(saved?.duplicateConflicts);
-    activeMutationRef.current = saved;
-    draftBaseRef.current = saved?.data || nextData;
-    setActiveMutation(saved);
-    return saved;
+  // Рішення про чернетку має спиратись на останню підтверджену версію цієї форми.
+  const waitForDraftReview = async editor => {
+    await editor?.lastWrite;
+    if (!editor || proposalEditorRef.current !== editor || editor.failure
+      || readCardFormPending(editor.uid, editor.target)) throw editor?.failure || new Error('REVISION_CONFLICT');
+    return activeMutationRef.current;
   };
 
   const runOverlayReviewAction = async (action, successMessage, failureMessage) => {
+    const editor = proposalEditorRef.current;
     setSaving(true);
     try {
-      await action();
+      if (!editor || isReadOnlyAdminUid(editor.uid)) throw new Error('PERMISSION_DENIED');
+      await action(editor);
+      if (proposalEditorRef.current !== editor) return;
       await refreshDraftOverlays();
       toast.success(successMessage);
     } catch (error) {
@@ -1949,72 +1891,61 @@ export const ProfileCreationWorkspace = () => {
     }
   };
 
-  // purgeHistory drops the journal entries about the settled value instead of
-  // adding one more - the whole point of the two buttons is that a processed
-  // edit stops existing in the backend.
-  const settleFieldEdit = (row, { settledChange, remainingChange, historyAction }) => settleOverlayFieldValue({
-    editorUserId: row.editorUserId,
-    cardUserId: activeMutationRef.current.cardId,
-    fieldName: row.fieldName,
-    settledChange,
-    remainingChange,
-    historyAction,
-    purgeHistory: true,
-  });
+  const reviewFieldEdit = async (editor, action, row, acceptedValue) => {
+    const { cardId } = await waitForDraftReview(editor);
+    const result = await profileProposalService.reviewDraft({
+      operation: 'update', action, cardUserId: cardId,
+      editorUserId: row.editorUserId, fieldName: row.fieldName, value: row.value,
+      acceptedValue, replacement: row.replacement,
+      expectedCurrent: draftOverlays[row.editorUserId]?.expectedCurrent,
+      expectedDraft: editor.expected,
+    });
+    const saved = result.draft;
+    if (!saved || proposalEditorRef.current !== editor) return;
+    reportDuplicateConflicts(saved.duplicateConflicts);
+    editor.expected = createEditorSnapshot(saved);
+    activeMutationRef.current = saved;
+    draftBaseRef.current = saved.data;
+    setActiveMutation(saved);
+  };
 
   const saveFieldEdit = (row, editedValue, label) => runOverlayReviewAction(
-    async () => {
-      const { settled, remaining } = splitOverlayChangeValue(row.change, row);
-      const acceptedChange = withEditedValue(settled, row, editedValue);
-      await persistDraftData(
-        applyOverlayToCard(draftBaseRef.current || {}, { [row.fieldName]: acceptedChange }),
-        { skipRevisionHistory: true },
-      );
-      await settleFieldEdit(row, {
-        settledChange: acceptedChange,
-        remainingChange: remaining,
-        historyAction: 'accept',
-      });
-    },
+    editor => reviewFieldEdit(editor, 'accept', row, editedValue),
     uiText('Правку збережено: {label}', language, { label }),
     uiText('Не вдалося зберегти правку', language),
   );
 
   const deleteFieldEdit = (row, label) => runOverlayReviewAction(
-    async () => {
-      const { settled, remaining } = splitOverlayChangeValue(row.change, row);
-      await settleFieldEdit(row, {
-        settledChange: settled,
-        remainingChange: remaining,
-        historyAction: 'discard',
-      });
-    },
+    editor => reviewFieldEdit(editor, 'reject', row),
     uiText('Правку видалено: {label}', language, { label }),
     uiText('Не вдалося видалити правку', language),
   );
 
-  // "Зберегти чернетку" is the one action that turns the accepted base draft
-  // into a real card in the profile nodes. Pending editor overlays stay
-  // pending: publishing must neither apply nor remove them.
+  // Публікація переносить основну чернетку у вузли анкети. Кожне
+  // нерозглянуте доповнення лишається в черзі.
   const saveDraftAsCard = async () => {
     setSaving(true);
     let publishing = false;
+    const editor = proposalEditorRef.current;
     try {
       // Clicking the button blurs the focused field. That blur queues an
       // autosave which increments the revision, so publishing must wait for
       // it and then read the refs updated by that save. Using render-state
       // here produced a false REVISION_CONFLICT against our own autosave.
-      await saveQueueRef.current;
+      const current = await waitForDraftReview(editor);
       publishing = true;
-      const current = activeMutationRef.current;
-      await acceptCreateProfileMutation({
+      await profileProposalService.reviewDraft({
+        operation: 'create',
+        action: 'accept',
         cardId: current.cardId,
         creatorUid: current.createdBy,
         expectedRevision: current.revision,
+        expected: editor.expected,
         // The base contains the author's/admin's accepted data only. The
         // visible stacked draft may also contain unaccepted editor overlays.
         finalData: draftBaseRef.current || current.data,
       });
+      if (proposalEditorRef.current !== editor) return;
       toast.success(uiText('Чернетку збережено як картку — вона у вузлах анкети і проіндексована', language));
       closeEditor();
       await refresh(uid, access);
@@ -2022,9 +1953,14 @@ export const ProfileCreationWorkspace = () => {
       // acceptCreateProfileMutation labels every expected phase. Keep an
       // allow-listed fallback for an unexpected publication failure too.
       if (publishing && !error.profileSaveStage) error.profileSaveStage = 'publication-update';
-      reportSaveError(error, error?.message === 'REVISION_CONFLICT'
-        ? uiText('Автор уже оновив чернетку. Перевірте нову версію.', language)
-        : uiText('Не вдалося зберегти чернетку як картку', language));
+      const code = error?.code || error?.message;
+      if (code === 'DUPLICATE_PROFILE') {
+        reportSaveError(error, describeSaveError(error));
+      } else {
+        reportSaveError(error, code === 'REVISION_CONFLICT'
+          ? uiText('Автор уже оновив чернетку. Перевірте нову версію.', language)
+          : uiText('Не вдалося зберегти чернетку як картку', language));
+      }
     } finally { setSaving(false); }
   };
 
@@ -2039,6 +1975,7 @@ export const ProfileCreationWorkspace = () => {
    * так само, як його стирає хрестик у полі.
    */
   async function clearAllDraftFields() {
+    const editor = proposalEditorRef.current;
     const current = draftRef.current || {};
     const nextDraft = Object.entries(current).reduce((result, [fieldName, value]) => {
       if (fieldName === 'userId' || fieldName.startsWith('__') || !hasCurrentValue(value)) return result;
@@ -2050,12 +1987,13 @@ export const ProfileCreationWorkspace = () => {
     setDraft(nextDraft);
     try {
       await persistDraft(nextDraft);
-      const cardId = activeMutationRef.current?.cardId;
+      if (proposalEditorRef.current !== editor) return;
+      const cardId = editor?.locator.cardId;
       // This is a reset of a live draft, not deletion of the card. Remove only
       // pending values and keep history/contributors available to admins.
       if (cardId) await clearCardOverlays(cardId);
-      draftOverlaysRef.current = {};
-      stackedDraftRef.current = draftBaseRef.current || nextDraft;
+      if (proposalEditorRef.current !== editor) return;
+      if (editor) editor.protectContributions = false;
       setDraftOverlays({});
       setConfirmClearDraft(false);
       toast.success(uiText('Усі поля очищено', language));
@@ -2181,7 +2119,7 @@ export const ProfileCreationWorkspace = () => {
           key={`pending-${row.key}`}
           row={row}
           label={label}
-          disabled={saving}
+          disabled={saving || inspectorReview}
           authorName={describeAuthor(row.editorUserId, historyAuthors)}
           onSave={editedValue => saveFieldEdit(row, editedValue, label)}
           onDelete={() => deleteFieldEdit(row, label)}
@@ -2192,7 +2130,7 @@ export const ProfileCreationWorkspace = () => {
           row={row}
           label={label}
           authorName={describeAuthor(row.editorUserId, historyAuthors)}
-          disabled={saving}
+          disabled={saving || inspectorReview}
           onRestore={value => restoreFieldVersion(row, value)}
           onDelete={() => deleteFieldVersion(row)}
           onOpenAuthor={() => navigate(`/edit/${row.editorUserId}`)}
@@ -2250,6 +2188,7 @@ export const ProfileCreationWorkspace = () => {
               key={`${fieldName}-${optionValue}`}
               type="button"
               $selected={selected}
+              disabled={inspectorOnForeignDraft}
               onClick={() => commitFieldValue(fieldName, selected ? '' : optionValue)}
             >
               {field.optionLabel ? field.optionLabel(option, language) : getOptionLabel(option, language)}
@@ -2261,14 +2200,16 @@ export const ProfileCreationWorkspace = () => {
           {toFieldValues(value).map((item, index) => <FieldControl key={`${fieldName}-${index}`}>
             <InputShell>
               <FieldTextArea
+                aria-label={index ? `${label} ${index + 1}` : label}
                 value={item}
                 placeholder={placeholder ?? examplePlaceholder}
-                onChange={e => updateDraftFieldItem(fieldName, index, e.target.value)}
-                onBlur={() => commitDraftFieldItems(fieldName, toFieldValues(draftRef.current?.[fieldName]))}
+                readOnly={inspectorOnForeignDraft}
+                onChange={inspectorOnForeignDraft ? undefined : e => updateDraftFieldItem(fieldName, index, e.target.value)}
+                onBlur={inspectorOnForeignDraft ? undefined : () => commitDraftFieldItems(fieldName, toFieldValues(draftRef.current?.[fieldName]))}
               />
-              {offersClear(item) && <InlineClearButton type="button" aria-label={uiText('Очистити {label}', language, { label })} title={uiText('Очистити рядок', language)} onMouseDown={e => e.preventDefault()} onClick={() => clearDraftFieldItem(fieldName, index)}><FiX size={16} aria-hidden="true" /></InlineClearButton>}
+              {!inspectorOnForeignDraft && offersClear(item) && <InlineClearButton type="button" aria-label={uiText('Очистити {label}', language, { label })} title={uiText('Очистити рядок', language)} onMouseDown={e => e.preventDefault()} onClick={() => clearDraftFieldItem(fieldName, index)}><FiX size={16} aria-hidden="true" /></InlineClearButton>}
             </InputShell>
-            {canAddAnotherValue && offersAnotherValue(index, item) && <AddValueButton type="button" aria-label={uiText('Додати ще одне значення: {label}', language, { label })} title={uiText('Додати ще один рядок', language)} onClick={() => appendDraftFieldItem(fieldName)}><FiPlus aria-hidden="true" /></AddValueButton>}
+            {!inspectorOnForeignDraft && canAddAnotherValue && offersAnotherValue(index, item) && <AddValueButton type="button" aria-label={uiText('Додати ще одне значення: {label}', language, { label })} title={uiText('Додати ще один рядок', language)} onClick={() => appendDraftFieldItem(fieldName)}><FiPlus aria-hidden="true" /></AddValueButton>}
           </FieldControl>)}
         </FieldControls>
       ) : (
@@ -2276,21 +2217,25 @@ export const ProfileCreationWorkspace = () => {
           {toFieldValues(value).map((item, index) => <FieldControl key={`${fieldName}-${index}`}>
             <InputShell>
               <FieldInput
+                // Підпис над полем — окремий div, тож імʼя поля для екранного
+                // читача (і для автотестів) несе сам контрол.
+                aria-label={index ? `${label} ${index + 1}` : label}
                 // Дату людина бачить і набирає як `дд.мм.рррр`, хоч лежить вона
                 // в `РРРР-ММ-ДД`: показувати ISO — це дата задом наперед.
                 value={isDateField ? formatDateToDisplay(item) : item}
                 inputMode={isDateField ? 'numeric' : undefined}
                 placeholder={placeholder ?? (isDateField ? uiText('дд.мм.рррр', language) : examplePlaceholder)}
-                onChange={e => updateDraftFieldItem(
+                readOnly={inspectorOnForeignDraft}
+                onChange={inspectorOnForeignDraft ? undefined : e => updateDraftFieldItem(
                   fieldName,
                   index,
                   isDateField ? formatDate(e.target.value, true) : e.target.value,
                 )}
-                onBlur={() => commitDraftFieldItems(fieldName, toFieldValues(draftRef.current?.[fieldName]))}
+                onBlur={inspectorOnForeignDraft ? undefined : () => commitDraftFieldItems(fieldName, toFieldValues(draftRef.current?.[fieldName]))}
               />
-              {offersClear(item) && <InlineClearButton type="button" aria-label={uiText('Очистити {label}', language, { label })} title={uiText('Очистити рядок', language)} onMouseDown={e => e.preventDefault()} onClick={() => clearDraftFieldItem(fieldName, index)}><FiX size={16} aria-hidden="true" /></InlineClearButton>}
+              {!inspectorOnForeignDraft && offersClear(item) && <InlineClearButton type="button" aria-label={uiText('Очистити {label}', language, { label })} title={uiText('Очистити рядок', language)} onMouseDown={e => e.preventDefault()} onClick={() => clearDraftFieldItem(fieldName, index)}><FiX size={16} aria-hidden="true" /></InlineClearButton>}
             </InputShell>
-            {canAddAnotherValue && offersAnotherValue(index, item) && <AddValueButton type="button" aria-label={uiText('Додати ще одне значення: {label}', language, { label })} title={uiText('Додати ще один рядок', language)} onClick={() => appendDraftFieldItem(fieldName)}><FiPlus aria-hidden="true" /></AddValueButton>}
+            {!inspectorOnForeignDraft && canAddAnotherValue && offersAnotherValue(index, item) && <AddValueButton type="button" aria-label={uiText('Додати ще одне значення: {label}', language, { label })} title={uiText('Додати ще один рядок', language)} onClick={() => appendDraftFieldItem(fieldName)}><FiPlus aria-hidden="true" /></AddValueButton>}
           </FieldControl>)}
         </FieldControls>
       )}
@@ -2328,9 +2273,8 @@ export const ProfileCreationWorkspace = () => {
   //
   // Стрілка веде туди ж, куди апаратна кнопка телефона: у формі — назад до
   // того, з чого її відкрили, у списку — на попередній екран, коли він є.
-  const editorOpen = Boolean(draft || overlayLoading);
   usePrimaryNavigationSlot({
-    onBack: editorOpen
+    onBack: formOpen
       ? requestCloseEditor
       : (canGoBackInHistory() ? () => goBackOrTo(navigate, MATCHING_PATH) : undefined),
     workspaceLabel: overlayTarget ? 'overlay' : (draft ? 'draft' : ''),
@@ -2367,16 +2311,11 @@ export const ProfileCreationWorkspace = () => {
   // рішення про порожнє місце («Новий профіль» з одним контактом).
   const draftHasName = Boolean(String(getCurrentValue(draft?.name) ?? '').trim());
   const canReactToDraft = !access.isAdmin && !overlayTarget && !editingSharedDraft && Boolean(activeMutation?.updatedAt) && draftHasName;
-  const autosaveTime = autosave.at
-    ? `${String(new Date(autosave.at).getHours()).padStart(2, '0')}:${String(new Date(autosave.at).getMinutes()).padStart(2, '0')}`
-    : '';
-  const autosaveText = autosave.state === 'saving'
-    ? uiText(deviceOnline ? 'Зберігаємо…' : 'Немає звʼязку — збережемо, щойно він зʼявиться', language)
-    : autosave.state === 'error'
-      ? uiText('Останню зміну не збережено — див. повідомлення вище', language)
-      : autosave.state === 'saved'
-        ? uiText('Збережено о {time}', language, { time: autosaveTime })
-        : uiText('Зберігається саме, щойно ви виходите з поля', language);
+  const contributionToDraft = editingSharedDraft || overlayTarget?.card?.__profileMutationOperation === 'create';
+  const showingExistingCard = Boolean(overlayTarget) && !contributionToDraft;
+  const proposalKind = contributionToDraft ? 'Доповнення до чернетки' : showingExistingCard ? 'Зміни до анкети' : 'Нова анкета';
+  const awaitingPublication = !contributionToDraft && !showingExistingCard && activeMutation?.status === 'pendingReview';
+  const autosaveText = inspectorOnForeignDraft ? '' : describeAutosave(autosave, { deviceOnline, showingExistingCard, language });
   const draftReactionId = activeMutation?.cardId;
   const draftDisliked = Boolean(draftReactionId && dislikeUsers[draftReactionId]);
   const draftLiked = Boolean(draftReactionId && favoriteUsers[draftReactionId]);
@@ -2415,20 +2354,12 @@ export const ProfileCreationWorkspace = () => {
           secondaryAction={draftSecondaryAction}
         />
       </DraftPreview>
-      <AutosaveLine data-testid="draft-autosave" aria-live="polite" $error={autosave.state === 'error'}>{autosaveText}</AutosaveLine>
+      <AutosaveLine data-testid="draft-autosave" aria-live="polite" $error={autosave.state === 'error' || autosave.state === 'conflict'}>
+        <strong data-testid="proposal-editor-kind">{uiText(proposalKind, language)}</strong>
+        {awaitingPublication && ` · ${uiText('Очікує публікації', language)}`}
+        {autosaveText && ` · ${autosaveText}`}
+      </AutosaveLine>
       {hasDraftHeaderExtras && <DraftHeaderCard>
-        {/* Стан чернетки — це те, що з нею буде далі, і сказати його є кому лише
-            там, де воно щось означає: у власній чернетці й у черзі адміна.
-            Над доповненням знайденої картки стояв підпис «Власні дані», який не
-            називав ані людини, ані стану, — і разом з памʼяткою про те, як
-            влаштований оверлей, з'їдав увесь перший екран форми. */}
-        {/* «Очікує підтвердження» звідси пішло: воно обіцяло гейт, якого немає.
-            Заведена картка вже лежить у пошуку — її знаходять, читають і
-            пишуть під нею публічні відгуки, — тож чіп над нею казав авторові,
-            що його робота кудись не доїхала, і тим єдиним, що стояло першим
-            рядком чернетки, був цей неправдивий стан. Лишились ті два підписи,
-            які справді щось міняють для того, хто дивиться: спільна чернетка
-            (правки бачить наступний редактор) і приватна картка. */}
         {!overlayTarget && (editingSharedDraft || activeMutation.status === 'private'
           || (reviewingAsAdmin && pendingEditsCount > 0)) && <DraftBadges>
           {editingSharedDraft && <Status $variant="overlay">{uiText('Спільна чернетка', language)}</Status>}
@@ -2449,9 +2380,7 @@ export const ProfileCreationWorkspace = () => {
           </TechnicalMeta>}
         </>}
         {editingSharedDraft && <Meta>{uiText(
-          'Ви бачите останні дані цієї чернетки — правки всіх редакторів накладені одна на одну. '
-          + 'Ваші зміни зберігаються окремо, у вашому оверлеї, і стають видимими наступному редактору. '
-          + 'Рішення про те, які правки залишити, ухвалює адміністратор.',
+          'Ваші правки зберігаються окремо. Адміністратор вирішує, які з них додати до чернетки.',
           language
         )}</Meta>}
       </DraftHeaderCard>}
@@ -2559,6 +2488,7 @@ export const ProfileCreationWorkspace = () => {
                 <PlainNoteField
                   value={String(publicValues[lastIndex] ?? '')}
                   placeholder={profileUiText('publicCommentPlaceholderPlain', language)}
+                  readOnly={inspectorOnForeignDraft}
                   onChange={value => updateDraftFieldItem('publicComment', lastIndex, value)}
                   onBlur={() => commitDraftFieldItems('publicComment', toFieldValues(draftRef.current?.publicComment))}
                   onClear={() => clearDraftFieldItem('publicComment', lastIndex)}
@@ -2581,7 +2511,7 @@ export const ProfileCreationWorkspace = () => {
                 ClearButton={NoteClearButton}
                 userData={{ ...draft, userId: overlayTarget ? overlayTarget.userId : (draft.userId || activeMutation.cardId) }}
                 placeholder={profileUiText('personalNotePlaceholder', language)}
-                onLegacyCommentMigrated={() => commitFieldValue('myComment', '')}
+                onLegacyCommentMigrated={inspectorOnForeignDraft ? undefined : () => commitFieldValue('myComment', '')}
               />
             </NoteFieldShell>
           </NoteLane>
@@ -2594,7 +2524,7 @@ export const ProfileCreationWorkspace = () => {
       {/* «Очистити все» — останнім у формі й лише над власною чернеткою (чи
           над будь-якою — для адміна). Над доповненням знайденої картки його
           немає: там «порожньо» означало б запропонувати стерти чужу анкету. */}
-      {!overlayTarget && !editingSharedDraft && hasFilledProfileDraftData(draft) && <Card>
+      {!overlayTarget && !editingSharedDraft && !inspectorOnForeignDraft && hasFilledProfileDraftData(draft) && <Card>
         <DeleteDraftButton
           type="button"
           data-testid="clear-draft-button"
@@ -2616,14 +2546,14 @@ export const ProfileCreationWorkspace = () => {
           шапці: вихід — це жест «назад», а не дія серед дій анкети. */}
       {!overlayTarget && access.isAdmin && activeMutation.revision > 0 && <Card>
         <Actions>
-          <SaveButton disabled={saving || deletingDraft} onClick={saveDraftAsCard}>
-            {uiText(saving ? 'Збереження…' : 'Зберегти чернетку', language)}
+          <SaveButton disabled={saving || deletingDraft || inspectorReview} onClick={saveDraftAsCard}>
+            {uiText(saving ? 'Публікуємо…' : 'Опублікувати анкету', language)}
           </SaveButton>
           {/* Друга відповідь черги: цій чернетці жити не треба. Питання
               підтвердження стоїть окремою модалкою — дія незворотна й
               торкається не одного вузла. */}
           <DeleteDraftButton
-            disabled={saving || deletingDraft}
+            disabled={saving || deletingDraft || inspectorReview}
             onClick={() => setConfirmDeleteDraft(true)}
           >
             {uiText(deletingDraft ? 'Видалення…' : 'Видалити чернетку', language)}
@@ -2659,7 +2589,8 @@ export const ProfileCreationWorkspace = () => {
           </>
         )}
       />}
-    </> : overlayLoading ? <Card><Meta>{uiText('Відкриваємо картку…', language)}</Meta></Card> : <>
+    </> : editorUnavailable ? <Card><Meta role="status">{uiText('Картка недоступна.', language)}</Meta></Card>
+    : overlayLoading ? <Card><Meta>{uiText('Відкриваємо картку…', language)}</Meta></Card> : <>
       {!access.isAdmin && <>
         {/* Екран питає одне — чи є вже така людина, — і має для цього один
             рядок і один рядок пояснення. Розкривний перелік пошукових ключів,

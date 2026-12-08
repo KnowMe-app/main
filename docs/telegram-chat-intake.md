@@ -137,6 +137,16 @@ myComment:
   abortions, failed programs, egg donations.
 - `lastDelivery`, `lastCycle` — `DD.MM.YYYY`; year only → `01.01.YYYY`;
   month+year → `01.MM.YYYY`; relative ("3 months ago") → from message date.
+  `lastDelivery` is always a field, never note-only: a child's age or birth
+  year, "пішла в декрет у 2020", a surrogate birth date — each is proposed
+  (with the newest known delivery; older ones stay as an extra value plus a
+  note line). **Current pregnancy** (weeks, days after transfer, transfer
+  date, hCG, screening) → the **expected** delivery date in `lastDelivery`,
+  so nobody contacts her before term: `npm run intake:prep -- due --at
+  <message date> --weeks N` or `-- due --transfer <date>` (day-5 embryo:
+  transfer + 261 days); note line «очікувані пологи ≈ДД.ММ.РРРР (N тиж. на
+  ДД.ММ.РРРР; двійня — раніше) — перевірити». A pregnancy that ended
+  (miscarriage, failed transfer) gets no expected date.
 - `experience` — number of prior egg donations.
 - `education` — `Higher` / `Technical` / `Secondary` / `Bachelor` / `Master`
   / `PhD`.
@@ -158,6 +168,10 @@ myComment:
   whatever its content, one line each:
   `🔏DD.MM.YYYY HH:MM: «<message text verbatim>»`.
 - Conflicting statements → newest in the field, the other in `myComment`.
+  In the proposal flow (`intake:proposals`) a conflicting value is proposed as
+  a field too: two values side by side (e.g. `birth` 1984 and 1985, `ownKids`
+  2 and 3) are fine, the admin keeps the right one; a key-value beats a note.
+  The note still gets one line with the quote and «перевірити».
 - Validate YAML before saving.
 
 ### Extraction rules
@@ -186,14 +200,27 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
 9. **Multiple roles.** One person in several program types → all roles in
    `userRole`, terms for each role on separate lines; drop nothing secondary.
 10. **Contacts.** Every channel, username, number and restriction ("Telegram
-    only", "no calls") once, no duplicates.
+    only", "no calls") once, no duplicates. Never lose a contact: an own phone
+    → `phone`; a third-party one (clinic, curator, agency, ad) → the card
+    found by `phone` in searchId, or a separate draft (`agencyName`/`name`,
+    `userRole` cl/ag, `phone`, message link). Contact cards and group posts
+    with contacts are in `chat.txt` (see Batch prep).
 11. **Negatives.** Keep meaningful absences, exclusions, refusals ("no
     abroad", "no full relocation", "no chronic diseases").
 12. **No over-summarising.** Never replace specifics with generic phrases
     ("good conditions", "has experience").
 13. **No assumptions.** Do not infer missing facts, turn a wish into an
     agreement, or a program location into an address.
-14. **Completeness check.** Before saving, re-read each source message and
+14. **Selection data.** Keep everything that helps choose a candidate for a
+    surrogacy or egg-donation program, even from small talk: age, children
+    (count, ages, deliveries, C-sections, weights), current pregnancy and
+    term, program history (clinic, agency, year, attempts, outcomes,
+    payments), AMH, cycle, stimulation response, diagnoses and operations
+    (polyps, hysteroscopy, dysplasia, thyroid), smoking/alcohol, weight and
+    BMI, marital status and partner's consent, employment and benefits,
+    residence and travel limits, documents (passport), readiness to relocate
+    or go abroad, motivation, plans for next programs, attitude to the role.
+15. **Completeness check.** Before saving, re-read each source message and
     confirm every meaningful statement sits in a field or in `myComment`.
 
 Illustrative only, fictional, never written to the database:
@@ -217,12 +244,142 @@ myComment: |
 
 ## Phase 2 — write to KnowMe
 
+### Runner (`npm run intake:proposals`)
+
+`scripts/proposalIntake.cjs` writes a prepared plan as the **inspector's
+proposals** with the app's own code (`profileProposalService`,
+`buildEditorProposal`) in unified storage, through firebase-admin with
+`databaseAuthVariableOverride` so database rules apply as for the inspector.
+Do not rebuild this by hand in a new chat.
+
+    npm run intake:proposals -- --plan <plan.json> --log <log.json> --dry
+    npm run intake:proposals -- --plan <plan.json> --log <log.json>
+
+- Plan item: `{ key, cardId?, changes, note? }`. With `cardId` — a proposal to
+  the card; without — a new draft (the log remembers its id, so a rerun
+  extends the same draft).
+- Reruns and later batches only **add** values that are neither on the card
+  nor proposed by the inspector before. "Proposed before" is the log's
+  `proposed` plus the card's proposal history
+  (`multiData/profileProposals/live/history/update/{cardId}`, inspector
+  entries), so it also works without the earlier batch's log. A value proposed
+  before and now absent from the proposal was settled by an admin and is never
+  re-proposed (`skipped`). A field missing from the existing proposal but
+  carrying new values from a new batch is added to it. If the whole proposal
+  is gone, a new one is created only with such new values; if none are left,
+  the result is `overlay-settled-by-admin`.
+- Facts already on the card are not repeated, neither in the proposal nor in
+  the note. A value derived from a direct quote (age → `birth`, children →
+  `ownKids`, child's age → `lastDelivery`, donations → `experience`) is always
+  proposed as a field, even when it conflicts with the card or draft, plus a
+  note line with the quote and «перевірити». On a card it becomes
+  `{from, to}`; on a draft whose scalar is already set the runner keeps both
+  values as an array — intended, the admin picks one. Only guesses without
+  such a quote (role, clinic, «ймовірно») stay note-only. A pending
+  scalar replacement (`{from, to}`) is left untouched and reported in
+  `pending` for manual review.
+- A failed note write is logged as `noteError` without losing the card id.
+- `telegram` is ordered by `orderTelegram`: message links first,
+  `tg://user?id=N` stored as `idN`, no duplicates.
+- At most 10 message links (`https://t.me/c/...`) per card: the runner counts
+  the links already on the card plus those in the inspector's proposal (or in
+  the draft) and adds only as many new ones as fit (`capTelegramLinks`). The
+  rest are dropped and reported as `linksDropped`; other telegram values
+  (`@nick`, `idN`) and other link kinds are not limited. Links already over
+  the limit on a card are not removed by the runner.
+- `note` is appended once to the inspector's note on the card.
+- Plan and log contain personal data: keep them outside the repository.
+- Local QA of the result: `npm run start:unified`, login via
+  `scripts/qa-login.mjs`.
+
+### Batch prep (`npm run intake:prep`)
+
+`scripts/telegramBatchPrep.cjs` does the reading and matching that every
+batch session used to rewrite by hand. Output stays in `<dir>` outside the
+repository (personal data).
+
+    npm run intake:prep -- flatten --export <batch_NNN.json> --out <dir>
+    npm run intake:prep -- match --out <dir>
+    npm run intake:prep -- report --log <log.json>
+
+- `flatten` (no database): `<dir>/chat.txt` lines `id date ↩reply text`,
+  grouped by sender, so each person is read in one pass. Dropped: the game
+  bot (`user1232884816` «Крокодил», `via_bot`, `--bot <id>,…`), service
+  messages, senders without `user…` id (posted as the group), media without
+  text, bare reactions («))», «Дякую»), and inside game windows (≥3 bot
+  messages, 5 min before to 10 min after) chatter under 100 characters without
+  digits. Short answers outside the game («Я Полтава») are kept: they are facts.
+  Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
+  `joined`; those who only joined appear with no lines. Contacts are never
+  dropped: a contact card (`contact_information`) becomes «[контакт: імʼя,
+  телефон]», lines with @username, t.me, phone or messenger survive the noise
+  and game filters, and posts sent as the group (no `user…` id) that carry a
+  contact go to a closing block «## група (без відправника)». Lines end with
+  cues `⚑контакт`, `⚑вагітність` (→ expected `lastDelivery`), `⚑діти`
+  (→ `ownKids`/`lastDelivery`) — hints, not facts. `senders.json` keeps
+  the chat id (link base `https://t.me/c/<id without -100>/`) and message dates.
+- `match` (read-only, the runner's `bootstrap()` with the inspector's rules):
+  searchId keys display name → @username → `idN`; each found id is resolved
+  as a card (`fetchUserById`) or an unpublished inspector draft
+  (`service.getDraft({operation:'create', cardId, createdBy})`). Exact keys
+  (`idN`, @username) win over the name: a name with more than
+  `NAME_DESCRIBE_LIMIT` (3) hits is not resolved, only counted (`name×N`).
+  One card by an exact key → overlay; otherwise one inspector draft by an
+  exact key → `draft-extend` (a card that matched only by name is shown as
+  «не ціль, перевірити» and is not written); otherwise exactly one card by
+  name → overlay marked «лише за іменем — перевірити», but a name of 1–2
+  letters (after `УК СМ`/`КМСД` prefixes, @username, emoji) is no
+  identification → new draft with the candidate in the reason. Inspector
+  drafts next to the chosen card → duplicates (mark once in the card's note,
+  leave the draft unchanged); otherwise one inspector draft by name →
+  `draft-extend`. A `draft-extend` target's
+  `cardId` goes to `log.seed.json` (copy it into the runner's log before the
+  first run, otherwise the runner creates a duplicate); otherwise → new draft
+  (several cards by name, or none). The inspector's proposal
+  history is split into pending / accepted (on the card) / rejected (gone):
+  never re-propose rejected values. `notes.txt` holds per target the card's
+  fields, the overlay, decisions and only the `- …` lines and recorded
+  `telegramId` of the inspector's note — enough to skip facts already written.
+  Message links are hidden there; instead the line `links N/10` gives their
+  count on the card plus the overlay (or in the draft), so a plan does not
+  need to count them in the database. `notes.txt` holds only this batch's
+  targets and their duplicates; accepted / rejected message links are shown
+  as a count. The console table also shows the join date.
+- `notes --out <dir> --ids A,B [--width 200]`: the blocks of `notes.txt` for
+  those targets only, lines cut to the width — read notes this way, one call
+  per batch for all targets with new facts, never the whole file.
+- `report`: one table from the runner's log (card, action, fields, errors).
+- `due --at <YYYY-MM-DD> --weeks N [--days D]` or `due --transfer
+  <YYYY-MM-DD> [--embryo-day 5]`: expected delivery date (40 weeks) for
+  `lastDelivery`.
+- Notes for this flow: quote lines `ДД.ММ.РРРР | #id | поле | «цитата»`, then
+  `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines; structured fields
+  from a direct quote (also conflicting ones, see Runner), guesses only in the
+  note with «перевірити»;
+  `- telegramId: N (у telegram як idN).` only when the note lacks it;
+  only-joined contacts also get `- У партії лише вступ до чату ДД.ММ.РРРР,
+  повідомлень немає.`; no note when nothing is new.
+
 Claude Code session on `knowme-app/main`, attach the YAML: "Import
 telegram_intake.yaml per docs/telegram-chat-intake.md".
 
 1. Parse YAML; drop the illustrative example.
 2. Convert: `birth`, `lastDelivery`, `lastCycle` → `YYYY-MM-DD`; all values
-   to strings; `userRole` also written to `role`.
+   to strings; `userRole` also written to `role`. A numeric Telegram user id
+   (`tg://user?id=N` or bare `N`) → `idN` as the **first** element of
+   `telegram`. The card shows only the last element, so with a display name
+   or username after it the id stays hidden but indexed in `searchId`; when
+   it is the only value, the card links it to `tg://user?id=N`, or to
+   `tg://openmessage?user_id=N` on Android, whose Telegram client does not
+   handle `tg://user` (`CONTACT_LINK_BUILDERS.telegram`). Either opens the
+   chat only if the account already knows that user. Search finds it as `idN`.
+   Message links into the group chat (`https://t.me/c/<chat>/<message>`) from
+   the export's `telegram` key are kept too, **first** in `telegram` (all of
+   them, also when no card was found): they say where the person was seen and
+   are indexed in `searchId`, but they are not a contact, so the visible last
+   element stays the username or `idN`. On a found card they go into the
+   inspector's proposal; accepting one puts it at the front of the array
+   (`applyOverlayToCard`, `isTelegramMessageLink`).
 3. Match: `searchId/{buildSearchIdValueKey('telegram', value)}` for each
    `telegram` value (display name first), then `phone`
    (`readSearchIdEntryIds`). Exactly one card → that card. Zero, or two and

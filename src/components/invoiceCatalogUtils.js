@@ -790,6 +790,11 @@ export const resolveServiceRow = (entry, catalogItemsById, priceContext = {}) =>
   };
 };
 
+// The checkbox selects the package itself, not its independently added payment-share lines.
+// Retain the draft package for reactivation, but never include it in issued documents while off.
+export const getIncludedInvoiceEntries = (entries, includePackageInPdf = true) =>
+  (Array.isArray(entries) ? entries : []).filter(entry => includePackageInPdf || entry.kind !== 'package');
+
 export const resolveInvoiceServiceRows = (invoiceServices, catalogItemsById, priceContext = {}) =>
   (Array.isArray(invoiceServices) ? invoiceServices : []).map(entry => resolveServiceRow(entry, catalogItemsById, priceContext));
 

@@ -36,6 +36,7 @@ const { get, ref, remove, runTransaction } = require('firebase/database');
 const { removeCardAndSearchId } = require('components/config');
 const { purgeCardOverlays } = require('../multiAccountEdits');
 const { ADMIN_UIDS } = require('../accessLevel');
+const { usesUnifiedProposalStorage } = require('../profileProposalStoragePaths');
 const {
   deleteCreateProfileMutation,
   deleteProfileByCardId,
@@ -102,7 +103,7 @@ describe('deleteCreateProfileMutation', () => {
     await deleteCreateProfileMutation({ cardId: 'card-1', creatorUid: 'author-1' });
 
     expect(purgeCardOverlays).toHaveBeenCalledWith('card-1');
-    expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1', { notify: false });
+    expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1');
     expect(removed).toContain('comments/card-1');
     expect(removed).toContain('multiData/profileMutations/author-1/card-1');
   });
@@ -157,7 +158,9 @@ describe('deleteCreateProfileMutation', () => {
 
     await expect(deleteProfileByCardId({ cardId: 'card-1', actorUid: ADMIN_UIDS[0] }))
       .resolves.toEqual({ deletedDraft: false, failures: [] });
-    expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1');
+    expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1', {
+      purgeProposals: usesUnifiedProposalStorage, strict: true,
+    });
     expect(removed).toEqual([]);
   });
 
@@ -174,12 +177,12 @@ describe('deleteCreateProfileMutation', () => {
 
   it('відмовляє у видаленні, поки триває публікація', async () => {
     runTransaction.mockImplementation(async (_node, updater) => ({
-      committed: updater({ ...MUTATION, status: 'publishing' }) !== undefined,
+      committed: updater({ ...MUTATION, status: 'publishing', publicationAttemptId: 'test-attempt' }) !== undefined,
     }));
 
     await expect(deleteProfileByCardId({
       cardId: 'card-1', creatorUid: 'author-1', actorUid: ADMIN_UIDS[0],
-    })).rejects.toThrow('Анкета публікується');
+    })).rejects.toThrow('Анкета змінилася або публікується');
     expect(removed).toEqual([]);
     expect(removeCardAndSearchId).not.toHaveBeenCalled();
   });
