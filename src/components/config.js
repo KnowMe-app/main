@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { RULES_DEPLOY_HINT } from '../utils/rulesDeployHint';
+import { invalidatingLiveSearchMemo } from 'utils/liveSearchMemo';
 import { getAuth } from 'firebase/auth';
 import { getDownloadURL as firebaseGetDownloadURL, getStorage, uploadBytes, ref, deleteObject, listAll as firebaseListAll, getBytes, getMetadata, updateMetadata } from 'firebase/storage';
 import {
@@ -6141,7 +6142,7 @@ export const updateProfileRole = async (userId, nextRole) => {
   });
 };
 
-export const updateDataInRealtimeDB = async (userId, uploadedInfo, condition, { revisionNeutral = false } = {}) => {
+export const updateDataInRealtimeDB = invalidatingLiveSearchMemo(async (userId, uploadedInfo, condition, { revisionNeutral = false } = {}) => {
   try {
     // Права (`multiDataSourceUserIds`, `screenAccess`) видають лише адміни, і
     // правила бази відкидають їх від будь-кого іншого — разом з усім вузлом.
@@ -6164,7 +6165,7 @@ export const updateDataInRealtimeDB = async (userId, uploadedInfo, condition, { 
     );
     throw error;
   }
-};
+});
 
 /**
  * Зберегти анкету, яка живе тільки в нових вузлах.
@@ -6174,7 +6175,7 @@ export const updateDataInRealtimeDB = async (userId, uploadedInfo, condition, { 
  * тож і дзеркалити нема куди. Натомість цей писач сам тримає в актуальному
  * стані `searchId`: анкету, заведену у вебі, шукають саме за контактами.
  */
-export const updateProfileNodesInRTDB = async (userId, uploadedInfo, condition, skipIndexing = false) => {
+export const updateProfileNodesInRTDB = invalidatingLiveSearchMemo(async (userId, uploadedInfo, condition, skipIndexing = false) => {
   try {
     uploadedInfo = sanitizeUploadedInfoPhones(uploadedInfo);
     // Попередній стан потрібен лише для звірки пошукових індексів. Коли анкету
@@ -6263,7 +6264,7 @@ export const updateProfileNodesInRTDB = async (userId, uploadedInfo, condition, 
     console.error('Сталася помилка під час збереження даних в Realtime Database3:', error);
     throw error;
   }
-};
+});
 // export const auth = getAuth(app);
 
 export const deletePhotos = async (userId, photoUrls = []) => {
@@ -7938,7 +7939,7 @@ export const reportSearchIdIndexFailure = ({ searchIdKey, action, error }) => {
 };
 
 // Функція для оновлення або видалення пар у searchId
-export const updateSearchId = async (searchKey, searchValue, userId, action, { verify = false, throwOnError = false } = {}) => {
+export const updateSearchId = invalidatingLiveSearchMemo(async (searchKey, searchValue, userId, action, { verify = false, throwOnError = false } = {}) => {
   // Ключ потрібен і в `catch`: без нього тост каже «щось не записалось», а це
   // та сама мовчанка, тільки гучніша.
   let failedSearchIdKey = '';
@@ -8002,7 +8003,7 @@ export const updateSearchId = async (searchKey, searchValue, userId, action, { v
     reportSearchIdIndexFailure({ searchIdKey: failedSearchIdKey, action, error });
     if (throwOnError) throw error;
   }
-};
+});
 
 const extractIndexableFieldValues = rawValue => {
   if (rawValue === undefined || rawValue === null) return [];
@@ -11106,7 +11107,7 @@ export const createSearchIds = async onProgress => {
 };
 
 // Функція для видалення пар у searchId
-export const removeSearchId = async userId => {
+export const removeSearchId = invalidatingLiveSearchMemo(async userId => {
   const db = getDatabase();
 
   // Отримуємо всі пари в searchId
@@ -11140,10 +11141,10 @@ export const removeSearchId = async userId => {
       console.log(`Знято з searchId записів: ${Object.keys(updates).length}`);
     }
   }
-};
+});
 
 // Функція для видалення пар у searchId
-export const removeSpecificSearchId = async (userId, searchedValue) => {
+export const removeSpecificSearchId = invalidatingLiveSearchMemo(async (userId, searchedValue) => {
   const db = getDatabase();
 
   const [searchKey, searchValue] = Object.entries(searchedValue)[0];
@@ -11166,7 +11167,7 @@ export const removeSpecificSearchId = async (userId, searchedValue) => {
       console.log(`Видалено пару в searchId: ${key}`);
     }
   }
-};
+});
 
 // Фільтр за роллю користувача
 const filterByUserRole = value => {
@@ -11906,7 +11907,7 @@ const removePublicCommentsOfDeletedCard = async userId => {
   }
 };
 
-export const removeCardAndSearchId = async (userId, { purgeProposals = false } = {}) => {
+export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, { purgeProposals = false } = {}) => {
   const db = getDatabase();
 
   try {
@@ -12018,7 +12019,7 @@ export const removeCardAndSearchId = async (userId, { purgeProposals = false } =
     console.error(`Помилка під час видалення searchId для userId: ${userId}`, error);
     if (purgeProposals) throw error;
   }
-};
+});
 /**
  * Усі анкети одним читанням — з вузлів, а не з legacy-колекції.
  *

@@ -1,5 +1,6 @@
 import { canGrantProfilePrivileges, isAdminUid } from './accessLevel';
 import { areProposalValuesEqual, buildProposalPreview } from './profileProposals';
+import { invalidatingLiveSearchMemo } from './liveSearchMemo';
 
 const SERVICE_ERROR_CODES = new Set([
   'INVALID_DRAFT', 'AUTH_REQUIRED', 'PERMISSION_DENIED', 'DRAFT_NOT_FOUND', 'TARGET_NOT_FOUND',
@@ -34,13 +35,20 @@ const classifyError = (error, fallback) => {
   return new ProfileProposalError(code || fallback, error);
 };
 
-const run = async (fallback, operation) => {
+const runOperation = async (fallback, operation) => {
   try {
     return await operation();
   } catch (error) {
     throw classifyError(error, fallback);
   }
 };
+
+// Запис чернетки чи пропозиції міняє те, що знаходить пошук за контактом, —
+// памʼять такого пошуку (`utils/liveSearchMemo`) скидається.
+const runWrite = invalidatingLiveSearchMemo(runOperation);
+const run = (fallback, operation) => (
+  fallback === 'WRITE_FAILED' ? runWrite(fallback, operation) : runOperation(fallback, operation)
+);
 
 const isKey = value => typeof value === 'string' && value.trim() === value && value.length > 0 && !/[.#$[\]/]/.test(value);
 const isDraftOperation = operation => operation === 'create' || operation === 'update';

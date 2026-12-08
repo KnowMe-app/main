@@ -19,7 +19,8 @@ import { parseUkTriggerQuery } from '../utils/parseUkTrigger';
 import { SEARCH_ID_INDEXED_FIELDS, normalizeSearchIdInput, normalizeSearchDateComparableValue, requiresLiveSearchIdLookup } from '../utils/searchKeyUtils';
 import { isMatchingSummaryCard } from '../utils/matchingCardIndex';
 import { buildSearchSuggestions } from '../utils/searchQueryStorage';
-import { fetchOwnSearchQueries } from './config';
+import { auth, fetchOwnSearchQueries } from './config';
+import { liveSearchMemoGeneration, readLiveSearchMemo, rememberLiveSearch } from '../utils/liveSearchMemo';
 import {
   buildJsonProfileSearchValues,
   buildJsonStateCard,
@@ -1204,6 +1205,20 @@ const formatCachedSearchResult = cachedResult => {
 
 // Ключ запиту, що летить: параметри й опції пошуку. Функцій і циклів в опціях
 // немає, але якщо колись зʼявляться — такий запит просто не ділиться.
+// Значення списку `[id…, id…]` шукаються паралельно, але не всі разом: список
+// з JSON буває на десятки анкет, і стільки запитів одразу база не вдячно
+// прийме.
+const REPEATED_SEARCH_CONCURRENCY = 6;
+
+// Прогін одного значення зі списку несе, крім номера запиту, номер свого
+// місця: паралельні прогони пишуть кожен у свій кошик, а не в спільний.
+const searchRequestBase = requestId => (
+  requestId && typeof requestId === 'object' ? requestId.base : requestId
+);
+const searchRequestSlot = requestId => (
+  requestId && typeof requestId === 'object' ? requestId.slot : undefined
+);
+
 const buildSearchInFlightKey = (params, options, offline) => {
   try {
     return JSON.stringify([params, options, Boolean(offline)]);
@@ -1345,20 +1360,23 @@ const SearchBar = ({
     const collector = repeatedSearchCollectorRef.current;
     if (
       !collector ||
-      collector.requestId !== requestId ||
+      collector.requestId !== searchRequestBase(requestId) ||
       !output ||
       Object.keys(output).length === 0
     ) return;
 
-    const targetResults = collector.currentResults || collector.results;
+    const slot = searchRequestSlot(requestId);
+    const targetResults = slot !== undefined && collector.slotResults?.[slot]
+      ? collector.slotResults[slot]
+      : collector.currentResults || collector.results;
     mergeSearchResultMap(targetResults, output);
   };
 
   const applyUsers = (nextUsers, requestId = null) => {
-    if (requestId !== null && activeSearchRequestRef.current !== requestId) return;
+    if (requestId !== null && activeSearchRequestRef.current !== searchRequestBase(requestId)) return;
 
     const collector = repeatedSearchCollectorRef.current;
-    if (collector && collector.requestId === requestId) {
+    if (collector && collector.requestId === searchRequestBase(requestId)) {
       collector.lastUsers = nextUsers;
       collector.users = nextUsers;
       collectSearchOutput(nextUsers, requestId);
@@ -1368,10 +1386,10 @@ const SearchBar = ({
   };
 
   const applyState = (nextState, requestId = null) => {
-    if (requestId !== null && activeSearchRequestRef.current !== requestId) return;
+    if (requestId !== null && activeSearchRequestRef.current !== searchRequestBase(requestId)) return;
 
     const collector = repeatedSearchCollectorRef.current;
-    if (collector && collector.requestId === requestId) {
+    if (collector && collector.requestId === searchRequestBase(requestId)) {
       collector.lastState = nextState;
       collector.states = nextState;
       collectSearchOutput(nextState, requestId);
@@ -1381,10 +1399,10 @@ const SearchBar = ({
   };
 
   const applyUserNotFound = (nextValue, requestId = null) => {
-    if (requestId !== null && activeSearchRequestRef.current !== requestId) return;
+    if (requestId !== null && activeSearchRequestRef.current !== searchRequestBase(requestId)) return;
 
     const collector = repeatedSearchCollectorRef.current;
-    if (collector && collector.requestId === requestId) {
+    if (collector && collector.requestId === searchRequestBase(requestId)) {
       collector.lastUserNotFound = nextValue;
       return;
     }
@@ -1832,7 +1850,45 @@ const SearchBar = ({
   };
 
   const searchInFlightRef = useRef(new Map());
+  // Пошук за контактом адміна на `AddNewProfile` памʼятається в цій вкладці
+  // (`liveLookupMemoMs`, `utils/liveSearchMemo`): повтор того самого списку id
+  // не чекає на базу вдруге. Кеш запитів (localStorage) для таких пошуків
+  // лишається вимкненим — див. `requiresLiveSearchIdLookup`.
+  const buildLiveSearchMemoKey = (params, extraOptions) => {
+    const ttlMs = Number(searchOptions?.liveLookupMemoMs) || 0;
+    if (!(ttlMs > 0)) return null;
+    const [key] = Object.entries(params || {})[0] || [];
+    if (!requiresLiveSearchIdLookup(key)) return null;
+    if (extraOptions?.limitedFields ?? searchOptions?.limitedFields) return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+    const viewerId = auth.currentUser?.uid;
+    if (!viewerId) return null;
+    const flightKey = buildSearchInFlightKey(params, {
+      ...(searchOptions || {}),
+      forceEqualToAllCards: false,
+      ...extraOptions,
+    }, false);
+    return flightKey ? JSON.stringify([viewerId, flightKey]) : null;
+  };
+
   const cachedSearch = async (params, extraOptions = {}) => {
+    const memoKey = buildLiveSearchMemoKey(params, extraOptions);
+    if (!memoKey) return searchWithQueryCache(params, extraOptions);
+    const ttlMs = Number(searchOptions?.liveLookupMemoMs) || 0;
+    const remembered = readLiveSearchMemo(memoKey, ttlMs);
+    if (remembered.hit) {
+      if (perfDebugEnabledRef.current) {
+        console.debug('[SearchPerf][live-memo-hit]', { params, options: extraOptions });
+      }
+      return remembered.value;
+    }
+    const startedAtGeneration = liveSearchMemoGeneration();
+    const res = await searchWithQueryCache(params, extraOptions);
+    rememberLiveSearch(memoKey, res, startedAtGeneration);
+    return res;
+  };
+
+  const searchWithQueryCache = async (params, extraOptions = {}) => {
     const [key, value] = Object.entries(params)[0] || [];
     // A limited search returns a projection of a record, not the record. It stays
     // out of the shared card cache entirely - reading from it could hand back a
@@ -2195,7 +2251,7 @@ const SearchBar = ({
       committed = false,
     } = options;
     const requestId = inheritedRequestId ?? ++activeSearchRequestRef.current;
-    const isStaleRequest = () => activeSearchRequestRef.current !== requestId;
+    const isStaleRequest = () => activeSearchRequestRef.current !== searchRequestBase(requestId);
 
     if (inheritedRequestId === null && repeatedSearchCollectorRef.current?.requestId !== requestId) {
       repeatedSearchCollectorRef.current = null;
@@ -2363,23 +2419,37 @@ const SearchBar = ({
       repeatedSearchCollectorRef.current = collector;
 
       try {
-        for (const [index, value] of repeatedValues.entries()) {
-          collector.currentValue = value;
-          collector.currentResults = {};
+        // Значення шукаються паралельно (доти — строго одне за одним, і
+        // список з дюжини id чекав дюжину відповідей бази поспіль). Кожен
+        // прогін пише у свій кошик (`slotResults`), а видача складається
+        // потім у порядку списку.
+        collector.slotResults = repeatedValues.map(() => ({}));
+        repeatedValues.forEach((value, index) => {
           collector.searchContexts[index] = buildRepeatedSearchContext(value);
-          collector.lastState = undefined;
-          collector.lastUsers = undefined;
-          collector.lastUserNotFound = false;
+        });
+        let nextIndex = 0;
+        const runNext = async () => {
+          while (nextIndex < repeatedValues.length && !isStaleRequest()) {
+            const index = nextIndex;
+            nextIndex += 1;
+            // eslint-disable-next-line no-await-in-loop
+            await executeWriteData(repeatedValues[index], {
+              requestId: { base: requestId, slot: index },
+              suppressHistory: true,
+              suppressSearchExecuted: true,
+            });
+          }
+        };
+        await Promise.all(Array.from(
+          { length: Math.min(REPEATED_SEARCH_CONCURRENCY, repeatedValues.length) },
+          runNext,
+        ));
+        if (isStaleRequest()) return;
 
-          await executeWriteData(value, {
-            requestId,
-            suppressHistory: true,
-            suppressSearchExecuted: true,
-          });
-          if (isStaleRequest()) return;
-
+        repeatedValues.forEach((value, index) => {
+          collector.currentResults = collector.slotResults[index];
           flushRepeatedSearchValue(collector, value, index);
-        }
+        });
       } finally {
         if (repeatedSearchCollectorRef.current?.requestId === requestId) {
           repeatedSearchCollectorRef.current = null;
