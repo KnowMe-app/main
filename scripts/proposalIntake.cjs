@@ -50,6 +50,30 @@ const orderTelegram = values => {
   return [...clean.filter(isTelegramMessageLink), ...clean.filter(value => !isTelegramMessageLink(value))];
 };
 
+const TELEGRAM_LINK_LIMIT = 10;
+
+/**
+ * Не більше `limit` лінків на повідомлення (`https://t.me/c/...`) у telegram
+ * картки: з нових лишаємо лише стільки лінків, скільки вільних місць після
+ * наявних (картка + пропозиція). Інші значення (нік, idN) — без обмежень.
+ */
+const capTelegramLinks = (values, existing, limit = TELEGRAM_LINK_LIMIT) => {
+  const have = new Set(asList(existing).map(String).filter(isTelegramMessageLink));
+  let room = Math.max(0, limit - have.size);
+  let dropped = 0;
+  const kept = asList(values).filter(value => {
+    if (!isTelegramMessageLink(value) || have.has(String(value))) return true;
+    if (room > 0) {
+      room -= 1;
+      have.add(String(value));
+      return true;
+    }
+    dropped += 1;
+    return false;
+  });
+  return { values: kept, dropped };
+};
+
 /** Чого з бажаного ще немає ні в картці, ні в наявній пропозиції. */
 const missingValues = (wanted, ...present) => {
   const have = new Set(present.flatMap(asList).map(String));
@@ -72,13 +96,21 @@ const extendOverlayChanges = (currentChanges, wanted, card, proposedBefore = {})
   const pending = [];
   const proposed = {};
   const fresh = {};
+  let linksDropped = 0;
+  const capped = (field, extra, existing) => {
+    if (field !== 'telegram') return extra;
+    const { values, dropped } = capTelegramLinks(extra, existing);
+    linksDropped += dropped;
+    return values;
+  };
   Object.entries(wanted).forEach(([field, value]) => {
     const change = currentChanges[field];
     if (!change) {
       // Поля немає в оверлеї: або адмін його розібрав (значення пропонувались
       // раніше — не повертаємо), або це нові дані партії — їх додаємо.
-      const extra = missingValues(value, card?.[field], proposedBefore[field]);
-      if (extra.length) fresh[field] = extra; else skipped.push(field);
+      const missing = missingValues(value, card?.[field], proposedBefore[field]);
+      const extra = capped(field, missing, card?.[field]);
+      if (extra.length) fresh[field] = extra; else if (!missing.length) skipped.push(field);
       return;
     }
     if (!Array.isArray(change.added)) {
@@ -86,14 +118,18 @@ const extendOverlayChanges = (currentChanges, wanted, card, proposedBefore = {})
       return;
     }
     proposed[field] = asList(change.added);
-    const extra = missingValues(value, change.added, card?.[field], proposedBefore[field]);
+    const extra = capped(
+      field,
+      missingValues(value, change.added, card?.[field], proposedBefore[field]),
+      [...asList(card?.[field]), ...asList(change.added)],
+    );
     if (!extra.length) return;
     const merged = field === 'telegram' ? orderTelegram([...extra, ...change.added]) : [...change.added, ...extra];
     next[field] = { ...change, added: merged };
     added[field] = extra.length;
     proposed[field] = [...proposed[field], ...extra];
   });
-  return { changes: next, added, skipped, pending, proposed, fresh };
+  return { changes: next, added, skipped, pending, proposed, fresh, linksDropped };
 };
 
 /** Значення поля для buildEditorProposal: картка + нові, telegram — лінки першими. */
@@ -219,6 +255,7 @@ const runItem = async (ctx, item, logEntry, dry) => {
   const { service, fetchUserById, buildEditorProposal, reserveProfileCardId } = ctx;
   const changes = withTelegramOrder(item.changes || {});
   const cardId = item.cardId || logEntry?.cardId;
+  const withDropped = (result, dropped) => (dropped ? { ...result, linksDropped: dropped } : result);
 
   if (!item.cardId) {
     if (cardId) {
@@ -226,25 +263,33 @@ const runItem = async (ctx, item, logEntry, dry) => {
       if (draft && draft.status !== 'accepted') {
         const data = { ...draft.data };
         const added = {};
+        let dropped = 0;
         Object.entries(changes).forEach(([field, value]) => {
-          const extra = missingValues(value, data[field]);
+          let extra = missingValues(value, data[field]);
+          if (field === 'telegram') {
+            const cap = capTelegramLinks(extra, data[field]);
+            extra = cap.values;
+            dropped += cap.dropped;
+          }
           if (!extra.length) return;
           data[field] = field === 'telegram' ? orderTelegram([...extra, ...asList(data[field])]) : [...asList(data[field]), ...extra];
           if (data[field].length === 1) [data[field]] = data[field];
           added[field] = extra.length;
         });
         if (Object.keys(added).length && !dry) await service.saveDraft({ ...draft, data }, { expected: draft });
-        return { action: 'draft-extend', cardId, added };
+        return withDropped({ action: 'draft-extend', cardId, added }, dropped);
       }
       if (!draft) throw new Error(`logged draft ${cardId} is gone — check before recreating`);
       return runItem(ctx, { ...item, cardId }, logEntry, dry); // опубліковано → оверлей
     }
-    if (dry) return { action: 'draft-new', fields: Object.keys(changes) };
+    const cap = changes.telegram ? capTelegramLinks(changes.telegram, []) : { dropped: 0 };
+    const draftChanges = cap.dropped ? { ...changes, telegram: cap.values } : changes;
+    if (dry) return withDropped({ action: 'draft-new', fields: Object.keys(draftChanges) }, cap.dropped);
     const newId = reserveProfileCardId();
     const locator = { operation: 'create', cardId: newId, createdBy: INSPECTOR_UID };
-    const proposal = buildEditorProposal({ locator, expected: null, base: {}, visible: {} }, changes);
+    const proposal = buildEditorProposal({ locator, expected: null, base: {}, visible: {} }, draftChanges);
     await service.createDraft(proposal);
-    return { action: 'draft-new', cardId: newId, fields: Object.keys(changes) };
+    return withDropped({ action: 'draft-new', cardId: newId, fields: Object.keys(draftChanges) }, cap.dropped);
   }
 
   const card = await fetchUserById(cardId, { includePhotos: false });
@@ -254,7 +299,7 @@ const runItem = async (ctx, item, logEntry, dry) => {
   const before = mergeProposed(proposedFromHistory(history, INSPECTOR_UID), logEntry?.proposed);
   const current = await service.getDraft(locator);
   if (current) {
-    const { changes: next, added, skipped, pending, proposed, fresh } = extendOverlayChanges(
+    const { changes: next, added, skipped, pending, proposed, fresh, linksDropped } = extendOverlayChanges(
       current.changes || {}, changes, card, before,
     );
     let originalValues = current.originalValues;
@@ -267,23 +312,30 @@ const runItem = async (ctx, item, logEntry, dry) => {
     if (Object.keys(added).length && !dry) {
       await service.saveDraft({ ...current, changes: next, originalValues }, { expected: current });
     }
-    return { action: 'overlay-extend', cardId, added, skipped, pending, proposed };
+    return withDropped({ action: 'overlay-extend', cardId, added, skipped, pending, proposed }, linksDropped);
   }
+  let dropped = 0;
   const wanted = Object.fromEntries(Object.entries(changes)
-    .map(([field, value]) => [field, missingValues(value, card[field], before[field])])
+    .map(([field, value]) => {
+      const missing = missingValues(value, card[field], before[field]);
+      if (field !== 'telegram') return [field, missing];
+      const cap = capTelegramLinks(missing, card[field]);
+      dropped += cap.dropped;
+      return [field, cap.values];
+    })
     .filter(([, values]) => values.length));
   // Оверлей зник (адмін розібрав) — новий лише з тим, чого ще не пропонували.
   if (!Object.keys(wanted).length) {
     return logEntry?.overlayCreated || Object.keys(before).length
       ? { action: 'overlay-settled-by-admin', cardId, skipped: Object.keys(changes) }
-      : { action: 'card-has-all', cardId };
+      : withDropped({ action: 'card-has-all', cardId }, dropped);
   }
   const edits = editsFor(card, wanted);
-  if (dry) return { action: 'overlay-new', cardId, fields: Object.keys(edits) };
+  if (dry) return withDropped({ action: 'overlay-new', cardId, fields: Object.keys(edits) }, dropped);
   const proposal = buildEditorProposal({ locator, expected: null, base: card, visible: card, rawBase: card }, edits);
   if (!proposal) return { action: 'card-has-all', cardId };
   await service.createDraft(proposal);
-  return { action: 'overlay-new', cardId, fields: Object.keys(edits), overlayCreated: true, proposed: wanted };
+  return withDropped({ action: 'overlay-new', cardId, fields: Object.keys(edits), overlayCreated: true, proposed: wanted }, dropped);
 };
 
 const main = async () => {
@@ -320,14 +372,15 @@ const main = async () => {
         ...result,
         proposed: mergeProposed(previous.proposed, result.proposed),
         overlayCreated: previous.overlayCreated || result.overlayCreated || result.action === 'overlay-extend',
+        linksDropped: result.linksDropped || undefined, // лише цього запуску
         at: Date.now(),
       };
       fs.writeFileSync(values.log, JSON.stringify(log, null, 2));
     }
     if (result.action === 'error') console.log(item.key, result.error);
     else if (values.dry) {
-      const { action, cardId: id, added: add, fields, skipped, pending } = result;
-      console.log(item.key, action, id || '', JSON.stringify({ add: add || fields, skipped, pending }));
+      const { action, cardId: id, added: add, fields, skipped, pending, linksDropped } = result;
+      console.log(item.key, action, id || '', JSON.stringify({ add: add || fields, skipped, pending, linksDropped }));
     }
   }
   console.log(values.dry ? 'DRY' : 'WRITE', JSON.stringify(summary));
@@ -337,4 +390,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

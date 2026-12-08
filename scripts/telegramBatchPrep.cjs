@@ -188,6 +188,10 @@ const compactCard = card => Object.fromEntries(CARD_FIELDS
   .filter(field => card?.[field] != null && card[field] !== '')
   .map(field => [field, card[field]]));
 
+/** Скільки різних лінків `https://t.me/c/...` у поданих списках (картка + оверлей / чернетка). */
+const telegramLinkCount = (...lists) => new Set(lists.flatMap(asList).map(String)
+  .filter(value => /^https?:\/\/t\.me\/c\/\d+\/\d+/i.test(value.trim()))).size;
+
 const overlaySummary = fields => Object.fromEntries(Object.entries(fields || {}).map(([field, change]) => [
   field,
   field === 'telegram'
@@ -240,6 +244,7 @@ const runMatch = async ({ out }) => {
       const note = await read(`multiData/comments/${INSPECTOR_UID}/${id}`);
       targets[id] = {
         kind: 'card', card: compactCard(card), telegram: asList(card.telegram),
+        links: telegramLinkCount(card.telegram, overlay?.fields?.telegram?.added),
         overlay: overlaySummary(overlay?.fields), decisions: historyDecisions(history, overlay?.fields, card, INSPECTOR_UID),
         note: noteDigest(note?.text),
       };
@@ -247,7 +252,7 @@ const runMatch = async ({ out }) => {
       const draft = await ctx.service.getDraft({ operation: 'create', cardId: id, createdBy: INSPECTOR_UID }).catch(() => null);
       const note = await read(`multiData/comments/${INSPECTOR_UID}/${id}`);
       targets[id] = draft && draft.status !== 'accepted'
-        ? { kind: 'draft', data: draft.data, note: noteDigest(note?.text) }
+        ? { kind: 'draft', data: draft.data, links: telegramLinkCount(draft.data?.telegram), note: noteDigest(note?.text) }
         : { kind: 'unreadable' };
     }
     return targets[id];
@@ -291,6 +296,7 @@ const runMatch = async ({ out }) => {
     `== ${id} (${target.kind})`,
     target.kind === 'card' ? `card ${JSON.stringify(target.card)} tg ${JSON.stringify(target.telegram.filter(value => !/t\.me\/c\//.test(value)))}`
       : `draft ${JSON.stringify(target.data)}`,
+    `links ${target.links ?? 0}/10${(target.links ?? 0) >= 10 ? ' — нових t.me/c не додавати' : ''}`,
     target.overlay && Object.keys(target.overlay).length ? `overlay ${JSON.stringify(target.overlay)}` : '',
     target.decisions?.accepted.length ? `accepted ${target.decisions.accepted.join(', ')}` : '',
     target.decisions?.rejected.length ? `REJECTED ${target.decisions.rejected.join(', ')}` : '',
@@ -332,6 +338,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  telegramLinkCount,
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
 };

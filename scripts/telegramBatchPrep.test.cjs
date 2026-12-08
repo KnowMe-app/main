@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
-  historyDecisions, noteDigest, overlaySummary, reportRows,
+  historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -115,4 +115,10 @@ test('ігрове вікно: серія бота відсікає підказ
   ] }] });
   assert.deepEqual(flat.lines.map(line => line.msg), [2, 3]);
   assert.equal(gameWindows([bot(10)], () => true).length, 0);
+});
+
+test('telegramLinkCount — різні лінки t.me/c з картки й оверлея', () => {
+  assert.equal(telegramLinkCount(['https://t.me/c/1/2', '@nick', 'id5'], ['https://t.me/c/1/2', 'https://t.me/c/1/3'], undefined), 2);
+  assert.equal(telegramLinkCount('https://t.me/c/1/9'), 1);
+  assert.equal(telegramLinkCount(undefined), 0);
 });

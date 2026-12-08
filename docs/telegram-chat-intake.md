@@ -249,6 +249,12 @@ Do not rebuild this by hand in a new chat.
 - A failed note write is logged as `noteError` without losing the card id.
 - `telegram` is ordered by `orderTelegram`: message links first,
   `tg://user?id=N` stored as `idN`, no duplicates.
+- At most 10 message links (`https://t.me/c/...`) per card: the runner counts
+  the links already on the card plus those in the inspector's proposal (or in
+  the draft) and adds only as many new ones as fit (`capTelegramLinks`). The
+  rest are dropped and reported as `linksDropped`; other telegram values
+  (`@nick`, `idN`) and other link kinds are not limited. Links already over
+  the limit on a card are not removed by the runner.
 - `note` is appended once to the inspector's note on the card.
 - Plan and log contain personal data: keep them outside the repository.
 - Local QA of the result: `npm run start:unified`, login via
@@ -287,6 +293,9 @@ repository (personal data).
   never re-propose rejected values. `notes.txt` holds per target the card's
   fields, the overlay, decisions and only the `- …` lines and recorded
   `telegramId` of the inspector's note — enough to skip facts already written.
+  Message links are hidden there; instead the line `links N/10` gives their
+  count on the card plus the overlay (or in the draft), so a plan does not
+  need to count them in the database.
 - `report`: one table from the runner's log (card, action, fields, errors).
 - Notes for this flow: quote lines `ДД.ММ.РРРР | #id | поле | «цитата»`, then
   `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines; structured fields
