@@ -137,6 +137,16 @@ myComment:
   abortions, failed programs, egg donations.
 - `lastDelivery`, `lastCycle` — `DD.MM.YYYY`; year only → `01.01.YYYY`;
   month+year → `01.MM.YYYY`; relative ("3 months ago") → from message date.
+  `lastDelivery` is always a field, never note-only: a child's age or birth
+  year, "пішла в декрет у 2020", a surrogate birth date — each is proposed
+  (with the newest known delivery; older ones stay as an extra value plus a
+  note line). **Current pregnancy** (weeks, days after transfer, transfer
+  date, hCG, screening) → the **expected** delivery date in `lastDelivery`,
+  so nobody contacts her before term: `npm run intake:prep -- due --at
+  <message date> --weeks N` or `-- due --transfer <date>` (day-5 embryo:
+  transfer + 261 days); note line «очікувані пологи ≈ДД.ММ.РРРР (N тиж. на
+  ДД.ММ.РРРР; двійня — раніше) — перевірити». A pregnancy that ended
+  (miscarriage, failed transfer) gets no expected date.
 - `experience` — number of prior egg donations.
 - `education` — `Higher` / `Technical` / `Secondary` / `Bachelor` / `Master`
   / `PhD`.
@@ -190,14 +200,27 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
 9. **Multiple roles.** One person in several program types → all roles in
    `userRole`, terms for each role on separate lines; drop nothing secondary.
 10. **Contacts.** Every channel, username, number and restriction ("Telegram
-    only", "no calls") once, no duplicates.
+    only", "no calls") once, no duplicates. Never lose a contact: an own phone
+    → `phone`; a third-party one (clinic, curator, agency, ad) → the card
+    found by `phone` in searchId, or a separate draft (`agencyName`/`name`,
+    `userRole` cl/ag, `phone`, message link). Contact cards and group posts
+    with contacts are in `chat.txt` (see Batch prep).
 11. **Negatives.** Keep meaningful absences, exclusions, refusals ("no
     abroad", "no full relocation", "no chronic diseases").
 12. **No over-summarising.** Never replace specifics with generic phrases
     ("good conditions", "has experience").
 13. **No assumptions.** Do not infer missing facts, turn a wish into an
     agreement, or a program location into an address.
-14. **Completeness check.** Before saving, re-read each source message and
+14. **Selection data.** Keep everything that helps choose a candidate for a
+    surrogacy or egg-donation program, even from small talk: age, children
+    (count, ages, deliveries, C-sections, weights), current pregnancy and
+    term, program history (clinic, agency, year, attempts, outcomes,
+    payments), AMH, cycle, stimulation response, diagnoses and operations
+    (polyps, hysteroscopy, dysplasia, thyroid), smoking/alcohol, weight and
+    BMI, marital status and partner's consent, employment and benefits,
+    residence and travel limits, documents (passport), readiness to relocate
+    or go abroad, motivation, plans for next programs, attitude to the role.
+15. **Completeness check.** Before saving, re-read each source message and
     confirm every meaningful statement sits in a field or in `myComment`.
 
 Illustrative only, fictional, never written to the database:
@@ -287,7 +310,13 @@ repository (personal data).
   messages, 5 min before to 10 min after) chatter under 100 characters without
   digits. Short answers outside the game («Я Полтава») are kept: they are facts.
   Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
-  `joined`; those who only joined appear with no lines. `senders.json` keeps
+  `joined`; those who only joined appear with no lines. Contacts are never
+  dropped: a contact card (`contact_information`) becomes «[контакт: імʼя,
+  телефон]», lines with @username, t.me, phone or messenger survive the noise
+  and game filters, and posts sent as the group (no `user…` id) that carry a
+  contact go to a closing block «## група (без відправника)». Lines end with
+  cues `⚑контакт`, `⚑вагітність` (→ expected `lastDelivery`), `⚑діти`
+  (→ `ownKids`/`lastDelivery`) — hints, not facts. `senders.json` keeps
   the chat id (link base `https://t.me/c/<id without -100>/`) and message dates.
 - `match` (read-only, the runner's `bootstrap()` with the inspector's rules):
   searchId keys display name → @username → `idN`; each found id is resolved
@@ -295,10 +324,15 @@ repository (personal data).
   (`service.getDraft({operation:'create', cardId, createdBy})`). Exact keys
   (`idN`, @username) win over the name: a name with more than
   `NAME_DESCRIBE_LIMIT` (3) hits is not resolved, only counted (`name×N`).
-  One card by an exact key (or, failing that, exactly one card by name,
-  marked «лише за іменем — перевірити») → overlay; inspector drafts next to
-  it → duplicates (mark once in the card's note, leave the draft unchanged);
-  otherwise one inspector draft (exact key first) → `draft-extend`, its
+  One card by an exact key → overlay; otherwise one inspector draft by an
+  exact key → `draft-extend` (a card that matched only by name is shown as
+  «не ціль, перевірити» and is not written); otherwise exactly one card by
+  name → overlay marked «лише за іменем — перевірити», but a name of 1–2
+  letters (after `УК СМ`/`КМСД` prefixes, @username, emoji) is no
+  identification → new draft with the candidate in the reason. Inspector
+  drafts next to the chosen card → duplicates (mark once in the card's note,
+  leave the draft unchanged); otherwise one inspector draft by name →
+  `draft-extend`. A `draft-extend` target's
   `cardId` goes to `log.seed.json` (copy it into the runner's log before the
   first run, otherwise the runner creates a duplicate); otherwise → new draft
   (several cards by name, or none). The inspector's proposal
@@ -315,6 +349,9 @@ repository (personal data).
   those targets only, lines cut to the width — read notes this way, one call
   per batch for all targets with new facts, never the whole file.
 - `report`: one table from the runner's log (card, action, fields, errors).
+- `due --at <YYYY-MM-DD> --weeks N [--days D]` or `due --transfer
+  <YYYY-MM-DD> [--embryo-day 5]`: expected delivery date (40 weeks) for
+  `lastDelivery`.
 - Notes for this flow: quote lines `ДД.ММ.РРРР | #id | поле | «цитата»`, then
   `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines; structured fields
   from a direct quote (also conflicting ones, see Runner), guesses only in the

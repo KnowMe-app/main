@@ -8,6 +8,7 @@
  *   node scripts/telegramBatchPrep.cjs match   --out <dir>
  *   node scripts/telegramBatchPrep.cjs notes   --out <dir> [--ids A,B] [--width 200]
  *   node scripts/telegramBatchPrep.cjs report  --log <log.json>
+ *   node scripts/telegramBatchPrep.cjs due     --at <YYYY-MM-DD> --weeks N | --transfer <YYYY-MM-DD>
  *
  * flatten — без бази: <dir>/chat.txt (рядки «id дата ↩reply текст», згруповані
  *   за відправником, без бота, службових повідомлень, медіа без тексту й
@@ -20,6 +21,8 @@
  *   Пріоритет ключів: idN і @username → імʼя; збіги за іменем понад
  *   NAME_DESCRIBE_LIMIT не розкриваються (лише кількість).
  * notes — блоки notes.txt лише для вказаних цілей, рядки обрізані.
+ * due — очікувана дата пологів: `--at <дата> --weeks N [--days D]` (термін на
+ *   дату повідомлення) або `--transfer <дата> [--embryo-day 5]` (від переносу).
  * report — таблиця з логу раннера після запису.
  *
  * Правила зіставлення й запису — docs/telegram-chat-intake.md («Batch prep»).
@@ -78,7 +81,31 @@ const inGame = (windows, date) => {
   const time = Date.parse(date);
   return windows.some(([from, to]) => time >= from && time <= to);
 };
-const isGameChatter = text => String(text).length < 100 && !/\d/.test(text);
+/**
+ * Контакт у тексті: @username, посилання t.me, телефон, месенджер. Такі рядки
+ * ніколи не відсіюються як шум чи гра — контактні дані не губимо.
+ */
+const CONTACT_RE = /@[A-Za-z0-9_]{4,}|t\.me\/|tg:\/\/|\+?\d[\d\s().-]{8,}\d|viber|вайбер|whats\s?app|ватсап|instagram|інстаграм|инстаграм/i;
+const hasContact = text => CONTACT_RE.test(String(text ?? ''));
+/** Вагітність, перенос, ХГЧ — підказка рахувати очікувані пологи (lastDelivery). */
+const PREGNANCY_RE = /\d+\s*(тиж|тижн|т\.|нед|недел|week)|дпп|хг[чл]|hcg|вагітн|беремен|перенос|підсад|подсад|скринінг|скрининг|серцебит|сердц|до пологів|до родов/i;
+/** Вік чи народження дитини — підказка для lastDelivery / ownKids. */
+const CHILD_RE = /(дитин|дитя|сину|синові|сина|син |доньц|доньк|доці|малому|малій|малої|ребен|ребён|сыну|дочк|дочер|малый|малой)[^.!?]{0,25}\d|\d+\s*(рок|рік|лет|год|міс|мес)[^.!?]{0,15}(дитин|сину|доньц|малому|малій|ребен|сыну|дочк)|народила|родила/i;
+const lineFlags = text => [
+  hasContact(text) ? '⚑контакт' : '',
+  PREGNANCY_RE.test(text) ? '⚑вагітність' : '',
+  CHILD_RE.test(text) ? '⚑діти' : '',
+].filter(Boolean);
+const isGameChatter = text => String(text).length < 100 && !/\d/.test(text) && !hasContact(text);
+
+/** Контакт-картка з експорту (`contact_information`) → текст, щоб телефон не загубився. */
+const contactText = message => {
+  const info = message?.contact_information;
+  if (!info) return '';
+  const name = [info.first_name, info.last_name].filter(Boolean).join(' ').trim();
+  const phone = String(info.phone_number || '').trim();
+  return phone || name ? `[контакт: ${[name, phone].filter(Boolean).join(', ')}]` : '';
+};
 
 const isBotMessage = (message, botIds) => Boolean(message.via_bot)
   || botIds.has(userNumber(message.from_id))
@@ -96,6 +123,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
   const chatId = String(chat.id ?? '').replace(/^-100/, '');
   const senders = {};
   const lines = [];
+  const groupLines = [];
   const joins = [];
   const touch = (id, name, date) => {
     const sender = senders[id] || (senders[id] = { id, names: [], messages: 0, kept: 0, first: date, joined: null });
@@ -118,25 +146,44 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       return;
     }
     const id = userNumber(message.from_id);
-    if (!id || isBotMessage(message, bots)) return;
+    if (!id) {
+      // Пости від імені групи/каналу: відправника немає, але контакт з оголошення не губимо.
+      const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' ');
+      if (text && hasContact(text) && !isBotMessage(message, bots)) {
+        groupLines.push({ msg: message.id, date, id: '', reply: message.reply_to_message_id || null, text });
+      }
+      return;
+    }
+    if (isBotMessage(message, bots)) return;
     const sender = touch(id, message.from, date);
     sender.messages += 1;
-    const text = textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim();
-    if (!text || isNoise(text) || (inGame(windows, message.date) && isGameChatter(text))) return;
+    const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
+      .filter(Boolean).join(' ');
+    if (!text || (!hasContact(text) && isNoise(text)) || (inGame(windows, message.date) && isGameChatter(text))) return;
     sender.kept += 1;
     lines.push({ msg: message.id, date, id, reply: message.reply_to_message_id || null, text });
   });
-  return { chatId, linkBase: `https://t.me/c/${chatId}/`, senders, lines, joins };
+  return { chatId, linkBase: `https://t.me/c/${chatId}/`, senders, lines, groupLines, joins };
 };
 
-/** chat.txt: блок на відправника — один прохід читання на людину. */
-const groupBySender = ({ senders, lines }) => Object.values(senders).map(sender => {
+const formatLine = line => {
+  const flags = lineFlags(line.text);
+  return `${line.msg} ${line.date}${line.reply ? ` ↩${line.reply}` : ''} ${line.text}${flags.length ? ` ${flags.join(' ')}` : ''}`;
+};
+
+/**
+ * chat.txt: блок на відправника — один прохід читання на людину; наприкінці —
+ * пости від імені групи з контактами (сторонні контакти: клініки, агенції).
+ */
+const groupBySender = ({ senders, lines, groupLines = [] }) => [...Object.values(senders).map(sender => {
   const own = lines.filter(line => line.id === sender.id);
   const head = `## id${sender.id} | ${sender.names.join(' / ') || '(без імені)'} | повідомлень ${sender.messages}, `
     + `змістовних ${own.length}${sender.joined ? ` | вступ ${sender.joined.slice(0, 10)}` : ''}`;
-  const body = own.map(line => `${line.msg} ${line.date}${line.reply ? ` ↩${line.reply}` : ''} ${line.text}`);
+  const body = own.map(formatLine);
   return [head, ...(body.length ? body : ['(немає змістовних повідомлень)'])].join('\n');
-}).join('\n\n');
+}), ...(groupLines.length
+  ? [['## група (без відправника) | лише повідомлення з контактами', ...groupLines.map(formatLine)].join('\n')]
+  : [])].join('\n\n');
 
 const parseUsername = name => (String(name ?? '').match(/@([A-Za-z0-9_]{4,})/) || [])[1] || '';
 
@@ -161,6 +208,16 @@ const compactDecisions = values => {
   return [...rest, ...(links ? [`telegram: ${links} лінк(и) t.me/c`] : [])].join(', ') || '—';
 };
 
+/**
+ * Скільки літер лишається в імені без службових префіксів («УК СМ», «КМСД»…),
+ * @username, дат і емодзі. 1–2 літери — не ідентифікація.
+ */
+const nameLetters = name => String(name ?? '')
+  .replace(/@[A-Za-z0-9_]+/g, '')
+  .replace(/^\s*(УК\s*СМ|КМСД|КМД|КМ)(?=\s|$)/iu, '')
+  .replace(/[^\p{L}]/gu, '').length;
+const WEAK_NAME_LETTERS = 2;
+
 /** Збіги за іменем понад цю кількість не розкриваємо: це не ідентифікація, лише шум і токени. */
 const NAME_DESCRIBE_LIMIT = 3;
 
@@ -171,9 +228,11 @@ const idsToDescribe = hits => [...new Set(hits
 
 /**
  * Ціль відправника. Пріоритет: idN і @username (точні ключі) → імʼя.
- * Одна картка за точним ключем → overlay; інакше одна картка за іменем →
- * overlay; інакше одна чернетка інспектора (спершу за точним ключем) →
- * draft-extend; інакше нова чернетка. Інші чернетки поруч з карткою — дублі.
+ * Одна картка за точним ключем → overlay; інакше одна чернетка за точним
+ * ключем → draft-extend (картка лише за іменем — `nameCandidates`, перевірити);
+ * інакше одна картка за іменем → overlay, але не за іменем з 1–2 літер
+ * (тоді нова чернетка); інакше одна чернетка за іменем → draft-extend;
+ * інакше нова чернетка. Інші чернетки поруч з карткою — дублі.
  * `kinds`: id → 'card' | 'draft' | 'unreadable'.
  */
 const decideTarget = (hits, kinds) => {
@@ -187,12 +246,23 @@ const decideTarget = (hits, kinds) => {
   const nameDrafts = of(byName, 'draft');
   const nameCount = hits.find(hit => hit.kind === 'name')?.ids.length || 0;
   const drafts = [...new Set([...strongDrafts, ...nameDrafts])];
-  if (strongCards.length === 1 || (!strongCards.length && nameCards.length === 1)) {
-    const cardId = strongCards[0] || nameCards[0];
-    return { action: 'overlay', cardId, duplicates: drafts, by: strongCards.length ? 'exact' : 'name' };
+  const nameValue = hits.find(hit => hit.kind === 'name')?.value;
+  if (strongCards.length === 1) {
+    return { action: 'overlay', cardId: strongCards[0], duplicates: drafts, by: 'exact' };
   }
   if (strongCards.length > 1) return { action: 'new', reason: `кілька карток за id/@username: ${strongCards.length}` };
-  if (strongDrafts.length === 1) return { action: 'draft-extend', draftId: strongDrafts[0], by: 'exact' };
+  if (strongDrafts.length === 1) {
+    return {
+      action: 'draft-extend', draftId: strongDrafts[0], by: 'exact',
+      ...(nameCards.length ? { nameCandidates: nameCards } : {}),
+    };
+  }
+  if (nameCards.length === 1) {
+    if (nameValue != null && nameLetters(nameValue) <= WEAK_NAME_LETTERS) {
+      return { action: 'new', reason: `лише ${nameLetters(nameValue)} літер(и) імені; кандидат ${nameCards[0]} — перевірити`, nameCandidates: nameCards };
+    }
+    return { action: 'overlay', cardId: nameCards[0], duplicates: drafts, by: 'name' };
+  }
   if (!nameCards.length && nameDrafts.length === 1 && !strongDrafts.length) {
     return { action: 'draft-extend', draftId: nameDrafts[0], by: 'name' };
   }
@@ -332,6 +402,7 @@ const runMatch = async ({ out }) => {
       if (decision.by === 'name') action += ' (лише за іменем — перевірити)';
     } else if (decision.action === 'draft-extend') {
       action = `draft-extend ${decision.draftId}`;
+      if (decision.nameCandidates) action += ` (за іменем ще картка ${decision.nameCandidates.join(',')} — не ціль, перевірити)`;
       seed[`id${sender.id}`] = { cardId: decision.draftId };
     } else {
       action = `new draft (${decision.reason})`;
@@ -372,6 +443,29 @@ const runMatch = async ({ out }) => {
   console.log(`→ ${path.join(out, 'match.json')}, notes.txt, log.seed.json (${Object.keys(seed).length} чернеток)`);
 };
 
+/**
+ * Очікувана дата пологів (40 тиж. від ОМ): за терміном на дату повідомлення
+ * або від переносу (ембріон N-го дня → термін на перенос 2 тиж. + N днів).
+ * Повертає YYYY-MM-DD або '' для неповних даних.
+ */
+const DAY_MS = 86400000;
+const estimateDue = ({ at, weeks, days = 0, transfer, embryoDay = 5 } = {}) => {
+  const base = Date.parse(`${transfer || at}T00:00:00Z`);
+  if (!Number.isFinite(base)) return '';
+  let gestation;
+  if (transfer) gestation = 14 + Number(embryoDay);
+  else if (weeks != null && weeks !== '') gestation = Number(weeks) * 7 + Number(days || 0);
+  else return '';
+  if (!Number.isFinite(gestation)) return '';
+  return new Date(base + (280 - gestation) * DAY_MS).toISOString().slice(0, 10);
+};
+
+const runDue = ({ at, weeks, days, transfer, 'embryo-day': embryoDay }) => {
+  const iso = estimateDue({ at, weeks, days, transfer, embryoDay: embryoDay ?? 5 });
+  if (!iso) throw new Error('Usage: due --at <YYYY-MM-DD> --weeks N [--days D] | --transfer <YYYY-MM-DD> [--embryo-day 5]');
+  console.log(`${iso} (${iso.split('-').reverse().join('.')})`);
+};
+
 /** Блоки notes.txt лише для потрібних цілей, рядки обрізані: читати нотатки без зайвих токенів. */
 const notesBlocks = (text, ids, width = 200) => text.split('\n\n')
   .filter(block => !ids.length || ids.some(id => block.startsWith(`== ${id} (`)))
@@ -399,13 +493,16 @@ const main = async () => {
     options: {
       export: { type: 'string' }, out: { type: 'string' }, bot: { type: 'string' }, log: { type: 'string' },
       ids: { type: 'string' }, width: { type: 'string' },
+      at: { type: 'string' }, weeks: { type: 'string' }, days: { type: 'string' }, transfer: { type: 'string' },
+      'embryo-day': { type: 'string' },
     },
   });
   if (command === 'flatten') return runFlatten(values);
   if (command === 'match') return runMatch(values);
   if (command === 'report') return runReport(values);
   if (command === 'notes') return runNotes(values);
-  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|notes|report …');
+  if (command === 'due') return runDue(values);
+  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|notes|report|due …');
 };
 
 if (require.main === module) {
@@ -417,4 +514,5 @@ module.exports = {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
+  hasContact, lineFlags, contactText, nameLetters, estimateDue,
 };
