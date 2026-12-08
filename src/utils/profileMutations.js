@@ -9,6 +9,7 @@ import {
   syncMatchingCardIndex,
 } from 'components/config';
 import { buildOverlayFromDraft, getOverlaysForCard, purgeCardOverlays } from './multiAccountEdits';
+import { ADMIN_UIDS, isReadOnlyAdminUid } from './accessLevel';
 import { getProfileMutationOwnerPath } from './profileDraftIndexing';
 import { buildProfileNodePatch } from './profileNodeWriter';
 import {
@@ -395,9 +396,17 @@ export const saveCreateProfileMutation = async ({
       // A previous client/version may have failed after the temporary
       // publishing transition. Treat the next explicit autosave as recovery
       // instead of permanently trapping the draft in REVISION_CONFLICT.
-      if (current && current.status !== 'pendingReview' && current.status !== 'private' && current.status !== 'publishing') {
+      if (current && (current.deleting || (
+        current.status !== 'pendingReview' && current.status !== 'private' && current.status !== 'publishing'
+      ))) {
         conflict = 'REVISION_CONFLICT';
         return undefined;
+      }
+      // Revision zero is used for a new draft. A save from an existing editor
+      // must compare with the server without recreating a deleted record.
+      if (!current && Number(expectedRevision) > 0) {
+        conflict = 'REVISION_CONFLICT';
+        return null;
       }
       if (current && expectedRevision != null && Number(current.revision) !== Number(expectedRevision)) {
         conflict = 'REVISION_CONFLICT';
@@ -433,7 +442,7 @@ export const saveCreateProfileMutation = async ({
     error.profileSaveStage = 'profile-mutation';
     throw error;
   }
-  if (!result.committed) {
+  if (!result.committed || !result.snapshot.val()) {
     // Only keys absent from the durable draft were acquired by this failed save.
     const existing = result.snapshot.val();
     const newlyClaimed = identityKeys.filter(key => !(existing?.identityKeys || []).includes(key));
@@ -605,6 +614,7 @@ export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expected
     const currentMutation = mutationSnapshot.val();
     if (!currentMutation) throw new Error(conflict);
     if (currentMutation.operation !== 'create') throw new Error('Profile mutation is not a create mutation');
+    if (currentMutation.deleting) throw new Error('Profile mutation is being deleted');
     return currentMutation;
   });
   const candidateProfile = { ...cleanObject(finalData || pendingMutation.data), userId: cardId };
@@ -632,6 +642,10 @@ export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expected
       }
       if (mutation.operation !== 'create') {
         conflict = 'Profile mutation is not a create mutation';
+        return undefined;
+      }
+      if (mutation.deleting) {
+        conflict = 'Profile mutation is being deleted';
         return undefined;
       }
       if (mutation.status !== 'pendingReview' && mutation.status !== 'private' && mutation.status !== 'publishing') {
@@ -788,12 +802,25 @@ export const rejectCreateProfileMutation = async ({ cardId, creatorUid, expected
  * не має лишати персональні дані в усіх інших. Звіт називає, що не доїхало, —
  * мовчазне «видалено» на половині видалених слідів уже коштувало б розбору.
  */
-export const deleteCreateProfileMutation = async ({ cardId, creatorUid }) => {
+export const deleteCreateProfileMutation = async ({ cardId, creatorUid, retryIncomplete = false }) => {
   if (!cardId || !creatorUid) throw new Error('cardId and creatorUid are required');
 
   const mutationRef = ref(database, getProfileMutationPath(creatorUid, cardId));
   const snapshot = await get(mutationRef);
-  const mutation = snapshot.exists() ? snapshot.val() : null;
+  let mutation = snapshot.exists() ? snapshot.val() : null;
+  if (retryIncomplete && mutation) {
+    // Keep the status for the cleanup rules, but stop editors and publishers
+    // before reading the final revision and removing its index entries.
+    const deletion = await runTransaction(mutationRef, current => {
+      if (!current) return null;
+      if (current.status === 'publishing' || current.status === 'accepting') return undefined;
+      return { ...current, deleting: true };
+    }, { applyLocally: false });
+    if (!deletion.committed) {
+      throw new Error('Анкета публікується. Дочекайтеся завершення і повторіть видалення.');
+    }
+    mutation = deletion.snapshot.val();
+  }
   const data = mutation?.data || {};
 
   const failures = [];
@@ -828,7 +855,7 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid }) => {
   await step('publicComments', () => remove(ref(database, `${PUBLIC_COMMENTS_ROOT_PATH}/${cardId}`)));
   // Вузли анкети, `searchKey` і проєкція стрічки — там же, де їх чистить
   // звичайне видалення картки. Для неопублікованої чернетки це no-op.
-  await step('profileNodes', () => removeCardAndSearchId(cardId));
+  await step('profileNodes', () => removeCardAndSearchId(cardId, { notify: false }));
   // Журнал ревізій зноситься поштучно: `.write` у правилах стоїть на
   // `profileMutationHistory/$картка/$запис`, а на самій картці його немає, тож
   // один `remove` по вузлу відхиляється цілком — і мовчки, бо кроки тут
@@ -842,7 +869,61 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid }) => {
   });
   // Сама чернетка йде останньою: поки вона є, за нею можна відновити, що ще не
   // дочищено. Знята першою, вона забрала б із собою і перелік заявок.
-  await step('mutation', () => remove(mutationRef));
+  if (!retryIncomplete || !failures.length) {
+    const ownerPath = getProfileMutationOwnerPath(cardId);
+    await step('mutationOwner', async () => {
+      const ownerRef = ref(database, ownerPath);
+      const owner = await get(ownerRef);
+      if (owner.val() !== creatorUid) return;
+      await runTransaction(ownerRef, current => (
+        current === creatorUid || current === null ? null : undefined
+      ), { applyLocally: false });
+    });
+    confirmedDraftOwners.delete(`${ownerPath}|${creatorUid}`);
+    if (!retryIncomplete || !failures.length) {
+      await step('mutation', () => remove(mutationRef));
+    }
+  }
 
   return { cardId, creatorUid, existed: Boolean(mutation), failures };
+};
+
+export const deleteProfileByCardId = async ({ cardId, creatorUid, actorUid }) => {
+  if (!cardId || !actorUid) throw new Error('Для видалення потрібні id профілю й активний сеанс');
+  if (isReadOnlyAdminUid(actorUid)) throw new Error('Цей сеанс має доступ лише для читання');
+  const isAdmin = ADMIN_UIDS.includes(actorUid);
+  const indexedOwner = await get(ref(database, getProfileMutationOwnerPath(cardId)));
+  const candidateOwners = new Set([creatorUid, indexedOwner.val(), actorUid]);
+  let ownerUid;
+  for (const candidate of candidateOwners) {
+    if (typeof candidate !== 'string' || !candidate) continue;
+    const mutation = await loadProfileMutation(candidate, cardId);
+    if (mutation?.operation === 'create' && mutation.cardId === cardId && mutation.createdBy === candidate) {
+      ownerUid = candidate;
+      break;
+    }
+  }
+  // Older drafts may predate the owner index. Match the exact card key even
+  // when a published profile with the same id took precedence in AddNewProfile.
+  if (!ownerUid && isAdmin) {
+    const mutations = await get(ref(database, PROFILE_MUTATIONS_ROOT));
+    const owners = Object.entries(mutations.val() || {}).filter(([author, cards]) => (
+      cards?.[cardId]?.operation === 'create'
+      && cards[cardId].cardId === cardId
+      && cards[cardId].createdBy === author
+    ));
+    if (owners.length > 1) throw new Error('Знайдено кілька чернеток із цим id профілю');
+    ownerUid = owners[0]?.[0];
+  }
+  if (ownerUid) {
+    if (ownerUid !== actorUid && !isAdmin) {
+      throw new Error('Видалити чернетку може її автор або адміністратор');
+    }
+    const { failures } = await deleteCreateProfileMutation({
+      cardId, creatorUid: ownerUid, retryIncomplete: true,
+    });
+    return { deletedDraft: true, failures };
+  }
+  await removeCardAndSearchId(cardId);
+  return { deletedDraft: false, failures: [] };
 };

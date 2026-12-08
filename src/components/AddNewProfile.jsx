@@ -34,7 +34,6 @@ import {
   fetchAllSearchQueryOwners,
   removeMatchingSearchQuery,
   loadDuplicateUsers,
-  removeCardAndSearchId,
   fetchAllUsersFromRTDB,
   addStimulationShortcutId,
   removeStimulationShortcutId,
@@ -198,6 +197,7 @@ import {
   getCacheKey,
 } from 'utils/cache';
 import { updateCard, saveCard } from 'utils/cardsStorage';
+import { deleteProfileByCardId } from 'utils/profileMutations';
 import {
   fetchProfileRecordById,
   getDraftRecordCreator,
@@ -3656,7 +3656,17 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         setIsDeleting(true);
         const id = userIdToDelete || state.userId;
         if (!id) return;
-        await removeCardAndSearchId(id);
+        const card = state.userId === id ? state : users[id];
+        const { deletedDraft, failures } = await deleteProfileByCardId({
+          cardId: id,
+          creatorUid: getDraftRecordCreator(card),
+          actorUid: auth.currentUser?.uid,
+        });
+        if (failures.length) {
+          toast.error(`Не вдалося повністю видалити профіль (${failures.map(({ step }) => step).join(', ')}). Спробуйте ще раз.`);
+          return;
+        }
+        if (deletedDraft) toast.success('Чернетку видалено');
         setUsers(prevUsers => {
           const updatedUsers = { ...prevUsers };
           delete updatedUsers[id];
@@ -3672,6 +3682,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         navigate(readReturnAfterDelete(id) || '/add');
       } catch (error) {
         console.error('Error deleting user:', error);
+        toast.error(error?.message || 'Не вдалося видалити профіль');
       } finally {
         setIsDeleting(false);
       }

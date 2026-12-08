@@ -11850,7 +11850,7 @@ const removePublicCommentsOfDeletedCard = async userId => {
   }
 };
 
-export const removeCardAndSearchId = async userId => {
+export const removeCardAndSearchId = async (userId, { notify = true } = {}) => {
   const db = getDatabase();
 
   try {
@@ -11947,6 +11947,7 @@ export const removeCardAndSearchId = async userId => {
     clearEmptySearchQueryCache();
     clearMatchingSearchResultCache();
 
+    if (!notify) return;
     if (deletedFields.length) {
       toast.success(`Видалені дані:\n${deletedFields.join('\n')}`, {
         style: { whiteSpace: 'pre-line' },
@@ -11956,6 +11957,7 @@ export const removeCardAndSearchId = async userId => {
     }
   } catch (error) {
     console.error(`Помилка під час видалення searchId для userId: ${userId}`, error);
+    throw error;
   }
 };
 /**
