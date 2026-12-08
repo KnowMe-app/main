@@ -276,9 +276,13 @@ export const saveDraftProfileFields = async ({ record, fields = {}, deletedKeys 
   if (auth.currentUser?.uid !== actorUid) throw new Error('PERMISSION_DENIED');
   const current = await profileProposalService.getDraft({ operation: 'create', cardId, createdBy: creatorUid });
   if (!current || current.status === 'accepted') throw new Error('Чернетки вже немає — її видалили або опублікували');
+  // З даних чернетки беремо лише її власні поля: позначки на кшталт
+  // `getInTouch` у поданому пишуться під адміном (`OWNER_FIELD_WRITERS`), і
+  // давня позначка в даних автора стала б позначкою адміна, якої він не ставив.
+  const draftData = Object.fromEntries(Object.entries(current.data || {}).filter(([key]) => isDraftDataKey(key)));
   return saveDraftProfileRecord({
     submitted: {
-      ...(current.data || {}),
+      ...draftData,
       ...fields,
       userId: cardId,
       __profileMutationOperation: 'create',

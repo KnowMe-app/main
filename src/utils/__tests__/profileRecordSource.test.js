@@ -330,6 +330,16 @@ describe('quick field edit of a draft from the list card', () => {
     expect(setOwnerGetInTouch).toHaveBeenCalledWith('admin-1', 'draft-1', '2026-12-10');
   });
 
+  it('never turns owner marks lying in the draft data into marks of the editing admin', async () => {
+    getDraft.mockResolvedValue({ ...draftProposal(28), data: { ...DRAFT_DATA, getInTouch: '2026-01-01', writer: 'X' } });
+    saveDraft.mockImplementation(async ({ data }) => ({ revision: 29, data }));
+
+    await saveDraftProfileFields({ record: draftRecord(), fields: { role: 'ed' }, actorUid: 'admin-1' });
+
+    expect(setOwnerGetInTouch).not.toHaveBeenCalled();
+    expect(setOwnerWriter).not.toHaveBeenCalled();
+  });
+
   it('refuses when the author saved a newer revision after the list card was loaded', async () => {
     getDraft.mockResolvedValue(draftProposal(30));
 
