@@ -26,6 +26,8 @@ import {
   fetchDislikeUsers,
   isReactionPermissionDeniedError,
   fetchCycleUsersData,
+  fetchUsersByIds,
+  readCardListValuePage,
   // fetchListOfUsers,
   makeNewUser,
   // removeSearchId,
@@ -111,6 +113,13 @@ import { makeUploadedInfo } from './makeUploadedInfo';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { canGrantProfilePrivileges, resolveAccess } from 'utils/accessLevel';
+import { profileProposalService } from 'utils/profileProposalRepository';
+import {
+  RECENT_CHANGES_CARD_LIMIT,
+  RECENT_CHANGES_FILTER,
+  buildRecentChanges,
+  sortIdsByRecentChange,
+} from 'utils/recentChangesList';
 import { PHOTO_HYDRATION_SOURCE, hasProfileContentBeyondPhotos } from 'utils/profilePhotoHydration';
 // Batch 26 §8: тумблер стрілок «перейти до вузла в Firebase». Ключ спільний з тими,
 // хто ці стрілки показує, — див. `utils/backendLinksMode`.
@@ -2400,6 +2409,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   // Порядок, у якому двигун прийняв картки, — він і є порядок показу
   // (`getSortedIds`): сторінка N на екрані — це рівно сторінка N з бази.
   const cardListOrderRef = useRef([]);
+  // Час зміни кожної картки «Нещодавніх» (`utils/recentChangesList`) — поза
+  // самими картками, щоб він не потрапив у збереження анкети з форми.
+  const recentChangedAtRef = useRef(new Map());
   // «Оновити» (і повторний дотик до відкритого списку) читає і перелік, і
   // анкети з бази, повз обидва кеші.
   const forceCardListRefreshRef = useRef(false);
@@ -3555,6 +3567,17 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       return;
     }
 
+    if (currentFilter === RECENT_CHANGES_FILTER) {
+      appendLoadDebugLog('reload-effect:branch', { branch: RECENT_CHANGES_FILTER, loader: 'loadRecentChanges' });
+      loadRecentChanges()
+        .catch(error => {
+          console.error('Recent changes failed to load', error);
+          toast.error(`Нещодавні не завантажились: ${error?.code || error?.message || 'unknown'}`);
+        })
+        .finally(() => setSearchLoading(false));
+      return;
+    }
+
     if (currentFilter === 'CYCLE_FAVORITE') {
       appendLoadDebugLog('reload-effect:branch', { branch: 'CYCLE_FAVORITE', loader: 'loadCycleFavorites' });
       loadCycleFavorites().finally(() => setSearchLoading(false));
@@ -4122,6 +4145,42 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
 
 
 
+
+  /*
+   * «Нещодавні» (`utils/recentChangesList`): готові анкети за останньою дією
+   * (одне вікно з бази, від найновішої) і активні чернетки за часом
+   * останнього збереження — одним переліком. Чернетки всіх авторів бачить
+   * адмін (як у черзі пропозицій); не прочиталися — список однаково
+   * показує готові анкети й каже про це.
+   */
+  const loadRecentChanges = async () => {
+    recentChangedAtRef.current = new Map();
+    const readCards = async () => {
+      const page = await readCardListValuePage({
+        query: { field: 'lastAction', direction: 'desc', range: 'any' },
+        limit: RECENT_CHANGES_CARD_LIMIT,
+      });
+      const ids = (page.rows || []).map(row => row.userId).filter(Boolean);
+      const profiles = ids.length ? await fetchUsersByIds(ids) : {};
+      const valueById = new Map((page.rows || []).map(row => [row.userId, row.value]));
+      return ids
+        .filter(id => profiles[id])
+        .map(id => ({ ...profiles[id], userId: id, lastAction: valueById.get(id) ?? profiles[id].lastAction }));
+    };
+    const readDrafts = () => profileProposalService
+      .listDrafts({ review: isAdmin, operation: 'create' })
+      .catch(error => {
+        console.error('Recent changes: drafts not loaded', error);
+        toast.error('Чернетки не завантажились — показано лише готові анкети');
+        return [];
+      });
+    const [cards, drafts] = await Promise.all([readCards(), readDrafts()]);
+    const list = buildRecentChanges({ cards, drafts });
+    recentChangedAtRef.current = new Map(list.map(({ card, changedAt }) => [card.userId, changedAt]));
+    setUsers(Object.fromEntries(list.map(({ card }) => [card.userId, card])));
+    setHasMore(false);
+    setCurrentPage(1);
+  };
 
   const loadCycleFavorites = async () => {
     const cycleUsers = await fetchCycleUsersData(['stimulation', 'pregnant']);
@@ -5180,6 +5239,16 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     // GIT, що вантажив від найдавніших дат, кожна дописана сторінка лягала
     // *над* показаною, а стрічка й обрані втрачали власний порядок.
     // Картка поза порядком (щойно відкрита з пошуку) стає в кінець.
+    // «Нещодавні» — від найновішої зміни; картка, яку щойно зберегли тут
+    // же, піднімається нагору за своєю новою останньою дією.
+    if (currentFilter === RECENT_CHANGES_FILTER) {
+      return sortIdsByRecentChange(ids, id => Math.max(
+        Number(recentChangedAtRef.current.get(id)) || 0,
+        Number(users[id]?.lastAction) || 0,
+        Number(currentCardsById[id]?.lastAction) || 0,
+      ));
+    }
+
     if (currentFilter === CARD_LIST_FILTER) {
       const position = new Map(cardListOrderRef.current.map((id, index) => [id, index]));
       const rank = id => (position.has(id) ? position.get(id) : Number.MAX_SAFE_INTEGER);
@@ -5217,6 +5286,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     // стрічки: фільтри картотеки його не звужують.
     if (isDuplicateView || isSearchersView || isJsonProfileListView) return cards;
     if (searchBarQueryActive && !useSearchResultFilters) return cards;
+    // «Нещодавні» — журнал того, з чим працювали: фільтр картотеки сховав би
+    // щойно заведену чернетку, у якої ще немає полів, за якими він судить.
+    if (currentFilter === RECENT_CHANGES_FILTER && !searchBarQueryActive) return cards;
 
     // Стани позначки (кому дзвонити, заплановані…) тримає план двигуна, а не
     // показ: тут лише фільтри панелі, щоб звуження було видно одразу, ще до
@@ -5419,14 +5491,22 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     if (searchListIsolated) return 'search';
     if (currentFilter === 'CYCLE_FAVORITE') return 'cycle';
     if (currentFilter === OVERLAY_REVIEW_FILTER) return 'overlays';
+    if (currentFilter === RECENT_CHANGES_FILTER) return 'recent';
     if (currentFilter === CARD_LIST_FILTER) return 'list';
     return 'idle';
   })();
   // Черга доповнень, «хто шукав», дублікати й JSON фільтрами не звужуються
   // (`filterRenderCards`), тож і кнопки фільтрів біля них немає.
-  const listPanelFiltersApply = !['overlays', 'searchers', 'duplicates', 'json'].includes(listPanelView);
+  const listPanelFiltersApply = !['overlays', 'recent', 'searchers', 'duplicates', 'json'].includes(listPanelView);
   const activeListFilterChips = buildAdminFilterChips(filters);
   const listPanelSpecialViews = [
+    {
+      key: 'recent',
+      label: 'Нещодавні',
+      hint: 'Створені й змінені картки та чернетки — від найновіших.',
+      primary: true,
+      onSelect: () => openCardCollection(RECENT_CHANGES_FILTER),
+    },
     {
       key: 'cycle',
       label: 'Цикл',
