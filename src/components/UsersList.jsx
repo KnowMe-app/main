@@ -8,6 +8,8 @@ import { renderAllFields } from './ProfileForm';
 import { CardBackendExtras } from './CardBackendExtras';
 // import { btnExportUsers } from './topBtns/btnExportUsers';
 import StimulationSchedule from './StimulationSchedule';
+import { handleSubmit as submitCardFields } from './smallCard/actions';
+import { isDraftProfileRecord } from 'utils/profileRecordSource';
 import { getEffectiveCycleStatus } from 'utils/cycleStatus';
 import { isJsonStateCard } from 'utils/jsonProfileImport';
 import { comparisonValuesForKey, currentPersonalComment } from 'utils/comparisonValues';
@@ -111,6 +113,17 @@ const UserCard = ({
             userData={scheduleUserData}
             setUsers={setUsers}
             setState={setState}
+            // Графік чернетки пишеться в саму чернетку: без цього
+            // `StimulationSchedule` подає лише `{ userId, ...зміни }`, і
+            // позначки чернетки в записі немає — правка йшла у вузли
+            // готової анкети (так само, як у відкритій картці `AddNewProfile`).
+            onPersistProfileUpdate={isDraftProfileRecord(scheduleUserData)
+              ? (updates, removedKeys = []) => {
+                  const next = { ...scheduleUserData, ...updates };
+                  removedKeys.forEach(key => delete next[key]);
+                  return submitCardFields(next, 'overwrite', removedKeys).catch(() => undefined);
+                }
+              : undefined}
             onLastCyclePersisted={({ lastCycle, lastDelivery, needsSync }) => {
               if (!needsSync) return;
               const updates = {};

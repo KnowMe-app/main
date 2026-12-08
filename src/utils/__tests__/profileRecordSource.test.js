@@ -7,6 +7,7 @@ import {
   isDraftProfileRecord,
   rememberDraftRecordRevision,
   saveDraftProfileRecord,
+  saveDraftProfileFields,
   DRAFT_CHANGED_ELSEWHERE,
   PROFILE_DRAFT_SAVED_EVENT,
 } from '../profileRecordSource';
@@ -301,6 +302,54 @@ describe('admin save into the draft', () => {
 
     window.removeEventListener(PROFILE_DRAFT_SAVED_EVENT, listener);
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ detail: { cardId: 'draft-1', revision: 29 } }));
+  });
+});
+
+describe('quick field edit of a draft from the list card', () => {
+  it('lays the edited fields over the fresh draft data, so a projection snapshot wipes nothing', async () => {
+    getDraft.mockResolvedValue(draftProposal(28));
+    saveDraft.mockImplementation(async ({ data }) => ({ revision: 29, data }));
+
+    // Картка списку — проєкція: без телефону.
+    const listCard = { userId: 'draft-1', name: ['44'], ...draftRecord(), phone: undefined };
+    await saveDraftProfileFields({
+      record: listCard,
+      fields: { role: 'ed', lastCycle: '2026-12-01', getInTouch: '2026-12-10' },
+      actorUid: 'admin-1',
+    });
+
+    const [saved] = saveDraft.mock.calls[0];
+    expect(saved.data).toEqual(expect.objectContaining({
+      name: ['44'],
+      phone: ['380505554409', '380505554416'],
+      role: 'ed',
+      lastCycle: '2026-12-01',
+    }));
+    // Дата дзвінка — позначка адміна, не дані чернетки.
+    expect(saved.data.getInTouch).toBeUndefined();
+    expect(setOwnerGetInTouch).toHaveBeenCalledWith('admin-1', 'draft-1', '2026-12-10');
+  });
+
+  it('refuses when the author saved a newer revision after the list card was loaded', async () => {
+    getDraft.mockResolvedValue(draftProposal(30));
+
+    await expect(saveDraftProfileFields({
+      record: draftRecord({ __profileMutationRevision: 28 }),
+      fields: { role: 'ed' },
+      actorUid: 'admin-1',
+    })).rejects.toMatchObject({ code: DRAFT_CHANGED_ELSEWHERE });
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('continues its own chain: two list edits in a row both land', async () => {
+    getDraft.mockResolvedValueOnce(draftProposal(28)).mockResolvedValueOnce(draftProposal(28));
+    saveDraft.mockResolvedValueOnce({ revision: 29, data: DRAFT_DATA });
+    await saveDraftProfileFields({ record: draftRecord(), fields: { role: 'ed' }, actorUid: 'admin-1' });
+
+    getDraft.mockResolvedValue(draftProposal(29));
+    saveDraft.mockResolvedValueOnce({ revision: 30, data: DRAFT_DATA });
+    await saveDraftProfileFields({ record: draftRecord(), fields: { role: 'ag' }, actorUid: 'admin-1' });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
   });
 });
 
