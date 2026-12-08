@@ -256,6 +256,44 @@ export const saveDraftProfileRecord = async ({ submitted, deletedKeys = [], acto
   return record;
 };
 
+/**
+ * Швидка правка чернетки з картки списку (роль, дата дзвінка, цикл, writer,
+ * графік стимуляції) — у саму чернетку, як і правка форми.
+ *
+ * Картка списку — знімок з видачі пошуку, і в ньому може бракувати полів
+ * (проєкція чернетки, `projectionOnly`). Форма подає анкету цілком, а
+ * `buildDraftRecordData` будує дані лише з поданого, тож знімок списку стер би
+ * з чернетки все, чого в ньому немає. Тому поля правки лягають поверх щойно
+ * прочитаних даних чернетки. Ревізія — та, яку показувала картка: якщо автор
+ * тим часом зберіг своє, правка відмовляє з поясненням, а не затирає.
+ */
+export const saveDraftProfileFields = async ({ record, fields = {}, deletedKeys = [], actorUid }) => {
+  const cardId = String(record?.userId || '').trim();
+  const creatorUid = getDraftRecordCreator(record);
+  if (!isDraftProfileRecord(record) || !cardId || !creatorUid || !actorUid) {
+    throw new Error('Чернетку не записано: невідомо, чия вона чи хто її править');
+  }
+  if (auth.currentUser?.uid !== actorUid) throw new Error('PERMISSION_DENIED');
+  const current = await profileProposalService.getDraft({ operation: 'create', cardId, createdBy: creatorUid });
+  if (!current || current.status === 'accepted') throw new Error('Чернетки вже немає — її видалили або опублікували');
+  // З даних чернетки беремо лише її власні поля: позначки на кшталт
+  // `getInTouch` у поданому пишуться під адміном (`OWNER_FIELD_WRITERS`), і
+  // давня позначка в даних автора стала б позначкою адміна, якої він не ставив.
+  const draftData = Object.fromEntries(Object.entries(current.data || {}).filter(([key]) => isDraftDataKey(key)));
+  return saveDraftProfileRecord({
+    submitted: {
+      ...draftData,
+      ...fields,
+      userId: cardId,
+      __profileMutationOperation: 'create',
+      __profileMutationCreatedBy: creatorUid,
+      __profileMutationRevision: record.__profileMutationRevision,
+    },
+    deletedKeys,
+    actorUid,
+  });
+};
+
 const formatHistoryValues = values => (Array.isArray(values) ? values : [values])
   .map(value => String(value ?? '').trim())
   .filter(Boolean)

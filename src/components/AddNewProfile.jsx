@@ -13,6 +13,7 @@ import { RULES_DEPLOY_HINT } from '../utils/rulesDeployHint';
 import { readLatencySummary } from './latencyProbeRemote';
 import { formatLatencySummary } from '../utils/latencyProbe';
 import toast from 'react-hot-toast';
+import { LIVE_SEARCH_MEMO_ADMIN_TTL_MS } from 'utils/liveSearchMemo';
 import styled from 'styled-components';
 import BrandLoader from './BrandLoader';
 import * as XLSX from 'xlsx';
@@ -5896,6 +5897,10 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               // Адмін шукає в `searchId` і за початком значення: частина пошти
               // чи ніка знаходить картку (скан — лише адмінам, див. config.js).
               searchIdPrefixScan: true,
+              // Повтор того самого пошуку за контактом адмін бере з памʼяті
+              // вкладки 10 хвилин (`utils/liveSearchMemo`); будь-який запис
+              // анкети, `searchId` чи чернетки цю памʼять скидає.
+              liveLookupMemoMs: isAdmin ? LIVE_SEARCH_MEMO_ADMIN_TTL_MS : 0,
             }}
             searchHistoryLimit={15}
             suppressInitialSearchExecution={Boolean(

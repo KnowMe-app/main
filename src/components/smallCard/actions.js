@@ -1,4 +1,6 @@
+import toast from "react-hot-toast";
 import {
+  auth,
   fetchUserById,
   updateDataInRealtimeDB,
   updateProfileNodesInRTDB,
@@ -9,6 +11,7 @@ import { makeUploadedInfo } from "components/makeUploadedInfo";
 import { getUserStateShape, markUserPendingRemove, updateUserInState } from "./userStateUpdate";
 import { isAccountProfileCard } from "utils/multiAccountEdits";
 import { CARD_LIST_FILTER } from "utils/cardListQuery";
+import { isDraftProfileRecord, saveDraftProfileFields } from "utils/profileRecordSource";
 
 // Картка «Списку» на `AddNewProfile`, якій щойно поставили дату дзвінка поза
 // запитом списку (скажімо, «через тиждень» у «Кому дзвонити»), зникає
@@ -241,7 +244,10 @@ const flushFieldRemovals = async userId => {
   try {
     while (entry.removalKeys.size) {
       const removalList = [...entry.removalKeys];
-      const payload = { userId };
+      // Чернетка йде цілою карткою: лише з неї `handleSubmit` знає, що це
+      // чернетка і чия вона, — з голого `{ userId, ключ }` видалення лягало у
+      // вузли готової анкети, а в чернетці поле лишалось.
+      const payload = isDraftProfileRecord(entry.card) ? { ...entry.card, userId } : { userId };
       entry.topLevelKeys.forEach(key => {
         // Ключа немає в накопиченій картці — значить, його зносять цілком, і
         // null за нього підставить handleSubmit за removalList. Є — значить,
@@ -475,6 +481,25 @@ export const removeField = (
   }
 };
 
+// Записи однієї чернетки — по одному: кожен перевіряє ревізію, яку записав
+// попередній, і два внапуск відмовили б один одному «чернетку змінили».
+// Відмова не мовчить: картка вже показує правку, а в базі її немає.
+const draftSaveQueues = new Map();
+
+const enqueueDraftSave = (cardId, save) => {
+  const previous = draftSaveQueues.get(cardId) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(save).catch(error => {
+    toast.error(`Чернетку не збережено: ${error?.message || error}`);
+    throw error;
+  });
+  draftSaveQueues.set(cardId, next);
+  const forget = () => {
+    if (draftSaveQueues.get(cardId) === next) draftSaveQueues.delete(cardId);
+  };
+  next.then(forget, forget);
+  return next;
+};
+
 export const handleSubmit = async (userData, condition, removeKeys = []) => {
   // Поля, які редагує саме цей екран. Анкета без legacy-тіла отримує рівно їх:
   // решту ключів цей список ніколи й не змінював.
@@ -561,6 +586,27 @@ export const handleSubmit = async (userData, condition, removeKeys = []) => {
     ...backendPayload,
     ...nestedRemovalPayload,
   };
+
+  // Чернетка (картка з видачі пошуку, `operation: 'create'`) пишеться в себе
+  // саму, як і з форми (`remoteUpdate` в `AddNewProfile`). Доти дата дзвінка,
+  // роль чи цикл, поставлені в картці списку, йшли у вузли готової анкети:
+  // поруч із чернеткою виростала друга картка з кількох полів, а сама чернетка
+  // правки не бачила. У спільний кеш карток чернетка теж не лягає.
+  if (isDraftProfileRecord(userData)) {
+    const fields = { ...backendPayload };
+    delete fields.lastAction;
+    // Знято частину поля (елемент масиву) — у чернетку лягає те, що лишилось.
+    removalTargets.filter(path => path.includes('.')).forEach(path => {
+      const [topLevel] = path.split('.');
+      fields[topLevel] = userData[topLevel] ?? null;
+    });
+    return enqueueDraftSave(userData.userId, () => saveDraftProfileFields({
+      record: userData,
+      fields,
+      deletedKeys: removalTargets.filter(path => path !== 'userId' && !path.includes('.')),
+      actorUid: auth?.currentUser?.uid,
+    }));
+  }
 
   updateCachedUser(
     { ...backendPayload, userId: userData.userId },

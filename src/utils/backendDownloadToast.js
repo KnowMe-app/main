@@ -3,7 +3,10 @@ import { isAdminUid } from './accessLevel';
 
 export const ENABLE_BACKEND_TRAFFIC_TOAST = true;
 export const BACKEND_TRAFFIC_SILENT_MODE = false;
-export const BACKEND_DOWNLOAD_TOASTS_STORAGE_KEY = 'backendDownloadSizeToastsEnabled';
+// Новий ключ (v2): старий екрани записували самі на кожне відкриття, тож у
+// кожного адміна там лежало `true`, і вимкнення за замовчуванням його не
+// дістало б. Вибір, зроблений після 08.12, живе вже тут.
+export const BACKEND_DOWNLOAD_TOASTS_STORAGE_KEY = 'backendDownloadSizeToastsEnabled.v2';
 export const BACKEND_TRAFFIC_TRACKING_TEST_UID = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
 const BACKEND_TRAFFIC_EXTRA_TRACKED_UIDS = [BACKEND_TRAFFIC_TRACKING_TEST_UID];
 
@@ -27,11 +30,13 @@ const WRAPPED_ON_VALUE_FLAG = Symbol.for('knowme.backendTraffic.wrapAdminOnValue
 
 const formatRows = rows => (Array.isArray(rows) ? rows : []);
 
+// Тости трафіку вимкнені, поки адмін сам їх не ввімкне (08.12, на прохання
+// власниці продукту): на телефоні чотири тости поспіль закривали пошук.
 const getStoredBackendDownloadToastsEnabled = () => {
-  if (typeof localStorage === 'undefined') return true;
+  if (typeof localStorage === 'undefined') return false;
 
   const storedValue = localStorage.getItem(BACKEND_DOWNLOAD_TOASTS_STORAGE_KEY);
-  return storedValue !== 'false';
+  return storedValue === 'true';
 };
 
 export const getBackendDownloadToastsEnabled = () => {
