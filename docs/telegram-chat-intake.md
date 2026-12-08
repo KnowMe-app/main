@@ -158,6 +158,10 @@ myComment:
   whatever its content, one line each:
   `🔏DD.MM.YYYY HH:MM: «<message text verbatim>»`.
 - Conflicting statements → newest in the field, the other in `myComment`.
+  In the proposal flow (`intake:proposals`) a conflicting value is proposed as
+  a field too: two values side by side (e.g. `birth` 1984 and 1985, `ownKids`
+  2 and 3) are fine, the admin keeps the right one; a key-value beats a note.
+  The note still gets one line with the quote and «перевірити».
 - Validate YAML before saving.
 
 ### Extraction rules
@@ -242,8 +246,13 @@ Do not rebuild this by hand in a new chat.
   is gone, a new one is created only with such new values; if none are left,
   the result is `overlay-settled-by-admin`.
 - Facts already on the card are not repeated, neither in the proposal nor in
-  the note. Weak facts (guesses) go only to the note, each with the original
-  phrase it came from and «перевірити». A pending
+  the note. A value derived from a direct quote (age → `birth`, children →
+  `ownKids`, child's age → `lastDelivery`, donations → `experience`) is always
+  proposed as a field, even when it conflicts with the card or draft, plus a
+  note line with the quote and «перевірити». On a card it becomes
+  `{from, to}`; on a draft whose scalar is already set the runner keeps both
+  values as an array — intended, the admin picks one. Only guesses without
+  such a quote (role, clinic, «ймовірно») stay note-only. A pending
   scalar replacement (`{from, to}`) is left untouched and reported in
   `pending` for manual review.
 - A failed note write is logged as `noteError` without losing the card id.
@@ -283,23 +292,33 @@ repository (personal data).
 - `match` (read-only, the runner's `bootstrap()` with the inspector's rules):
   searchId keys display name → @username → `idN`; each found id is resolved
   as a card (`fetchUserById`) or an unpublished inspector draft
-  (`service.getDraft({operation:'create', cardId, createdBy})`). One card →
-  overlay; one card plus an inspector draft → the card, draft reported as a
-  duplicate (mark it in the card's note once, leave the draft unchanged); only
-  a draft → `draft-extend`, its `cardId` goes to `log.seed.json` (copy it into
-  the runner's log before the first run, otherwise the runner creates a
-  duplicate); none or several cards → new draft. The inspector's proposal
+  (`service.getDraft({operation:'create', cardId, createdBy})`). Exact keys
+  (`idN`, @username) win over the name: a name with more than
+  `NAME_DESCRIBE_LIMIT` (3) hits is not resolved, only counted (`name×N`).
+  One card by an exact key (or, failing that, exactly one card by name,
+  marked «лише за іменем — перевірити») → overlay; inspector drafts next to
+  it → duplicates (mark once in the card's note, leave the draft unchanged);
+  otherwise one inspector draft (exact key first) → `draft-extend`, its
+  `cardId` goes to `log.seed.json` (copy it into the runner's log before the
+  first run, otherwise the runner creates a duplicate); otherwise → new draft
+  (several cards by name, or none). The inspector's proposal
   history is split into pending / accepted (on the card) / rejected (gone):
   never re-propose rejected values. `notes.txt` holds per target the card's
   fields, the overlay, decisions and only the `- …` lines and recorded
   `telegramId` of the inspector's note — enough to skip facts already written.
   Message links are hidden there; instead the line `links N/10` gives their
   count on the card plus the overlay (or in the draft), so a plan does not
-  need to count them in the database.
+  need to count them in the database. `notes.txt` holds only this batch's
+  targets and their duplicates; accepted / rejected message links are shown
+  as a count. The console table also shows the join date.
+- `notes --out <dir> --ids A,B [--width 200]`: the blocks of `notes.txt` for
+  those targets only, lines cut to the width — read notes this way, one call
+  per batch for all targets with new facts, never the whole file.
 - `report`: one table from the runner's log (card, action, fields, errors).
 - Notes for this flow: quote lines `ДД.ММ.РРРР | #id | поле | «цитата»`, then
   `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines; structured fields
-  only from a direct quote, guesses only in the note with «перевірити»;
+  from a direct quote (also conflicting ones, see Runner), guesses only in the
+  note with «перевірити»;
   `- telegramId: N (у telegram як idN).` only when the note lacks it;
   only-joined contacts also get `- У партії лише вступ до чату ДД.ММ.РРРР,
   повідомлень немає.`; no note when nothing is new.
