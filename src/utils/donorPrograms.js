@@ -366,6 +366,7 @@ export const PROGRAM_KIDS_OPTIONS = Object.freeze([
 export const PROGRAM_CSECTION_OPTIONS = Object.freeze([
   { key: 'any', label: 'Не вказано' },
   { key: '0', label: 'Без КР' },
+  { key: 'individual', label: 'Можна з КР' },
   { key: '1', label: 'Можна з 1 КР' },
   { key: '2', label: 'Можна з 2 КР' },
 ]);
@@ -884,7 +885,7 @@ export const evaluateProgram = (program, facts) => {
   if (req.marital && req.marital !== 'any') push('marital', f.marital ? f.marital === req.marital : null);
   if (req.ownKids === 'required') push('ownKids', f.births === null || f.births === undefined ? null : f.births > 0);
   if (req.maxBirths !== undefined) push('births', f.births === null || f.births === undefined ? null : f.births <= req.maxBirths);
-  if (req.csectionMax && req.csectionMax !== 'any') {
+  if (['0', '1', '2'].includes(req.csectionMax)) {
     push('csection', f.csections === null || f.csections === undefined ? null : f.csections <= Number(req.csectionMax));
   }
   const failed = checks.some(check => check.ok === false);
@@ -1086,6 +1087,7 @@ export const describeProgramRequirements = program => {
   if (req.ownKids === 'required') items.push({ key: 'ownKids', text: 'є власна дитина' });
   if (req.maxBirths !== undefined) items.push({ key: 'births', text: 'до {value} пологів', variables: { value: req.maxBirths } });
   if (req.csectionMax === '0') items.push({ key: 'csection', text: 'без КР' });
+  if (req.csectionMax === 'individual') items.push({ key: 'csection', text: 'Можна з КР' });
   if (req.csectionMax === '1') items.push({ key: 'csection', text: 'можна з 1 КР' });
   if (req.csectionMax === '2') items.push({ key: 'csection', text: 'можна з 2 КР' });
   const described = [...items];

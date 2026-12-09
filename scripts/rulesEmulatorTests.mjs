@@ -325,6 +325,8 @@ await it('виплата понад основну приймає позначк
   })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { final: { amount: 20000, currency: 'USD', guaranteed: true } } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { twins: { amount: 3000, currency: 'USD', guaranteed: 'так' } } })));
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: 'individual' } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: '3' } })));
   await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), base), null));
 });
 

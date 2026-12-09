@@ -7,6 +7,7 @@ import { withAdminDownloadToast } from 'utils/backendDownloadToast';
 
 import { inputUpdateValue } from './inputUpdatedValue';
 import { useAutoResize } from '../hooks/useAutoResize';
+import { useProgramDisplayCurrency, useProgramRates } from '../hooks/useProgramRates';
 import { color, OrangeBtn, uiTokens } from './styles';
 import {
   pickerFieldsExtended as pickerFields,
@@ -40,7 +41,7 @@ import { profileProposalService } from 'utils/profileProposalRepository';
 import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
 import { areProposalValuesEqual } from 'utils/profileProposals';
 import { isTelegramMessageLink } from 'utils/profileFieldChanges';
-import { SCREEN_ACCESS_OPTIONS, encodeScreenAccess, isAdminUid, parseScreenAccess } from 'utils/accessLevel';
+import { SCREEN_ACCESS_OPTIONS, encodeScreenAccess, isAdminUid, isReadOnlyAdminUid, parseScreenAccess } from 'utils/accessLevel';
 import {
   PROFILE_DRAFT_SAVED_EVENT,
   describeDraftHistoryChange,
@@ -53,6 +54,8 @@ import { removeField } from './smallCard/actions';
 import { FaArrowRight, FaTimes } from 'react-icons/fa';
 import { InfoModal } from './InfoModal';
 import { auth, database } from './config';
+import { publishAgencyProgram } from './programs/programsRemote';
+import { AgencyProgramsPanel } from './programs/ProgramsView';
 // Перелік індексованих полів і формат ключа беремо з того самого модуля, яким
 // індексується анкета: локальна копія встигла розійтися з ним (не було
 // `ameblo`), а ключ, побудований інакше, вказував би не на той вузол.
@@ -820,6 +823,19 @@ const groupMetricRowFields = fields => {
   return items;
 };
 
+const ImportedProgramPreview = ({ program }) => {
+  const rates = useProgramRates();
+  const [currency, setCurrency] = useProgramDisplayCurrency();
+  return (
+    <AgencyProgramsPanel
+      card={{ programs: [program] }}
+      rates={rates}
+      displayCurrency={currency}
+      onDisplayCurrencyChange={setCurrency}
+    />
+  );
+};
+
 export const ProfileForm = ({
   state,
   setState: setExternalState,
@@ -882,9 +898,12 @@ export const ProfileForm = ({
   const textareaRef = useRef(null);
   const moreInfoRef = useRef(null);
   const ppTechnicalInputRef = useRef(null);
+  const programImportPendingRef = useRef(false);
   const [selectedField, setSelectedField] = useState(null);
   const [showInfoModal, setShowInfoModal] = useState(false);
   const [ppTechnicalInput, setPpTechnicalInput] = useState('');
+  const [importedProgram, setImportedProgram] = useState(null);
+  const previewProgram = importedProgram?.uid === state?.userId ? importedProgram?.program : null;
   const [autoOverlayFieldAdditions, setAutoOverlayFieldAdditions] = useState({});
   const [authoritativeOverlayCardId, setAuthoritativeOverlayCardId] = useState('');
   const [dismissedOverlayEntries, setDismissedOverlayEntries] = useState({});
@@ -1941,9 +1960,34 @@ ${entries.join('\n')}`;
     cardRolesForStats,
   );
 
-  const handlePpTechnicalInputSubmit = useCallback(() => {
+  const handlePpTechnicalInputSubmit = useCallback(async () => {
     const rawValue = String(ppTechnicalInput || '').trim();
     if (!rawValue) return;
+
+    if (/^\{\s*"program"\s*:/.test(rawValue)) {
+      if (programImportPendingRef.current) return;
+      if (!isAdmin || isReadOnlyAdminUid(auth.currentUser?.uid)) {
+        toast.error('Для імпорту програми потрібні права адміністратора на запис.');
+        return;
+      }
+      if (!state?.userId || isDraftRecord) {
+        toast.error('Відкрийте опубліковану картку агенції для імпорту програми.');
+        return;
+      }
+      programImportPendingRef.current = true;
+      try {
+        const { program } = JSON.parse(rawValue);
+        const savedProgram = await publishAgencyProgram(state.userId, program);
+        setImportedProgram({ uid: state.userId, program: savedProgram });
+        setPpTechnicalInput(current => current.trim() === rawValue ? '' : current);
+        toast.success('Програму опубліковано на картці агенції.');
+      } catch (error) {
+        toast.error(error instanceof SyntaxError ? 'Перевірте синтаксис JSON програми.' : error.message);
+      } finally {
+        programImportPendingRef.current = false;
+      }
+      return;
+    }
 
     const keyValueEntries = parsePpTechnicalKeyValueInput(rawValue);
     const parsed = parseUkTriggerQuery(rawValue);
@@ -1996,7 +2040,7 @@ ${entries.join('\n')}`;
     });
 
     setPpTechnicalInput('');
-  }, [ppTechnicalInput, setState, submitWithNormalization]);
+  }, [isAdmin, isDraftRecord, ppTechnicalInput, setState, state?.userId, submitWithNormalization]);
 
   const handleOpenModal = fieldName => {
     setSelectedField(fieldName);
@@ -2169,6 +2213,9 @@ ${entries.join('\n')}`;
           </InputDiv>
         </FieldMainRow>
       </PickerContainer>
+      {previewProgram ? (
+        <ImportedProgramPreview key={`${state.userId}/${previewProgram.id}`} program={previewProgram} />
+      ) : null}
       {/* Блок = вузол бекенду. Назва блоку словами звідси прибрана: два підписи
           на одне й те саме («Технічне» і `profileTechnical`) забирали висоту, а
           казали одне. Лишились адреса вузла — вона ж і кнопка згортання — і

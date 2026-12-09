@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 /**
  * Форма анкети малює поля блоками — по вузлу бекенду, у якому вони лежать.
@@ -10,6 +10,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 jest.mock('./config', () => ({
   auth: { currentUser: { uid: 'admin-uid' } },
   database: {},
+  fetchNbuUahExchangeRatesByDate: async () => ({ usd: 41, eur: 48 }),
 }));
 
 jest.mock('firebase/database', () => ({
@@ -18,6 +19,7 @@ jest.mock('firebase/database', () => ({
 }));
 
 jest.mock('./smallCard/actions', () => ({ removeField: jest.fn() }));
+jest.mock('./programs/programsRemote', () => ({ publishAgencyProgram: jest.fn() }));
 
 jest.mock('react-hot-toast', () => ({
   __esModule: true,
@@ -25,6 +27,7 @@ jest.mock('react-hot-toast', () => ({
 }));
 
 const { ProfileForm } = require('./ProfileForm');
+const { publishAgencyProgram } = require('./programs/programsRemote');
 
 // Форма скидає стан оверлеїв ефектом, залежним від самого обʼєкта правок, тож
 // новий `{}` на кожен рендер зациклив би її. Тут він один на всі рендери.
@@ -53,6 +56,23 @@ const blockNames = () => blockToggles().map(toggle => toggle.textContent.replace
 const fieldNames = () => screen.getAllByRole('textbox').map(input => input.getAttribute('name'));
 
 const hasField = name => fieldNames().includes(name);
+
+it('публікує програму вибраної картки та показує її рядок зі стрічки', async () => {
+  const handleSubmit = jest.fn();
+  renderForm({ handleSubmit });
+  const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
+  const program = { id: 'test-sm', type: 'sm', location: 'Україна', requirements: { csectionMax: 'individual' } };
+  publishAgencyProgram.mockResolvedValueOnce(program);
+  fireEvent.change(input, { target: { value: JSON.stringify({ program }) } });
+  expect(screen.queryByTestId('programs-summary')).toBeNull();
+  fireEvent.blur(input);
+  await waitFor(() => expect(input.value).toBe(''));
+  expect(publishAgencyProgram).toHaveBeenCalledWith('AC00042', program);
+  expect(handleSubmit).not.toHaveBeenCalled();
+  expect(screen.getByTestId('program-requirements').textContent).toContain('Можна з КР');
+  fireEvent.click(screen.getByTestId('program-head'));
+  expect(screen.getByTestId('program-head').getAttribute('aria-expanded')).toBe('true');
+});
 
 describe('блоки форми анкети', () => {
   beforeEach(() => localStorage.clear());

@@ -419,6 +419,16 @@ describe('програми з оголошень: що зберігається'
     highlights: ['startNow', 'csection'],
   };
 
+  it('показує індивідуальний допуск після КР без автоматичного відсіювання', () => {
+    const program = normalizeProgram({ ...surrogacy, requirements: { ageTo: 36, csectionMax: 'individual' } });
+    expect(program.requirements.csectionMax).toBe('individual');
+    expect(describeProgramRequirements(program)).toContainEqual({ key: 'csection', text: 'Можна з КР' });
+    expect(evaluateProgram(program, { age: 35, csections: 3 })).toEqual({
+      matches: true, uncertain: false, checks: [{ key: 'age', ok: true }],
+    });
+    expect(evaluateProgram(program, { age: 37, csections: 0 }).matches).toBe(false);
+  });
+
   it('нормалізація зберігає графік з умовами, переїзд, покриття й головне, а рівні вимог і етапи знімає', () => {
     const program = normalizeProgram(surrogacy);
     expect(program.name).toBe('Програма в Києві');

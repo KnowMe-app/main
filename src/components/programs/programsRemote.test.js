@@ -5,21 +5,24 @@
 jest.mock('../config', () => ({ database: {}, isReactionPermissionDeniedError: () => false }));
 
 const mockUpdate = jest.fn();
+const mockGet = jest.fn();
 jest.mock('firebase/database', () => ({
-  get: jest.fn(),
+  get: (...args) => mockGet(...args),
   ref: (_db, path = '') => path,
   remove: jest.fn(),
+  serverTimestamp: () => ({ '.sv': 'timestamp' }),
   set: jest.fn(),
   update: (...args) => mockUpdate(...args),
 }));
 
-const { writeProgramsToDb } = require('./programsRemote');
+const { publishAgencyProgram, writeProgramsToDb } = require('./programsRemote');
 const { resetProgramsStoreForTests, saveCardPrograms } = require('../../utils/programsStore');
 
 const program = { id: 'p1', type: 'ed', location: 'Київ', payments: { final: { amount: 1500, currency: 'USD' } } };
 
 beforeEach(() => {
   mockUpdate.mockReset().mockResolvedValue(undefined);
+  mockGet.mockReset();
   resetProgramsStoreForTests();
   window.localStorage.clear();
 });
@@ -52,4 +55,28 @@ it('відмову бази не обходить урізаним записо�
   const withWishes = { p1: { ...program, requirements: { bloodGroups: '2,3', eyeColors: 'Brown' } } };
   await expect(writeProgramsToDb('U1', withWishes, 5)).rejects.toThrow('PERMISSION_DENIED');
   expect(mockUpdate).toHaveBeenCalledTimes(1);
+});
+
+it('імпортує одну програму агенції й оновлює мітки одним записом', async () => {
+  mockGet.mockResolvedValueOnce({ val: () => ({ role: 'ag', feedDate: '2026-11-01' }) });
+  mockGet.mockResolvedValueOnce({ exists: () => true, val: () => ({ items: { another: program } }) });
+  const imported = {
+    id: 'test-sm', type: 'sm', location: 'Україна',
+    payments: { final: { amount: 18500, currency: 'EUR' } },
+  };
+  await publishAgencyProgram('U1', imported);
+  expect(mockUpdate).toHaveBeenCalledWith('', {
+    'multiData/programs/U1/items/test-sm': expect.objectContaining(imported),
+    'multiData/programs/U1/updatedAt': { '.sv': 'timestamp' },
+    'matchingCards/U1/programsAt': { '.sv': 'timestamp' },
+  });
+});
+
+it.each([
+  { role: 'ag', feedDate: false },
+  { role: 'ip', feedDate: '2026-11-01' },
+])('не імпортує програму під неопубліковану або неагентську картку', async card => {
+  mockGet.mockResolvedValueOnce({ val: () => card });
+  await expect(publishAgencyProgram('U1', program)).rejects.toThrow('опубліковану анкету');
+  expect(mockUpdate).not.toHaveBeenCalled();
 });

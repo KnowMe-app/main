@@ -927,6 +927,7 @@ const BY_UK = {
   'Де програма': 'Waar het programma is',
   'Де проходить': 'Waar het plaatsvindt',
   'Можна з 2 КР': '2 keizersneden toegestaan',
+  'Можна з КР': 'Eerdere keizersneden worden individueel beoordeeld',
   'Додати програму': 'Programma toevoegen',
   'Додати ще одну програму': 'Nog een programma toevoegen',
   'Змінити: {label}': 'Bewerken: {label}',
