@@ -4,6 +4,7 @@ import {
   MATCHING_CARDS_ROOT,
   MATCHING_CARD_FEED_FIELD,
   MATCHING_CARD_PROGRAMS_AT_FIELD,
+  parseHiddenRoles,
 } from '../../utils/matchingCardIndex';
 import {
   isProgramPresentable,
@@ -14,6 +15,7 @@ import {
   PROGRAM_TYPES,
 } from '../../utils/donorPrograms';
 import { listProfileRoles } from '../../utils/matchingPeerVisibility';
+import { PROFILE_NODES } from '../../utils/profileNodeSchema';
 import { setProgramsTransport } from '../../utils/programsStore';
 
 /*
@@ -69,7 +71,7 @@ export const writeProgramsToDb = async (uid, items, at, options = {}) => {
 
 setProgramsTransport({ read: readProgramsFromDb, write: writeProgramsToDb });
 
-export const publishAgencyProgram = async (uid, input) => {
+export const importAgencyProgram = async (uid, input) => {
   if (typeof input?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(input.id)) {
     throw new Error('Вкажіть id програми латиницею, цифрами, дефісами або підкресленнями (до 40 знаків).');
   }
@@ -83,9 +85,12 @@ export const publishAgencyProgram = async (uid, input) => {
 
   const cardPath = `${MATCHING_CARDS_ROOT}/${uid}`;
   const card = (await get(ref(database, cardPath))).val();
-  const feedDate = card?.[MATCHING_CARD_FEED_FIELD];
-  if (typeof feedDate !== 'string' || !feedDate || !listProfileRoles(card).includes('ag')) {
-    throw new Error('Відкрийте опубліковану анкету з видимою роллю агенції.');
+  const agencyRoleVisible = listProfileRoles(card).includes('ag');
+  if (!agencyRoleVisible) {
+    const hiddenRoles = (await get(ref(database, `${PROFILE_NODES.profileDetails}/${uid}/hiddenRoles`))).val();
+    if (!parseHiddenRoles(hiddenRoles).includes('ag')) {
+      throw new Error('Для імпорту програми збережіть в анкеті роль «Агенція».');
+    }
   }
 
   const items = (await readProgramsFromDb(uid))?.items || {};
@@ -101,9 +106,11 @@ export const publishAgencyProgram = async (uid, input) => {
   await update(ref(database), {
     [`${path}/items/${program.id}`]: program,
     [`${path}/updatedAt`]: at,
-    [`${cardPath}/${MATCHING_CARD_PROGRAMS_AT_FIELD}`]: at,
+    // The version updates the card cache. Only feedDate controls publication.
+    ...(card ? { [`${cardPath}/${MATCHING_CARD_PROGRAMS_AT_FIELD}`]: agencyRoleVisible ? at : null } : {}),
   });
-  return program;
+  const feedDate = card?.[MATCHING_CARD_FEED_FIELD];
+  return { program, visibleInFeed: agencyRoleVisible && typeof feedDate === 'string' && Boolean(feedDate) };
 };
 
 /**
