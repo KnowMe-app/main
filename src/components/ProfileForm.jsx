@@ -1964,7 +1964,7 @@ ${entries.join('\n')}`;
     const rawValue = String(ppTechnicalInput || '').trim();
     if (!rawValue) return;
 
-    if (/^\{\s*"program"\s*:/.test(rawValue)) {
+    if (rawValue.startsWith('{')) {
       if (programImportPendingRef.current) return;
       if (!isAdmin || isReadOnlyAdminUid(auth.currentUser?.uid)) {
         toast.error('Для імпорту програми потрібні права адміністратора на запис.');
@@ -1976,7 +1976,8 @@ ${entries.join('\n')}`;
       }
       programImportPendingRef.current = true;
       try {
-        const { program } = JSON.parse(rawValue);
+        const payload = JSON.parse(rawValue);
+        const program = Object.prototype.hasOwnProperty.call(payload, 'program') ? payload.program : payload;
         const { program: savedProgram, visibleInFeed } = await importAgencyProgram(state.userId, program);
         setImportedProgram({ uid: state.userId, program: savedProgram });
         setPpTechnicalInput(current => current.trim() === rawValue ? '' : current);
