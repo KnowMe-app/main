@@ -927,6 +927,7 @@ const BY_UK = {
   'Де програма': 'Wo das Programm ist',
   'Де проходить': 'Wo es stattfindet',
   'Можна з 2 КР': '2 Kaiserschnitte erlaubt',
+  'Можна з КР': 'Frühere Kaiserschnitte werden individuell geprüft',
   'Додати програму': 'Programm hinzufügen',
   'Додати ще одну програму': 'Weiteres Programm hinzufügen',
   'Змінити: {label}': 'Bearbeiten: {label}',

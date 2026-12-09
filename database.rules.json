@@ -492,7 +492,7 @@
                   ".validate": "newData.val() == 'any' || newData.val() == 'required'"
                 },
                 "csectionMax": {
-                  ".validate": "newData.val() == 'any' || newData.val() == '0' || newData.val() == '1' || newData.val() == '2'"
+                  ".validate": "newData.val() == 'any' || newData.val() == 'individual' || newData.val() == '0' || newData.val() == '1' || newData.val() == '2'"
                 },
                 "bloodGroups": {
                   ".validate": "newData.isString() && newData.val().matches(/^[1-4](,[1-4]){0,2}$/)"

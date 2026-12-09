@@ -976,6 +976,7 @@ const EN_BY_UK = {
   'Де програма': 'Where the program is',
   'Де проходить': 'Where it takes place',
   'Можна з 2 КР': '2 C-sections allowed',
+  'Можна з КР': 'Previous C-section considered individually',
   'Додати програму': 'Add a program',
   'Додати ще одну програму': 'Add another program',
   'Змінити: {label}': 'Edit: {label}',

@@ -1,7 +1,19 @@
-import { get, ref, remove, set, update } from 'firebase/database';
+import { get, ref, remove, serverTimestamp, set, update } from 'firebase/database';
 import { database, isReactionPermissionDeniedError } from '../config';
-import { MATCHING_CARD_PROGRAMS_AT_FIELD } from '../../utils/matchingCardIndex';
-import { listProgramBonuses, listPrograms } from '../../utils/donorPrograms';
+import {
+  MATCHING_CARDS_ROOT,
+  MATCHING_CARD_FEED_FIELD,
+  MATCHING_CARD_PROGRAMS_AT_FIELD,
+} from '../../utils/matchingCardIndex';
+import {
+  isProgramPresentable,
+  listProgramBonuses,
+  listPrograms,
+  MAX_PROGRAMS,
+  normalizeProgram,
+  PROGRAM_TYPES,
+} from '../../utils/donorPrograms';
+import { listProfileRoles } from '../../utils/matchingPeerVisibility';
 import { setProgramsTransport } from '../../utils/programsStore';
 
 /*
@@ -56,6 +68,43 @@ export const writeProgramsToDb = async (uid, items, at, options = {}) => {
 };
 
 setProgramsTransport({ read: readProgramsFromDb, write: writeProgramsToDb });
+
+export const publishAgencyProgram = async (uid, input) => {
+  if (typeof input?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(input.id)) {
+    throw new Error('Вкажіть id програми латиницею, цифрами, дефісами або підкресленнями (до 40 знаків).');
+  }
+  if (!PROGRAM_TYPES.includes(input.type)) {
+    throw new Error('Вкажіть тип програми: sm або ed.');
+  }
+  const program = normalizeProgram(input);
+  if (program.hidden || !isProgramPresentable(program)) {
+    throw new Error('Для публікації потрібна заповнена й відкрита програма.');
+  }
+
+  const cardPath = `${MATCHING_CARDS_ROOT}/${uid}`;
+  const card = (await get(ref(database, cardPath))).val();
+  const feedDate = card?.[MATCHING_CARD_FEED_FIELD];
+  if (typeof feedDate !== 'string' || !feedDate || !listProfileRoles(card).includes('ag')) {
+    throw new Error('Відкрийте опубліковану анкету з видимою роллю агенції.');
+  }
+
+  const items = (await readProgramsFromDb(uid))?.items || {};
+  const existing = Object.prototype.hasOwnProperty.call(items, program.id) ? items[program.id] : null;
+  if (!existing && Object.keys(items).length >= MAX_PROGRAMS) {
+    throw new Error(`На картці вже є ${MAX_PROGRAMS} програм.`);
+  }
+  // Повторний імпорт того самого id оновлює цей запис і зберігає його місце.
+  if (existing?.order !== undefined) program.order = existing.order;
+
+  const at = serverTimestamp();
+  const path = `${PROGRAMS_ROOT}/${uid}`;
+  await update(ref(database), {
+    [`${path}/items/${program.id}`]: program,
+    [`${path}/updatedAt`]: at,
+    [`${cardPath}/${MATCHING_CARD_PROGRAMS_AT_FIELD}`]: at,
+  });
+  return program;
+};
 
 /**
  * Програми, записані ще в анкету (`profileDetails/{uid}/programs`, перша

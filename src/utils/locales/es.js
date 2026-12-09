@@ -927,6 +927,7 @@ const BY_UK = {
   'Де програма': 'Dónde es el programa',
   'Де проходить': 'Dónde se realiza',
   'Можна з 2 КР': 'Se admiten 2 cesáreas',
+  'Можна з КР': 'Las cesáreas previas se valoran individualmente',
   'Додати програму': 'Añadir un programa',
   'Додати ще одну програму': 'Añadir otro programa',
   'Змінити: {label}': 'Editar: {label}',
