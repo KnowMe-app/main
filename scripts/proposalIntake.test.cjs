@@ -93,3 +93,40 @@ test('extendOverlayChanges рахує лінки картки й оверлея 
   assert.deepEqual(fresh.skipped, []);
   assert.equal(fresh.linksDropped, 3);
 });
+
+test('план: службові та вигадані ключі зупиняють запуск, поля анкети — ні', () => {
+  const { planFieldProblems } = require('./proposalIntake.cjs');
+  const owners = { name: 'matchingCards', blood: 'profileDetails', telegram: 'profileContacts', lastCycle: 'profileWorkflow', lastAction: 'profileWorkflow', lastLogin: 'profileTechnical', photos: 'profileDetails' };
+  const ownerOf = field => owners[field] || null;
+  assert.deepEqual(planFieldProblems([
+    { key: 'a', changes: { name: 'Оля', blood: '2+', telegram: ['x'], lastCycle: '2026-01-01', userRole: 'sm' } },
+  ], ownerOf), []);
+  assert.deepEqual(planFieldProblems([
+    { key: 'b', changes: { publish: true, getInTouch: '2026-01-01', lastLogin: 'x', lastAction: 'x', photos: [], myComment: 't', foo: 1 } },
+  ], ownerOf).map(({ field }) => field), ['publish', 'getInTouch', 'lastLogin', 'lastAction', 'photos', 'myComment', 'foo']);
+});
+
+test('нотатка: вже записане джерело (лінк + поле) і повтор «- …» не дублюються', () => {
+  const { freshNoteText } = require('./proposalIntake.cjs');
+  const previous = [
+    '01.02.2025 | https://t.me/c/1/10 | birth | «мені 30»',
+    '[чернетка-аналіз 01.02.2025, batch_001]',
+    '- Хоче програму СМ.',
+  ].join('\n');
+  const note = [
+    '01.02.2025 | https://t.me/c/1/10 | birth | «мені 30»',
+    '05.03.2025 | https://t.me/c/1/10 | city | «я з Полтави»',
+    '06.03.2025 | https://t.me/c/1/44 | weight | «зараз 64 кг»',
+    '[чернетка-аналіз 09.12.2026, batch_002]',
+    '- Хоче програму СМ.',
+    '- Вага змінилась: 64 кг на 06.03.2025.',
+  ].join('\n');
+  assert.equal(freshNoteText(previous, note), [
+    '05.03.2025 | https://t.me/c/1/10 | city | «я з Полтави»',
+    '06.03.2025 | https://t.me/c/1/44 | weight | «зараз 64 кг»',
+    '[чернетка-аналіз 09.12.2026, batch_002]',
+    '- Вага змінилась: 64 кг на 06.03.2025.',
+  ].join('\n'));
+  assert.equal(freshNoteText(previous, '01.02.2025 | https://t.me/c/1/10 | birth | «мені 30»\n[чернетка-аналіз 09.12.2026, batch_002]\n- Хоче програму СМ.'), '');
+  assert.equal(freshNoteText('', 'новий текст'), 'новий текст');
+});

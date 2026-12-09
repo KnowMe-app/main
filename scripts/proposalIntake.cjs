@@ -234,7 +234,32 @@ const bootstrap = () => {
     buildEditorProposal: src('utils/profileProposalEditor').buildEditorProposal,
     reserveProfileCardId: src('utils/profileMutations').reserveProfileCardId,
     updateHistoryPath: src('utils/profileProposalStoragePaths').UNIFIED_PROFILE_PROPOSAL_PATHS.updateHistory,
+    schema: src('utils/profileNodeSchema'),
   };
+};
+
+// Рядок-джерело нотатки: «ДД.ММ.РРРР | <лінк або #id> | поле | «цитата»».
+const NOTE_SOURCE_RE = /^\d{2}\.\d{2}\.\d{4} \| (\S+) \| ([^|]+?) \| /;
+const noteSourceKey = line => {
+  const match = String(line).trim().match(NOTE_SOURCE_RE);
+  return match ? `${match[1]}|${match[2].trim()}` : '';
+};
+/**
+ * Лише нове з нотатки партії: рядок-джерело з тим самим повідомленням і полем,
+ * що вже є в нотатці картки, і дослівний повтор рядка «- …» відкидаються.
+ * Лишились тільки заголовки («[чернетка-аналіз …]») — дописувати нічого.
+ */
+const freshNoteText = (previous, note) => {
+  const oldLines = String(previous ?? '').split('\n').map(line => line.trim());
+  const oldKeys = new Set(oldLines.map(noteSourceKey).filter(Boolean));
+  const oldText = new Set(oldLines.filter(Boolean));
+  const kept = String(note ?? '').split('\n').filter(line => {
+    const key = noteSourceKey(line);
+    if (key) return !oldKeys.has(key);
+    return !(line.trim().startsWith('- ') && oldText.has(line.trim()));
+  });
+  const meaningful = kept.some(line => line.trim() && !line.trim().startsWith('['));
+  return meaningful ? kept.join('\n').trim() : '';
 };
 
 const appendNote = async ({ db, adminDbModule }, cardId, note) => {
@@ -242,10 +267,29 @@ const appendNote = async ({ db, adminDbModule }, cardId, note) => {
   const noteRef = adminDbModule.ref(db, `multiData/comments/${INSPECTOR_UID}/${cardId}`);
   const current = (await adminDbModule.get(noteRef)).val();
   const previous = typeof current?.text === 'string' ? current.text.trim() : '';
-  if (previous.includes(note.trim())) return 'present';
-  await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${note}` : note, updatedAt: Date.now() });
+  const fresh = freshNoteText(previous, note);
+  if (!fresh) return 'present';
+  await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${fresh}` : fresh, updatedAt: Date.now() });
   return previous ? 'appended' : 'created';
 };
+
+// Ключі плану: лише поля анкети зі схеми (profileNodeSchema). Службові й
+// технічні поля (publish, getInTouch, доступи, входи) та вигадані ключі
+// зупиняють увесь запуск до першого запису — адмін не мусить їх відловлювати.
+const INTAKE_FIELD_NODES = new Set(['matchingCards', 'profileDetails', 'profileContacts']);
+// userRole — старе імʼя ролі, з якого картка рахує role; lastCycle живе в profileWorkflow.
+const INTAKE_EXTRA_FIELDS = new Set(['lastCycle', 'userRole']);
+const INTAKE_BLOCKED_FIELDS = new Set([
+  'publish', 'getInTouch', 'lastLogin', 'lastLogin2', 'lastAction', 'cycleStatus',
+  'photos', 'userId', 'password', 'godMode', 'myComment',
+]);
+const planFieldProblems = (plan, ownerOf) => asList(plan).flatMap(item => (
+  Object.keys(item?.changes || {})
+    .filter(field => INTAKE_BLOCKED_FIELDS.has(field) || !(
+      INTAKE_FIELD_NODES.has(ownerOf(field)) || INTAKE_EXTRA_FIELDS.has(field)
+    ))
+    .map(field => ({ key: item.key, field }))
+));
 
 const withTelegramOrder = changes => (
   changes.telegram ? { ...changes, telegram: orderTelegram(changes.telegram) } : changes
@@ -344,6 +388,10 @@ const main = async () => {
   const plan = JSON.parse(fs.readFileSync(values.plan, 'utf8'));
   const log = fs.existsSync(values.log) ? JSON.parse(fs.readFileSync(values.log, 'utf8')) : {};
   const ctx = bootstrap();
+  const problems = planFieldProblems(plan, ctx.schema.resolveFieldOwnerNode);
+  if (problems.length) {
+    throw new Error(`plan has non-profile fields, nothing written: ${problems.map(({ key, field }) => `${key}.${field}`).join(', ')}`);
+  }
   const summary = {};
   for (const item of plan) {
     const previous = log[item.key] || {};
@@ -390,4 +438,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, freshNoteText, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

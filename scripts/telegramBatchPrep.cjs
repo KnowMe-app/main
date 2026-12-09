@@ -10,9 +10,10 @@
  *   node scripts/telegramBatchPrep.cjs report  --log <log.json>
  *   node scripts/telegramBatchPrep.cjs due     --at <YYYY-MM-DD> --weeks N | --transfer <YYYY-MM-DD>
  *
- * flatten — без бази: <dir>/chat.txt (рядки «id дата ↩reply текст», згруповані
+ * flatten — без бази: <dir>/chat.txt (основа лінка вгорі; рядки «id дата ↩reply текст», згруповані
  *   за відправником, без бота, службових повідомлень, медіа без тексту й
- *   ігрового шуму) і <dir>/senders.json (відправники + ті, хто лише вступив).
+ *   ігрового шуму; пересланий текст із префіксом «↪переслано від …:») і
+ *   <dir>/senders.json (відправники + ті, хто лише вступив).
  * match — лише читання, права інспектора (bootstrap раннера): ключі searchId
  *   (display name → @username → idN), що стоїть за кожним id (картка чи
  *   неопублікована чернетка інспектора), оверлей, рішення адміна з історії й
@@ -96,6 +97,17 @@ const lineFlags = text => [
   PREGNANCY_RE.test(text) ? '⚑вагітність' : '',
   CHILD_RE.test(text) ? '⚑діти' : '',
 ].filter(Boolean);
+/**
+ * Переслане повідомлення — чужий текст (анкета, оголошення агенції), а не факти
+ * про того, хто переслав: рядок отримує префікс з автором оригіналу.
+ * Прихований автор у експорті — `forwarded_from: null`.
+ */
+const forwardedPrefix = message => (
+  Object.prototype.hasOwnProperty.call(message || {}, 'forwarded_from')
+    ? `↪переслано від ${String(message.forwarded_from ?? '').trim() || 'прихованого автора'}:`
+    : ''
+);
+const withForward = (message, text) => [forwardedPrefix(message), text].filter(Boolean).join(' ');
 const isGameChatter = text => String(text).length < 100 && !/\d/.test(text) && !hasContact(text);
 
 /** Контакт-картка з експорту (`contact_information`) → текст, щоб телефон не загубився. */
@@ -150,7 +162,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       // Пости від імені групи/каналу: відправника немає, але контакт з оголошення не губимо.
       const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' ');
       if (text && hasContact(text) && !isBotMessage(message, bots)) {
-        groupLines.push({ msg: message.id, date, id: '', reply: message.reply_to_message_id || null, text });
+        groupLines.push({ msg: message.id, date, id: '', reply: message.reply_to_message_id || null, text: withForward(message, text) });
       }
       return;
     }
@@ -161,7 +173,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       .filter(Boolean).join(' ');
     if (!text || (!hasContact(text) && isNoise(text)) || (inGame(windows, message.date) && isGameChatter(text))) return;
     sender.kept += 1;
-    lines.push({ msg: message.id, date, id, reply: message.reply_to_message_id || null, text });
+    lines.push({ msg: message.id, date, id, reply: message.reply_to_message_id || null, text: withForward(message, text) });
   });
   return { chatId, linkBase: `https://t.me/c/${chatId}/`, senders, lines, groupLines, joins };
 };
@@ -184,6 +196,9 @@ const groupBySender = ({ senders, lines, groupLines = [] }) => [...Object.values
 }), ...(groupLines.length
   ? [['## група (без відправника) | лише повідомлення з контактами', ...groupLines.map(formatLine)].join('\n')]
   : [])].join('\n\n');
+
+/** Заголовок chat.txt: основа лінка один раз, а не в кожному рядку. */
+const chatHeader = ({ linkBase }) => `# лінк повідомлення: ${linkBase}<id> (id — перше число рядка)`;
 
 const parseUsername = name => (String(name ?? '').match(/@([A-Za-z0-9_]{4,})/) || [])[1] || '';
 
@@ -336,7 +351,7 @@ const runFlatten = ({ export: file, out, bot }) => {
   const botIds = [...DEFAULT_BOT_IDS, ...String(bot || '').split(',').filter(Boolean)];
   const flat = flattenExport(JSON.parse(fs.readFileSync(file, 'utf8')), { botIds });
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, 'chat.txt'), `${groupBySender(flat)}\n`);
+  fs.writeFileSync(path.join(out, 'chat.txt'), `${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
   fs.writeFileSync(path.join(out, 'senders.json'), JSON.stringify({
     chatId: flat.chatId, linkBase: flat.linkBase, senders: flat.senders, joins: flat.joins,
     dates: Object.fromEntries(flat.lines.map(line => [line.msg, line.date])),
@@ -514,5 +529,5 @@ module.exports = {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
-  hasContact, lineFlags, contactText, nameLetters, estimateDue,
+  hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
 };
