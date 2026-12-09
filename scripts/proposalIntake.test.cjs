@@ -130,3 +130,13 @@ test('нотатка: вже записане джерело (лінк + пол�
   assert.equal(freshNoteText(previous, '01.02.2025 | https://t.me/c/1/10 | birth | «мені 30»\n[чернетка-аналіз 09.12.2026, batch_002]\n- Хоче програму СМ.'), '');
   assert.equal(freshNoteText('', 'новий текст'), 'новий текст');
 });
+
+test('нотатка: повтор іншими словами з іншого повідомлення лишається, точний перезапуск — ні', () => {
+  const { freshNoteText } = require('./proposalIntake.cjs');
+  const previous = '01.02.2025 | https://t.me/c/1/10 | maritalStatus=Yes | «я заміжня»';
+  const note = [
+    '01.02.2025 | https://t.me/c/1/10 | maritalStatus=Yes | «я заміжня»',
+    '03.04.2025 | https://t.me/c/1/57 | maritalStatus=Yes | «перебуваю в шлюбі»',
+  ].join('\n');
+  assert.equal(freshNoteText(previous, note), '03.04.2025 | https://t.me/c/1/57 | maritalStatus=Yes | «перебуваю в шлюбі»');
+});

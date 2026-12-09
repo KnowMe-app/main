@@ -378,29 +378,34 @@ repository (personal data).
 - `due --at <YYYY-MM-DD> --weeks N [--days D]` or `due --transfer
   <YYYY-MM-DD> [--embryo-day 5]`: expected delivery date (40 weeks) for
   `lastDelivery`.
-- Notes for this flow: source lines
-  `ДД.ММ.РРРР | https://t.me/c/<chat>/<id> | поле | «цитата»` (message date,
-  full link from the `chat.txt` header, field key, verbatim fragment of up to
-  ~300 characters in the original language — the sentence with the fact; the
-  link opens the whole message, the quote survives a deleted message), one
-  line per fact and source, lines of one field together, keep this exact
-  format (a later script parses it into a structured history). Then
-  `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines. Repeats:
-  - stable facts (blood, height, education, place of birth): a repeat that
-    agrees is not written again; a contradicting one gets its own source line
-    plus «перевірити»;
-  - changing facts (weight, cycle, AMH, pregnancy and term, program status,
-    preparation, stimulation, outcome, plans): every dated observation gets
-    a source line, nothing is overwritten — this is the person's history and
-    later the base for program statistics. The field takes the newest value
-    as before; the note keeps the history.
-  The runner drops a source line whose link and field are already in the
-  card's note and a `- …` line already there verbatim (`freshNoteText`), so
-  reruns do not duplicate. Contact names stay in `telegram` regardless:
-  saved names («УК СМ …») are what search matches, other display names are
-  what the admin searches by later — never drop or replace them. Structured
-  fields
-  from a direct quote (also conflicting ones, see Runner), guesses only in the
+- Notes for this flow: source lines, one statement per line, in this exact
+  format so the next agent and a later script read them without guessing:
+
+      ДД.ММ.РРРР | https://t.me/c/<chat>/<id> | поле=значення | «цитата»
+
+  - date — the message date (`ДД.ММ.РРРР`); an event at another time stays
+    in the quote («у 2021 народила»), never replaces this date;
+  - link — full message link from the `chat.txt` header;
+  - `поле=значення` — schema key and the value normalised as for the field
+    (`maritalStatus=Yes`, `weight=64`, `lastDelivery=2021-01-01`); a fact
+    with no field → `нотатка=<коротко суть>`; no `|` inside;
+  - quote — verbatim fragment of up to ~300 characters in the original
+    language, the sentence with the fact (the link opens the whole message,
+    the quote survives a deleted message).
+  Lines grouped by field, oldest first. **Every statement is written, repeats
+  included**: «заміжня» and «перебуваю в шлюбі» from two messages are two
+  lines with the same `maritalStatus=Yes`; an agreeing repeat, a change and a
+  contradiction are all kept, nothing is dropped or overwritten. A later step
+  cleans the history and builds the current summary and statistics; the
+  field still takes the newest value as before. Then
+  `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines (conclusions,
+  «перевірити»). The runner drops only an exact rerun: a source line with the
+  same link and `поле=значення` already in the card's note, or a `- …` line
+  already there verbatim (`freshNoteText`). Contact names stay in `telegram`
+  regardless: saved names («УК СМ …») are what search matches, other display
+  names are what the admin searches by later — never drop or replace them.
+  Structured fields come from a direct quote (also conflicting ones, see
+  Runner), guesses only in the
   note with «перевірити»;
   `- telegramId: N (у telegram як idN).` only when the note lacks it;
   only-joined contacts also get `- У партії лише вступ до чату ДД.ММ.РРРР,
