@@ -234,6 +234,7 @@ const bootstrap = () => {
     buildEditorProposal: src('utils/profileProposalEditor').buildEditorProposal,
     reserveProfileCardId: src('utils/profileMutations').reserveProfileCardId,
     updateHistoryPath: src('utils/profileProposalStoragePaths').UNIFIED_PROFILE_PROPOSAL_PATHS.updateHistory,
+    schema: src('utils/profileNodeSchema'),
   };
 };
 
@@ -246,6 +247,24 @@ const appendNote = async ({ db, adminDbModule }, cardId, note) => {
   await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${note}` : note, updatedAt: Date.now() });
   return previous ? 'appended' : 'created';
 };
+
+// Ключі плану: лише поля анкети зі схеми (profileNodeSchema). Службові й
+// технічні поля (publish, getInTouch, доступи, входи) та вигадані ключі
+// зупиняють увесь запуск до першого запису — адмін не мусить їх відловлювати.
+const INTAKE_FIELD_NODES = new Set(['matchingCards', 'profileDetails', 'profileContacts']);
+// userRole — старе імʼя ролі, з якого картка рахує role; lastCycle живе в profileWorkflow.
+const INTAKE_EXTRA_FIELDS = new Set(['lastCycle', 'userRole']);
+const INTAKE_BLOCKED_FIELDS = new Set([
+  'publish', 'getInTouch', 'lastLogin', 'lastLogin2', 'lastAction', 'cycleStatus',
+  'photos', 'userId', 'password', 'godMode', 'myComment',
+]);
+const planFieldProblems = (plan, ownerOf) => asList(plan).flatMap(item => (
+  Object.keys(item?.changes || {})
+    .filter(field => INTAKE_BLOCKED_FIELDS.has(field) || !(
+      INTAKE_FIELD_NODES.has(ownerOf(field)) || INTAKE_EXTRA_FIELDS.has(field)
+    ))
+    .map(field => ({ key: item.key, field }))
+));
 
 const withTelegramOrder = changes => (
   changes.telegram ? { ...changes, telegram: orderTelegram(changes.telegram) } : changes
@@ -344,6 +363,10 @@ const main = async () => {
   const plan = JSON.parse(fs.readFileSync(values.plan, 'utf8'));
   const log = fs.existsSync(values.log) ? JSON.parse(fs.readFileSync(values.log, 'utf8')) : {};
   const ctx = bootstrap();
+  const problems = planFieldProblems(plan, ctx.schema.resolveFieldOwnerNode);
+  if (problems.length) {
+    throw new Error(`plan has non-profile fields, nothing written: ${problems.map(({ key, field }) => `${key}.${field}`).join(', ')}`);
+  }
   const summary = {};
   for (const item of plan) {
     const previous = log[item.key] || {};
@@ -390,4 +413,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

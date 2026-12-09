@@ -4,7 +4,7 @@ const {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
-  hasContact, lineFlags, contactText, nameLetters, estimateDue,
+  hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -199,4 +199,18 @@ test('estimateDue: 40 тиж. від терміну на дату або від 
   assert.equal(estimateDue({ transfer: '2023-09-21' }), '2024-06-08');
   assert.equal(estimateDue({ transfer: '2023-09-21', embryoDay: 3 }), '2024-06-10');
   assert.equal(estimateDue({ at: '2023-10-05' }), '');
+});
+
+test('переслане повідомлення позначене автором оригіналу, а не фактом про відправника', () => {
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    { id: 1, type: 'message', date: '2023-05-11T21:00:00', text: 'Анкета: 29 років, двоє дітей', forwarded_from: 'Марта', from: 'Оля', from_id: 'user111' },
+    { id: 2, type: 'message', date: '2023-05-11T21:01:00', text: 'Шукаємо СМ, тел. 0991234567', forwarded_from: null, from: 'Оля', from_id: 'user111' },
+    { id: 3, type: 'message', date: '2023-05-11T21:02:00', text: 'Мені 31', from: 'Оля', from_id: 'user111' },
+  ] }] });
+  assert.deepEqual(flat.lines.map(line => line.text), [
+    '↪переслано від Марта: Анкета: 29 років, двоє дітей',
+    '↪переслано від прихованого автора: Шукаємо СМ, тел. 0991234567',
+    'Мені 31',
+  ]);
+  assert.equal(forwardedPrefix({}), '');
 });

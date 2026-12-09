@@ -220,7 +220,21 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
     BMI, marital status and partner's consent, employment and benefits,
     residence and travel limits, documents (passport), readiness to relocate
     or go abroad, motivation, plans for next programs, attitude to the role.
-15. **Completeness check.** Before saving, re-read each source message and
+15. **Whose fact.** A forwarded message (`↪переслано від …` in `chat.txt`),
+    a quoted ad or someone else's story is not about the sender; the same
+    for facts about other participants. A question about a procedure («як
+    проходить стимуляція?») is not having had it.
+16. **One episode ≠ a total.** «Моя остання донація у 2023» does not give
+    `experience: 1`; «після других пологів» is not `ownKids: 2` by itself.
+    Only an explicit count or a full listing sets a number; otherwise a note
+    line with the quote and «перевірити».
+17. **Stage ≠ result.** Wish → plan → offer («запропонували») → consent
+    («погодилась») → contract signed → program started → finished are
+    different facts; record the stage stated, never the next one.
+18. **Status from hints.** «Подала на аліменти», «живемо окремо» do not set
+    `maritalStatus`; they go to the note with «перевірити». Work in a city,
+    a trip or temporary stay is not `city` (only stated residence is).
+19. **Completeness check.** Before saving, re-read each source message and
     confirm every meaningful statement sits in a field or in `myComment`.
 
 Illustrative only, fictional, never written to the database:
@@ -255,6 +269,13 @@ Do not rebuild this by hand in a new chat.
     npm run intake:proposals -- --plan <plan.json> --log <log.json> --dry
     npm run intake:proposals -- --plan <plan.json> --log <log.json>
 
+- Plan keys in `changes` are profile fields of the schema only
+  (`resolveFieldOwnerNode`: `matchingCards`, `profileDetails`,
+  `profileContacts`, plus `lastCycle` and `userRole`). Service and
+  technical fields (`publish`, `getInTouch`, `lastLogin`, `lastAction`,
+  `cycleStatus`, access fields, `photos`), `myComment` (goes to `note`) and
+  unknown keys stop the whole run before any write, also with `--dry`
+  (`planFieldProblems`).
 - Plan item: `{ key, cardId?, changes, note? }`. With `cardId` — a proposal to
   the card; without — a new draft (the log remembers its id, so a rerun
   extends the same draft).
@@ -310,7 +331,9 @@ repository (personal data).
   messages, 5 min before to 10 min after) chatter under 100 characters without
   digits. Short answers outside the game («Я Полтава») are kept: they are facts.
   Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
-  `joined`; those who only joined appear with no lines. Contacts are never
+  `joined`; those who only joined appear with no lines. A forwarded message
+  (`forwarded_from`) starts with «↪переслано від <автор>:» («прихованого
+  автора» when the export hides it): its facts are not the sender's. Contacts are never
   dropped: a contact card (`contact_information`) becomes «[контакт: імʼя,
   телефон]», lines with @username, t.me, phone or messenger survive the noise
   and game filters, and posts sent as the group (no `user…` id) that carry a
