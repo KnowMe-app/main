@@ -238,13 +238,38 @@ const bootstrap = () => {
   };
 };
 
+// Рядок-джерело нотатки: «ДД.ММ.РРРР | <лінк або #id> | поле | «цитата»».
+const NOTE_SOURCE_RE = /^\d{2}\.\d{2}\.\d{4} \| (\S+) \| ([^|]+?) \| /;
+const noteSourceKey = line => {
+  const match = String(line).trim().match(NOTE_SOURCE_RE);
+  return match ? `${match[1]}|${match[2].trim()}` : '';
+};
+/**
+ * Лише нове з нотатки партії: рядок-джерело з тим самим повідомленням і полем,
+ * що вже є в нотатці картки, і дослівний повтор рядка «- …» відкидаються.
+ * Лишились тільки заголовки («[чернетка-аналіз …]») — дописувати нічого.
+ */
+const freshNoteText = (previous, note) => {
+  const oldLines = String(previous ?? '').split('\n').map(line => line.trim());
+  const oldKeys = new Set(oldLines.map(noteSourceKey).filter(Boolean));
+  const oldText = new Set(oldLines.filter(Boolean));
+  const kept = String(note ?? '').split('\n').filter(line => {
+    const key = noteSourceKey(line);
+    if (key) return !oldKeys.has(key);
+    return !(line.trim().startsWith('- ') && oldText.has(line.trim()));
+  });
+  const meaningful = kept.some(line => line.trim() && !line.trim().startsWith('['));
+  return meaningful ? kept.join('\n').trim() : '';
+};
+
 const appendNote = async ({ db, adminDbModule }, cardId, note) => {
   if (!note) return 'none';
   const noteRef = adminDbModule.ref(db, `multiData/comments/${INSPECTOR_UID}/${cardId}`);
   const current = (await adminDbModule.get(noteRef)).val();
   const previous = typeof current?.text === 'string' ? current.text.trim() : '';
-  if (previous.includes(note.trim())) return 'present';
-  await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${note}` : note, updatedAt: Date.now() });
+  const fresh = freshNoteText(previous, note);
+  if (!fresh) return 'present';
+  await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${fresh}` : fresh, updatedAt: Date.now() });
   return previous ? 'appended' : 'created';
 };
 
@@ -413,4 +438,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, freshNoteText, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

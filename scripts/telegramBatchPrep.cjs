@@ -10,7 +10,7 @@
  *   node scripts/telegramBatchPrep.cjs report  --log <log.json>
  *   node scripts/telegramBatchPrep.cjs due     --at <YYYY-MM-DD> --weeks N | --transfer <YYYY-MM-DD>
  *
- * flatten — без бази: <dir>/chat.txt (рядки «id дата ↩reply текст», згруповані
+ * flatten — без бази: <dir>/chat.txt (основа лінка вгорі; рядки «id дата ↩reply текст», згруповані
  *   за відправником, без бота, службових повідомлень, медіа без тексту й
  *   ігрового шуму; пересланий текст із префіксом «↪переслано від …:») і
  *   <dir>/senders.json (відправники + ті, хто лише вступив).
@@ -197,6 +197,9 @@ const groupBySender = ({ senders, lines, groupLines = [] }) => [...Object.values
   ? [['## група (без відправника) | лише повідомлення з контактами', ...groupLines.map(formatLine)].join('\n')]
   : [])].join('\n\n');
 
+/** Заголовок chat.txt: основа лінка один раз, а не в кожному рядку. */
+const chatHeader = ({ linkBase }) => `# лінк повідомлення: ${linkBase}<id> (id — перше число рядка)`;
+
 const parseUsername = name => (String(name ?? '').match(/@([A-Za-z0-9_]{4,})/) || [])[1] || '';
 
 /** Порядок ключів пошуку: display name, @username, idN. */
@@ -348,7 +351,7 @@ const runFlatten = ({ export: file, out, bot }) => {
   const botIds = [...DEFAULT_BOT_IDS, ...String(bot || '').split(',').filter(Boolean)];
   const flat = flattenExport(JSON.parse(fs.readFileSync(file, 'utf8')), { botIds });
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, 'chat.txt'), `${groupBySender(flat)}\n`);
+  fs.writeFileSync(path.join(out, 'chat.txt'), `${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
   fs.writeFileSync(path.join(out, 'senders.json'), JSON.stringify({
     chatId: flat.chatId, linkBase: flat.linkBase, senders: flat.senders, joins: flat.joins,
     dates: Object.fromEntries(flat.lines.map(line => [line.msg, line.date])),
@@ -526,5 +529,5 @@ module.exports = {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
-  hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix,
+  hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
 };

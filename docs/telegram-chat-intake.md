@@ -308,7 +308,9 @@ Do not rebuild this by hand in a new chat.
   rest are dropped and reported as `linksDropped`; other telegram values
   (`@nick`, `idN`) and other link kinds are not limited. Links already over
   the limit on a card are not removed by the runner.
-- `note` is appended once to the inspector's note on the card.
+- `note` is appended to the inspector's note on the card without lines it
+  already holds (same message link and field, or the same `- …` line); a
+  note with nothing new is not written (`present`).
 - Plan and log contain personal data: keep them outside the repository.
 - Local QA of the result: `npm run start:unified`, login via
   `scripts/qa-login.mjs`.
@@ -323,8 +325,9 @@ repository (personal data).
     npm run intake:prep -- match --out <dir>
     npm run intake:prep -- report --log <log.json>
 
-- `flatten` (no database): `<dir>/chat.txt` lines `id date ↩reply text`,
-  grouped by sender, so each person is read in one pass. Dropped: the game
+- `flatten` (no database): `<dir>/chat.txt` starts with the message link
+  base (`# лінк повідомлення: https://t.me/c/<chat>/<id>`, once, not per line),
+  then lines `id date ↩reply text`, grouped by sender, so each person is read in one pass. Dropped: the game
   bot (`user1232884816` «Крокодил», `via_bot`, `--bot <id>,…`), service
   messages, senders without `user…` id (posted as the group), media without
   text, bare reactions («))», «Дякую»), and inside game windows (≥3 bot
@@ -375,8 +378,28 @@ repository (personal data).
 - `due --at <YYYY-MM-DD> --weeks N [--days D]` or `due --transfer
   <YYYY-MM-DD> [--embryo-day 5]`: expected delivery date (40 weeks) for
   `lastDelivery`.
-- Notes for this flow: quote lines `ДД.ММ.РРРР | #id | поле | «цитата»`, then
-  `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines; structured fields
+- Notes for this flow: source lines
+  `ДД.ММ.РРРР | https://t.me/c/<chat>/<id> | поле | «цитата»` (message date,
+  full link from the `chat.txt` header, field key, verbatim fragment of up to
+  ~300 characters in the original language — the sentence with the fact; the
+  link opens the whole message, the quote survives a deleted message), one
+  line per fact and source, lines of one field together, keep this exact
+  format (a later script parses it into a structured history). Then
+  `[чернетка-аналіз <date>, batch_NNN]` and `- …` lines. Repeats:
+  - stable facts (blood, height, education, place of birth): a repeat that
+    agrees is not written again; a contradicting one gets its own source line
+    plus «перевірити»;
+  - changing facts (weight, cycle, AMH, pregnancy and term, program status,
+    preparation, stimulation, outcome, plans): every dated observation gets
+    a source line, nothing is overwritten — this is the person's history and
+    later the base for program statistics. The field takes the newest value
+    as before; the note keeps the history.
+  The runner drops a source line whose link and field are already in the
+  card's note and a `- …` line already there verbatim (`freshNoteText`), so
+  reruns do not duplicate. Contact names stay in `telegram` regardless:
+  saved names («УК СМ …») are what search matches, other display names are
+  what the admin searches by later — never drop or replace them. Structured
+  fields
   from a direct quote (also conflicting ones, see Runner), guesses only in the
   note with «перевірити»;
   `- telegramId: N (у telegram як idN).` only when the note lacks it;

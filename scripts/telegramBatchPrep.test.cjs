@@ -4,7 +4,7 @@ const {
   textOf, isNoise, gameWindows, flattenExport, groupBySender, parseUsername, matchKeys, pickTarget,
   historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
-  hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix,
+  hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -213,4 +213,9 @@ test('переслане повідомлення позначене автор�
     'Мені 31',
   ]);
   assert.equal(forwardedPrefix({}), '');
+});
+
+test('chatHeader: основа лінка на повідомлення один раз', () => {
+  const flat = flattenExport({ chats: [{ id: -1001234, messages: [] }] });
+  assert.equal(chatHeader(flat), '# лінк повідомлення: https://t.me/c/1234/<id> (id — перше число рядка)');
 });
