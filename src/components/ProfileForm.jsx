@@ -54,7 +54,7 @@ import { removeField } from './smallCard/actions';
 import { FaArrowRight, FaTimes } from 'react-icons/fa';
 import { InfoModal } from './InfoModal';
 import { auth, database } from './config';
-import { publishAgencyProgram } from './programs/programsRemote';
+import { importAgencyProgram } from './programs/programsRemote';
 import { AgencyProgramsPanel } from './programs/ProgramsView';
 // Перелік індексованих полів і формат ключа беремо з того самого модуля, яким
 // індексується анкета: локальна копія встигла розійтися з ним (не було
@@ -1971,16 +1971,18 @@ ${entries.join('\n')}`;
         return;
       }
       if (!state?.userId || isDraftRecord) {
-        toast.error('Відкрийте опубліковану картку агенції для імпорту програми.');
+        toast.error('Спочатку збережіть анкету агенції, а потім імпортуйте програму.');
         return;
       }
       programImportPendingRef.current = true;
       try {
         const { program } = JSON.parse(rawValue);
-        const savedProgram = await publishAgencyProgram(state.userId, program);
+        const { program: savedProgram, visibleInFeed } = await importAgencyProgram(state.userId, program);
         setImportedProgram({ uid: state.userId, program: savedProgram });
         setPpTechnicalInput(current => current.trim() === rawValue ? '' : current);
-        toast.success('Програму опубліковано на картці агенції.');
+        toast.success(visibleInFeed
+          ? 'Програму опубліковано на картці агенції.'
+          : 'Програму збережено. У стрічці вона зʼявиться після публікації анкети з видимою роллю агенції.');
       } catch (error) {
         toast.error(error instanceof SyntaxError ? 'Перевірте синтаксис JSON програми.' : error.message);
       } finally {

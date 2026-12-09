@@ -19,7 +19,7 @@ jest.mock('firebase/database', () => ({
 }));
 
 jest.mock('./smallCard/actions', () => ({ removeField: jest.fn() }));
-jest.mock('./programs/programsRemote', () => ({ publishAgencyProgram: jest.fn() }));
+jest.mock('./programs/programsRemote', () => ({ importAgencyProgram: jest.fn() }));
 
 jest.mock('react-hot-toast', () => ({
   __esModule: true,
@@ -27,7 +27,8 @@ jest.mock('react-hot-toast', () => ({
 }));
 
 const { ProfileForm } = require('./ProfileForm');
-const { publishAgencyProgram } = require('./programs/programsRemote');
+const { importAgencyProgram } = require('./programs/programsRemote');
+const { default: toast } = require('react-hot-toast');
 
 // Форма скидає стан оверлеїв ефектом, залежним від самого обʼєкта правок, тож
 // новий `{}` на кожен рендер зациклив би її. Тут він один на всі рендери.
@@ -57,17 +58,18 @@ const fieldNames = () => screen.getAllByRole('textbox').map(input => input.getAt
 
 const hasField = name => fieldNames().includes(name);
 
-it('публікує програму вибраної картки та показує її рядок зі стрічки', async () => {
+it('імпортує програму до неопублікованої картки та показує її превʼю', async () => {
   const handleSubmit = jest.fn();
   renderForm({ handleSubmit });
   const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
   const program = { id: 'test-sm', type: 'sm', location: 'Україна', requirements: { csectionMax: 'individual' } };
-  publishAgencyProgram.mockResolvedValueOnce(program);
+  importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false });
   fireEvent.change(input, { target: { value: JSON.stringify({ program }) } });
   expect(screen.queryByTestId('programs-summary')).toBeNull();
   fireEvent.blur(input);
   await waitFor(() => expect(input.value).toBe(''));
-  expect(publishAgencyProgram).toHaveBeenCalledWith('AC00042', program);
+  expect(importAgencyProgram).toHaveBeenCalledWith('AC00042', program);
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Програму збережено.'));
   expect(handleSubmit).not.toHaveBeenCalled();
   expect(screen.getByTestId('program-requirements').textContent).toContain('Можна з КР');
   fireEvent.click(screen.getByTestId('program-head'));

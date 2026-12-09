@@ -15,7 +15,7 @@ jest.mock('firebase/database', () => ({
   update: (...args) => mockUpdate(...args),
 }));
 
-const { publishAgencyProgram, writeProgramsToDb } = require('./programsRemote');
+const { importAgencyProgram, writeProgramsToDb } = require('./programsRemote');
 const { resetProgramsStoreForTests, saveCardPrograms } = require('../../utils/programsStore');
 
 const program = { id: 'p1', type: 'ed', location: 'Київ', payments: { final: { amount: 1500, currency: 'USD' } } };
@@ -64,7 +64,7 @@ it('імпортує одну програму агенції й оновлює 
     id: 'test-sm', type: 'sm', location: 'Україна',
     payments: { final: { amount: 18500, currency: 'EUR' } },
   };
-  await publishAgencyProgram('U1', imported);
+  await expect(importAgencyProgram('U1', imported)).resolves.toMatchObject({ program: imported, visibleInFeed: true });
   expect(mockUpdate).toHaveBeenCalledWith('', {
     'multiData/programs/U1/items/test-sm': expect.objectContaining(imported),
     'multiData/programs/U1/updatedAt': { '.sv': 'timestamp' },
@@ -72,11 +72,35 @@ it('імпортує одну програму агенції й оновлює 
   });
 });
 
-it.each([
-  { role: 'ag', feedDate: false },
-  { role: 'ip', feedDate: '2026-11-01' },
-])('не імпортує програму під неопубліковану або неагентську картку', async card => {
+it.each([{ role: 'ag' }, { role: 'ag', feedDate: false }])('імпортує програму агенції без публікації її анкети', async card => {
   mockGet.mockResolvedValueOnce({ val: () => card });
-  await expect(publishAgencyProgram('U1', program)).rejects.toThrow('опубліковану анкету');
+  mockGet.mockResolvedValueOnce({ exists: () => false });
+
+  await expect(importAgencyProgram('U1', program)).resolves.toMatchObject({ program, visibleInFeed: false });
+  expect(mockUpdate).toHaveBeenCalledWith('', {
+    'multiData/programs/U1/items/p1': expect.objectContaining(program),
+    'multiData/programs/U1/updatedAt': { '.sv': 'timestamp' },
+    'matchingCards/U1/programsAt': { '.sv': 'timestamp' },
+  });
+});
+
+it('імпортує програму схованої ролі агенції без показу під іншою роллю', async () => {
+  mockGet.mockResolvedValueOnce({ val: () => ({ role: 'ip', feedDate: '2026-11-01' }) });
+  mockGet.mockResolvedValueOnce({ val: () => 'ag' });
+  mockGet.mockResolvedValueOnce({ exists: () => false });
+
+  await expect(importAgencyProgram('U1', program)).resolves.toMatchObject({ program, visibleInFeed: false });
+  expect(mockGet).toHaveBeenCalledWith('profileDetails/U1/hiddenRoles');
+  expect(mockUpdate).toHaveBeenCalledWith('', {
+    'multiData/programs/U1/items/p1': expect.objectContaining(program),
+    'multiData/programs/U1/updatedAt': { '.sv': 'timestamp' },
+    'matchingCards/U1/programsAt': null,
+  });
+});
+
+it('підказує, яку роль треба зберегти в неагентській анкеті', async () => {
+  mockGet.mockResolvedValueOnce({ val: () => ({ role: 'ip', feedDate: '2026-11-01' }) });
+  mockGet.mockResolvedValueOnce({ val: () => null });
+  await expect(importAgencyProgram('U1', program)).rejects.toThrow('збережіть в анкеті роль «Агенція»');
   expect(mockUpdate).not.toHaveBeenCalled();
 });
