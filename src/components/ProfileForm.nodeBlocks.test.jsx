@@ -58,13 +58,17 @@ const fieldNames = () => screen.getAllByRole('textbox').map(input => input.getAt
 
 const hasField = name => fieldNames().includes(name);
 
-it('імпортує програму до неопублікованої картки та показує її превʼю', async () => {
+it.each([
+  ['обʼєкт програми', program => program],
+  ['обʼєкт з ключем program', program => ({ program })],
+  ['обʼєкт з ключем program після іншого ключа', program => ({ version: 1, program })],
+])('імпортує %s до неопублікованої картки та показує превʼю', async (_format, wrap) => {
   const handleSubmit = jest.fn();
   renderForm({ handleSubmit });
   const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
   const program = { id: 'test-sm', type: 'sm', location: 'Україна', requirements: { csectionMax: 'individual' } };
   importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false });
-  fireEvent.change(input, { target: { value: JSON.stringify({ program }) } });
+  fireEvent.change(input, { target: { value: JSON.stringify(wrap(program), null, 2) } });
   expect(screen.queryByTestId('programs-summary')).toBeNull();
   fireEvent.blur(input);
   await waitFor(() => expect(input.value).toBe(''));
@@ -74,6 +78,19 @@ it('імпортує програму до неопублікованої кар
   expect(screen.getByTestId('program-requirements').textContent).toContain('Можна з КР');
   fireEvent.click(screen.getByTestId('program-head'));
   expect(screen.getByTestId('program-head').getAttribute('aria-expanded')).toBe('true');
+});
+
+it('залишає пошкоджений JSON у полі для виправлення', () => {
+  const handleSubmit = jest.fn();
+  renderForm({ handleSubmit });
+  const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
+  const invalidJson = '{"id":"test-sm","type":}';
+  fireEvent.change(input, { target: { value: invalidJson } });
+  fireEvent.blur(input);
+  expect(toast.error).toHaveBeenCalledWith('Перевірте синтаксис JSON програми.');
+  expect(input.value).toBe(invalidJson);
+  expect(importAgencyProgram).not.toHaveBeenCalled();
+  expect(handleSubmit).not.toHaveBeenCalled();
 });
 
 describe('блоки форми анкети', () => {
