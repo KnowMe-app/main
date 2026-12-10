@@ -10,12 +10,13 @@ const publishCard = source.slice(source.indexOf('data-testid="publish-card"'), s
 describe('перегляд анкети — у «Публікації», згорнутий', () => {
   it('стоїть у блоці публікації, а не над формою', () => {
     expect(publishCard).toContain('<MyProfileCardPreview');
-    expect(source.indexOf('<MyProfileCardPreview')).toBeGreaterThan(source.indexOf('data-testid="publish-card"'));
+    expect(publishCard).not.toContain('initiallyOpen');
   });
 
   it('розгортається кнопкою і щоразу стартує згорнутим', () => {
     const preview = fs.readFileSync(path.join(__dirname, 'MyProfileCardPreview.jsx'), 'utf8');
-    expect(preview).toContain("useState(false)");
+    expect(preview).toContain("initiallyOpen = false");
+    expect(preview).toContain("useState(initiallyOpen)");
     expect(preview).toContain("'Переглянути мою анкету'");
     expect(preview).not.toContain('localStorage');
   });

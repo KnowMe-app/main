@@ -101,9 +101,9 @@ const Reveal = styled.div`
   ${revealCss}
 `;
 
-export const MyProfileCardPreview = ({ previews = [], language, rates, displayCurrency, onDisplayCurrencyChange }) => {
+export const MyProfileCardPreview = ({ previews = [], language, rates, displayCurrency, onDisplayCurrencyChange, initiallyOpen = false, closedLabel = 'Переглянути мою анкету' }) => {
   const { themeMode } = useAppSettings();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [activeRole, setActiveRole] = useState('');
   // «Детальніше» в прев'ю розгортає ту саму анкету, що й у стрічці.
   const [expanded, setExpanded] = useState(false);
@@ -122,7 +122,7 @@ export const MyProfileCardPreview = ({ previews = [], language, rates, displayCu
     <Wrap data-testid="my-profile-card-preview">
       <Head type="button" aria-expanded={open} onClick={() => setOpen(previous => !previous)}>
         <FiEye size={18} aria-hidden="true" />
-        <span>{uiText(open ? 'Сховати перегляд анкети' : 'Переглянути мою анкету', language)}</span>
+        <span>{uiText(open ? 'Сховати перегляд анкети' : closedLabel, language)}</span>
         <Caret $open={open} size={18} aria-hidden="true" />
       </Head>
       {open ? (

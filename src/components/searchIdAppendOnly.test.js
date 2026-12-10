@@ -68,12 +68,15 @@ describe('стерте значення йде з індексу', () => {
     // Без четвертого аргументу `syncUserSearchIdIndex` не знімає нічого: у неї
     // це єдине джерело «стерли навмисно». Для анкети акаунта (довгий id) це
     // був і єдиний шанс узагалі — `updateDataInRealtimeDB` індексу не чіпає.
+    // Правка з «Вигляду анкети» (overwrite — список полів) додає до
+    // deletedKeys очищені поля цього патча; решта збережень іде з deletedKeys
+    // без змін. Обидві гілки мусять дійти до четвертого аргументу.
     expect(addNewProfile).toContain(
-      'syncUserSearchIdIndex(syncedState.userId, existingData || {}, syncedState, deletedKeys)',
+      'syncUserSearchIdIndex(syncedState.userId, existingData || {}, nextIndexState, indexDeletedKeys)',
     );
-    expect(addNewProfile).not.toContain(
-      'syncUserSearchIdIndex(syncedState.userId, existingData || {}, syncedState),',
-    );
+    expect(addNewProfile).toContain('[...new Set([...(deletedKeys || []), ...overwrite.filter(');
+    expect(addNewProfile).toMatch(/: deletedKeys;\n\s*const nextIndexState = /);
+    expect(addNewProfile).not.toMatch(/syncUserSearchIdIndex\([^)]*, (syncedState|nextIndexState)\),/);
   });
 
   it('писач анкети акаунта й далі не має власної роботи з searchId', () => {
