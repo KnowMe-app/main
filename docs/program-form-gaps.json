@@ -1,0 +1,32 @@
+{
+  "threshold": 3,
+  "gaps": {
+    "transfer-tiers": {
+      "title": "Ступінчасті виплати за перенос (перший / другий / третій)",
+      "status": "open",
+      "count": 1,
+      "cards": ["AA6136"],
+      "examples": ["перший 300 $, другий 400 $, третій 500 $"],
+      "firstSeen": "2026-12-10",
+      "lastSeen": "2026-12-10"
+    },
+    "attempts-limit": {
+      "title": "Кількість спроб переносу числом",
+      "status": "open",
+      "count": 1,
+      "cards": ["AA6136"],
+      "examples": ["всього 3 спроби"],
+      "firstSeen": "2026-12-10",
+      "lastSeen": "2026-12-10"
+    },
+    "spouse-consent": {
+      "title": "Згода чоловіка (потрібна / не потрібна) як вимога",
+      "status": "open",
+      "count": 1,
+      "cards": ["AA6136"],
+      "examples": ["згода чоловіка не потрібна"],
+      "firstSeen": "2026-12-10",
+      "lastSeen": "2026-12-10"
+    }
+  }
+}

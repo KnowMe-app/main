@@ -14,6 +14,7 @@
 
 import { getCurrentValue, hasCurrentValue } from 'components/getCurrentValue';
 import { pickPhotoThumb } from './photoThumbs';
+import { splitProfileRoleValue } from './profileRole';
 
 /** Значення, яке взагалі є. `0` і `false` — є; `''`, `null`, `undefined` — немає. */
 export const hasMeaningfulValue = value => {
@@ -215,14 +216,9 @@ export const resolveMatchingCardAvatarFromProfile = data => {
 };
 
 /** Плоский список рядків із будь-якої форми, у якій лежить роль. */
-const roleVariants = value => {
-  if (Array.isArray(value)) return value.flatMap(roleVariants);
-  if (value && typeof value === 'object') return Object.values(value).flatMap(roleVariants);
-  if (typeof value === 'number') return [String(value)];
-  if (typeof value !== 'string') return [];
-  const text = value.trim();
-  return text ? [text] : [];
-};
+// Рядок «sm, ag» — дві ролі: картка, зібрана з такої анкети, пише масив
+// (`splitProfileRoleValue`), тож будь-яке збереження виправляє старий запис.
+const roleVariants = splitProfileRoleValue;
 
 /**
  * Усі варіанти ролі з обох ключів і обох колекцій.

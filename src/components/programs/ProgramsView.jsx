@@ -816,10 +816,15 @@ const useSelectedBonuses = program => {
     setChosen(new Set());
   }, [program.id]);
   const selected = [...chosen];
-  const toggle = useCallback(key => setChosen(current => {
+  // `exclusive` — ключі виплат, з яких підходить одна (перший чи повторний
+  // КС): відмітка однієї знімає решту.
+  const toggle = useCallback((key, exclusive = []) => setChosen(current => {
     const next = new Set(current);
     if (next.has(key)) next.delete(key);
-    else next.add(key);
+    else {
+      (Array.isArray(exclusive) ? exclusive : []).forEach(other => next.delete(other));
+      next.add(key);
+    }
     return next;
   }), []);
   return [selected, toggle];
@@ -953,7 +958,7 @@ export const ProgramCard = ({
   const currency = displayCurrency || '';
   const result = facts ? evaluateProgram(program, facts) : null;
   const checkByKey = new Map((result?.checks || []).map(check => [check.key, check.ok]));
-  const { main, guaranteedBonuses, additional, total } = programBreakdown(program, { selectedBonusKeys: selectedBonuses, rates });
+  const { main, guaranteedBonuses, additional, total } = programBreakdown(program, { selectedBonusKeys: selectedBonuses, rates, facts });
   const requirements = describeProgramRequirements(program);
   const wishes = describeProgramWishes(program, language, facts);
   const unknown = requirements.filter(item => checkByKey.get(item.key) === null).map(item => REQUIREMENT_FIX_HINTS[item.key]);
@@ -1019,7 +1024,8 @@ export const ProgramCard = ({
                     role="checkbox"
                     aria-checked={item.selected}
                     $on={item.selected}
-                    onClick={event => { event.stopPropagation(); toggleBonus(item.key); }}
+                    data-exclusive={item.exclusive ? '' : undefined}
+                    onClick={event => { event.stopPropagation(); toggleBonus(item.key, item.exclusive); }}
                   >
                     <i aria-hidden="true">{item.selected ? '✓' : ''}</i>
                     <span>
@@ -1501,7 +1507,7 @@ const ProgramListItem = ({ program, open, onToggle, facts, rates, language, diff
   const result = facts ? evaluateProgram(program, facts) : null;
   const fit = programFitState(result);
   const [selectedBonuses, toggleBonus] = useSelectedBonuses(program);
-  const breakdown = useMemo(() => programBreakdown(program, { rates }), [program, rates]);
+  const breakdown = useMemo(() => programBreakdown(program, { rates, facts }), [facts, program, rates]);
   const shown = breakdown.guaranteed.amount > 0 ? presentPayRange(breakdown, displayCurrency, rates) : null;
   const requirements = describeProgramRequirements(program);
   const bodyId = `program-body-${program.id}`;

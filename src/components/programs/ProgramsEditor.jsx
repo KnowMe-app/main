@@ -1571,6 +1571,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         amount: amount > 0 ? plusMoney(isMonthly ? amount * (months || DEFAULT_MONTHLY_MONTHS) : amount, cur, isMonthly && !months) : '',
         details: [
           isMonthly && amount > 0 ? `${money(amount, cur)}/${uiText('міс', language)} × ${months || `≈ ${DEFAULT_MONTHLY_MONTHS}`}` : '',
+          key === 'cSection' && Number(value?.repeatAmount) > 0 ? `${uiText('повторний', language)} — ${money(Number(value.repeatAmount), cur)}` : '',
           whenLine(value),
         ],
       });
@@ -1591,6 +1592,23 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               onChange={next => setPay(key, next)}
             />
           </Field>
+          {key === 'cSection' ? (
+            // Повторний КС — інша сума тієї ж виплати («1 500 €, повторне —
+            // 1 000 €»): у картці це два варіанти, з яких читачка відмічає один.
+            <Field id={`${idPrefix}-cs-repeat`} label="Повторний КС" grow={false} optional language={language}>
+              <Num
+                id={`${idPrefix}-cs-repeat`}
+                inputMode="numeric"
+                aria-label={uiText('Сума за повторний кесарів розтин', language)}
+                placeholder="—"
+                value={value?.repeatAmount ?? ''}
+                onChange={event => {
+                  const digits = event.target.value.replace(/[^0-9]/g, '').slice(0, 9);
+                  setPayExtras('cSection', { repeatAmount: digits ? String(Number(digits)) : '' });
+                }}
+              />
+            </Field>
+          ) : null}
           {isMonthly ? (
             <Field id={`${idPrefix}-months`} label="Місяців" grow={false} language={language}>
               <Num

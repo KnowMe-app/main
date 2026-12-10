@@ -42,6 +42,7 @@
     "start:unified": "REACT_APP_PROFILE_PROPOSAL_STORAGE=unified react-scripts start",
     "intake:proposals": "node scripts/proposalIntake.cjs",
     "intake:prep": "node scripts/telegramBatchPrep.cjs",
+    "programs:import": "node scripts/programImport.cjs",
     "build": "react-scripts build",
     "test": "react-scripts test",
     "test:rules": "npx --yes firebase-tools@13 emulators:exec --only database --project demo-knowme-rules \"node scripts/rulesEmulatorTests.mjs\"",

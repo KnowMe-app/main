@@ -54,7 +54,7 @@ import { removeField } from './smallCard/actions';
 import { FaArrowRight, FaTimes } from 'react-icons/fa';
 import { InfoModal } from './InfoModal';
 import { auth, database } from './config';
-import { importAgencyProgram } from './programs/programsRemote';
+import { importAgencyProgram, isAgencyCardInFeed } from './programs/programsRemote';
 import { AgencyProgramsPanel } from './programs/ProgramsView';
 // Перелік індексованих полів і формат ключа беремо з того самого модуля, яким
 // індексується анкета: локальна копія встигла розійтися з ним (не було
@@ -1978,12 +1978,25 @@ ${entries.join('\n')}`;
       try {
         const payload = JSON.parse(rawValue);
         const program = Object.prototype.hasOwnProperty.call(payload, 'program') ? payload.program : payload;
-        const { program: savedProgram, visibleInFeed } = await importAgencyProgram(state.userId, program);
+        const { program: savedProgram, publication } = await importAgencyProgram(state.userId, program, { profile: state });
         setImportedProgram({ uid: state.userId, program: savedProgram });
         setPpTechnicalInput(current => current.trim() === rawValue ? '' : current);
-        toast.success(visibleInFeed
-          ? 'Програму опубліковано на картці агенції.'
-          : 'Програму збережено. У стрічці вона зʼявиться після публікації анкети з видимою роллю агенції.');
+        // Імпорт програм — це публікація програм: виходить лише анкета агенції,
+        // інші анкети людини лишаються схованими (`planAgencyProgramsPublication`).
+        if (publication?.blocked) {
+          toast.success(publication.blocked === 'liked'
+            ? 'Програму збережено. Анкету відкрито лише вподобаним — агенцію для всіх публікуйте вручну.'
+            : 'Програму збережено, але картки агенції немає — опублікуйте анкету агенції вручну.');
+        } else if (publication) {
+          await handleSubmit({ ...state, ...publication }, Object.keys(publication));
+          if (await isAgencyCardInFeed(state.userId)) {
+            toast.success('Програму опубліковано: у стрічці лише анкета агенції, інші анкети не публікувались.');
+          } else {
+            toast.error('Програму збережено, але анкету агенції опублікувати не вдалося — спробуйте опублікувати її вручну.');
+          }
+        } else {
+          toast.success('Програму опубліковано на картці агенції.');
+        }
       } catch (error) {
         toast.error(error instanceof SyntaxError ? 'Перевірте синтаксис JSON програми.' : error.message);
       } finally {
@@ -2043,7 +2056,7 @@ ${entries.join('\n')}`;
     });
 
     setPpTechnicalInput('');
-  }, [isAdmin, isDraftRecord, ppTechnicalInput, setState, state?.userId, submitWithNormalization]);
+  }, [handleSubmit, isAdmin, isDraftRecord, ppTechnicalInput, setState, state, submitWithNormalization]);
 
   const handleOpenModal = fieldName => {
     setSelectedField(fieldName);
