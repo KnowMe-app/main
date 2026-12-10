@@ -1978,13 +1978,15 @@ ${entries.join('\n')}`;
       try {
         const payload = JSON.parse(rawValue);
         const program = Object.prototype.hasOwnProperty.call(payload, 'program') ? payload.program : payload;
-        const { program: savedProgram, publication } = await importAgencyProgram(state.userId, program);
+        const { program: savedProgram, publication } = await importAgencyProgram(state.userId, program, { profile: state });
         setImportedProgram({ uid: state.userId, program: savedProgram });
         setPpTechnicalInput(current => current.trim() === rawValue ? '' : current);
         // Імпорт програм — це публікація програм: виходить лише анкета агенції,
         // інші анкети людини лишаються схованими (`planAgencyProgramsPublication`).
         if (publication?.blocked) {
-          toast.success('Програму збережено. Анкету відкрито лише вподобаним — агенцію для всіх публікуйте вручну.');
+          toast.success(publication.blocked === 'liked'
+            ? 'Програму збережено. Анкету відкрито лише вподобаним — агенцію для всіх публікуйте вручну.'
+            : 'Програму збережено, але картки агенції немає — опублікуйте анкету агенції вручну.');
         } else if (publication) {
           await handleSubmit({ ...state, ...publication }, Object.keys(publication));
           toast.success('Програму опубліковано: у стрічці лише анкета агенції, інші анкети не публікувались.');

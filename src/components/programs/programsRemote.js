@@ -72,7 +72,7 @@ export const writeProgramsToDb = async (uid, items, at, options = {}) => {
 
 setProgramsTransport({ read: readProgramsFromDb, write: writeProgramsToDb });
 
-export const importAgencyProgram = async (uid, input) => {
+export const importAgencyProgram = async (uid, input, { profile = null } = {}) => {
   if (typeof input?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(input.id)) {
     throw new Error('Вкажіть id програми латиницею, цифрами, дефісами або підкресленнями (до 40 знаків).');
   }
@@ -114,7 +114,7 @@ export const importAgencyProgram = async (uid, input) => {
     visibleInFeed: agencyRoleVisible && typeof feedDate === 'string' && Boolean(feedDate),
     // Що дописати в анкету, щоб програми вийшли в стрічку, не публікуючи
     // інших анкет людини: записує викликач звичайним збереженням анкети.
-    publication: planAgencyProgramsPublication({ card, hiddenRoles }),
+    publication: planAgencyProgramsPublication({ card, hiddenRoles, profile }),
   };
 };
 

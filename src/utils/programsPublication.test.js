@@ -27,3 +27,9 @@ describe('публікація лише програм агенції', () => {
       .toEqual({ blocked: 'liked' });
   });
 });
+
+it('без картки не публікує, а ролі анкети теж ховає', () => {
+  expect(planAgencyProgramsPublication({ card: null, hiddenRoles: 'ag' })).toEqual({ blocked: 'no-card' });
+  expect(planAgencyProgramsPublication({ card: { role: 'ag' }, profile: { userRole: ['ed', 'ag'], role: 'ip' } }))
+    .toEqual({ publish: true, publishAudience: null, hiddenRoles: 'ed,ip' });
+});

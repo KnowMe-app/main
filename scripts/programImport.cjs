@@ -12,7 +12,8 @@
  *   node scripts/programImport.cjs find --phone 0635933793
  *   node scripts/programImport.cjs import --plan <plan.json> [--dry]
  *
- * План (масив): [{ cardId, programs: [ <обʼєкт програми>, ... ] }]
+ * План (масив): [{ cardId, phone?, programs: [ <обʼєкт програми>, ... ] }]
+ * `phone` — номер з оголошення: стає останнім (поточним) у телефонах картки.
  * Потрібні змінні (значення не друкуються): FIREBASE_PRIVATE_KEY,
  * FIREBASE_CLIENT_EMAIL, REACT_APP_PROJECT_ID, REACT_APP_DATABASE_URL.
  */
@@ -41,6 +42,31 @@ const planProblems = plan => {
     });
   });
   return problems;
+};
+
+/** Цифри телефону в міжнародному вигляді: `063…` → `38063…`. */
+const phoneDigits = value => {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  return /^0\d{9}$/.test(digits) ? `38${digits}` : digits;
+};
+
+/**
+ * Телефон з оголошення стає поточним: стрічка показує **останній** елемент
+ * масиву (`getCurrentValue`), тож знайдений номер переїжджає в кінець, у
+ * збереженому вигляді, без дублів. Номера, якого в картці немає, не дописує
+ * (`found: false`): новий контакт — це ще й ключ пошуку `searchId`, а не
+ * перестановка.
+ */
+const moveContactPhoneLast = (stored, phone) => {
+  const wanted = phoneDigits(phone);
+  const list = Array.isArray(stored) ? stored : (stored == null || stored === '' ? [] : [stored]);
+  const matches = list.filter(value => wanted && phoneDigits(value) === wanted);
+  if (!matches.length) return { found: false, changed: false, value: stored };
+  if (phoneDigits(list[list.length - 1]) === wanted && matches.length === 1) {
+    return { found: true, changed: false, value: stored };
+  }
+  const value = [...list.filter(value => phoneDigits(value) !== wanted), matches[matches.length - 1]];
+  return { found: true, changed: true, value };
 };
 
 const loadApp = () => {
@@ -114,13 +140,22 @@ const runImport = async ({ plan: planPath, dry }) => {
     for (const program of item.programs) {
       // eslint-disable-next-line no-await-in-loop
       const { publication } = await app.importAgencyProgram(item.cardId, program);
-      if (publication?.blocked) console.log(`${item.cardId}: анкету відкрито лише вподобаним — агенцію не публікую`);
+      if (publication?.blocked) console.log(`${item.cardId}: агенцію не публікую (${publication.blocked === 'liked' ? 'анкету відкрито лише вподобаним' : 'картки немає'})`);
       else if (publication) {
         // Те саме, що форма адміна після імпорту: звичайне збереження анкети,
         // яке перебудовує картку (роль-рядок при цьому стає масивом).
         // eslint-disable-next-line no-await-in-loop
         await app.updateDataInRealtimeDB(item.cardId, publication, 'update');
       }
+    }
+    if (item.phone) {
+      // eslint-disable-next-line no-await-in-loop
+      const stored = await app.read(`profileContacts/${item.cardId}/phone`);
+      const moved = moveContactPhoneLast(stored, item.phone);
+      if (!moved.found) console.log(`${item.cardId}: телефону з оголошення в картці немає — не дописую, перевірте вручну`);
+      // eslint-disable-next-line no-await-in-loop
+      else if (moved.changed) await app.updateDataInRealtimeDB(item.cardId, { phone: moved.value }, 'update');
+      console.log(`${item.cardId}: телефон з оголошення ${moved.found ? 'поточний (останній)' : 'не знайдено'}`);
     }
     // eslint-disable-next-line no-await-in-loop
     if (avatarBefore && !(await app.read(`matchingCards/${item.cardId}/avatar`))) await app.write(`matchingCards/${item.cardId}/avatar`, avatarBefore);
@@ -150,4 +185,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { planProblems };
+module.exports = { planProblems, moveContactPhoneLast, phoneDigits };

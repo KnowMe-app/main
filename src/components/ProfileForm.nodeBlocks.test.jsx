@@ -73,7 +73,7 @@ it.each([
   expect(screen.queryByTestId('programs-summary')).toBeNull();
   fireEvent.blur(input);
   await waitFor(() => expect(input.value).toBe(''));
-  expect(importAgencyProgram).toHaveBeenCalledWith('AC00042', program);
+  expect(importAgencyProgram).toHaveBeenCalledWith('AC00042', program, { profile: expect.objectContaining({ userId: 'AC00042' }) });
   // Публікуються лише програми: анкета агенції, інші ролі сховані.
   expect(handleSubmit).toHaveBeenCalledWith(
     expect.objectContaining({ userId: 'AC00042', ...publication }),
