@@ -45,7 +45,9 @@ The seven common client variables are REACT_APP_API_KEY, REACT_APP_AUTH_DOMAIN, 
          await context.close();
        }
 
-   If your script lives in scratchpad, import using the absolute repository path, not a path relative to scratchpad. Do not copy the module or reconstruct its selectors. For /my-profile test affected roles at 390 and >=1280 px, and for visibility test both allowed and denied readers. The example /parties is appropriate only for a permitted documents-editor/inspector scenario. Do not infer that every role can open that route.
+   If your script lives in scratchpad, import using the absolute repository path, not a path relative to scratchpad. Playwright is not resolvable from scratchpad either: `const { chromium } = createRequire('/home/user/main/package.json')('playwright');` (`import { createRequire } from 'module'`).
+
+   Shortcuts that cost a search each time: a specific feed card opens at `/matching?card=<cardId>` (`utils/profileCardLink`). The `ag` QA agency has no programs; «+ Додати програму» writes a draft to the real database at once, so delete it via «Дії програми» → «Видалити програму» → «Так, видалити» and confirm «+ Додати програму» is back. A donor (`ed`) sees surrogacy programs without a fit verdict; no QA account is a surrogate with a delivery date. Do not copy the module or reconstruct its selectors. For /my-profile test affected roles at 390 and >=1280 px, and for visibility test both allowed and denied readers. The example /parties is appropriate only for a permitted documents-editor/inspector scenario. Do not infer that every role can open that route.
 
 3. Expected login: local /login → select Ukrainian UI → login tab (role=tab) selected → expand email only if needed → fill existing account → click the single scoped button in #login-email-form → leave /login and detach password field. The landing can vary; navigation is a preliminary signal, not proof of authorization. A login timeout is a blocked test, not a successful login. The helper does not register accounts or change profiles; the app's existing sign-in side effects (e.g. lastLogin) remain unchanged.
 

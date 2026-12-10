@@ -221,6 +221,11 @@ const main = async () => {
 if (require.main === module) {
   main().then(() => process.exit(0)).catch(error => {
     console.error(error.message);
+    // Свіжий контейнер: firebase-admin лежить у functions/, і без його
+    // залежностей скрипт падає ще до запису.
+    if (error.code === 'MODULE_NOT_FOUND' && /firebase-admin/.test(error.message)) {
+      console.error('Спершу: (cd functions && npm install)');
+    }
     process.exit(1);
   });
 }
