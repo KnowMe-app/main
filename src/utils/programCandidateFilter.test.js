@@ -94,6 +94,14 @@ describe('«Написати про цю програму» — лише без�
     expect(resolveProgramInquiryLink([{ key: 'telegram', href: scriptUrl }, { key: 'website', href: 'https://a.ua' }], 'x').href).toBe('https://a.ua');
   });
 
+  it('першим — Viber: окреме поле, інакше телефон; Telegram — лише без них', () => {
+    const telegram = { key: 'telegram', href: 'https://t.me/agency' };
+    expect(resolveProgramInquiryLink([telegram, { key: 'phone', value: '380638533504' }], 'x'))
+      .toEqual({ href: 'viber://chat?number=%2B380638533504', channel: 'phone-viber', prefilled: false });
+    expect(resolveProgramInquiryLink([telegram, { key: 'viber', href: 'viber://chat?number=%2B380501112233' }], 'x').channel).toBe('viber');
+    expect(resolveProgramInquiryLink([telegram, { key: 'email', value: 'a@b.ua' }], 'x').channel).toBe('telegram');
+  });
+
   it('пошта — лише адреса, без дописаних полів', () => {
     expect(resolveProgramInquiryLink([{ key: 'email', value: 'a@b.ua?cc=x@y.ua' }], 'x')).toBeNull();
     expect(resolveProgramInquiryLink([{ key: 'email', value: 'a@b.ua' }], 'x').href).toBe('mailto:a@b.ua?body=x');
