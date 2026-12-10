@@ -227,6 +227,22 @@ describe('редактор програм', () => {
     expect(saved.customRequirements).toEqual([{ text: 'Без татуювань' }]);
   });
 
+  it('перерва після пологів — два числа в місяцях, поза 1–36 каже одразу', () => {
+    const onSave = jest.fn();
+    const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Перерва після пологів' }));
+    fireEvent.change(screen.getByLabelText('Після КР, місяців'), { target: { value: '48' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Від 1 до 36');
+    fireEvent.change(screen.getByLabelText('Після пологів, місяців'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Після КР, місяців'), { target: { value: '24' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+    const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p1;
+    expect(saved.requirements).toMatchObject({ afterBirthMonths: 9, afterCsectionMonths: 24 });
+  });
+
   it('вимоги — без рівнів і без пояснень; старий рівень перший запис знімає', () => {
     const onSave = jest.fn();
     const withMeta = { p1: { ...program.p1, requirements: { ...program.p1.requirements, csectionMax: '1' }, requirementMeta: { csection: { level: 'individual', note: 'після 2 років' } } } };

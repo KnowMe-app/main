@@ -6,7 +6,7 @@ import { evaluateCardForProgram, isProgramFilterActive } from '../../utils/progr
 import { PROGRAM_TYPE_LABELS, describeProgramRequirements } from '../../utils/donorPrograms';
 import { uiText } from '../../utils/uiTranslations';
 import { getRoleColor } from '../matchingRoleColors';
-import { describeUnknownRequirements, programRowTitle } from './ProgramsView';
+import { describeProgramLater, describeUnknownRequirements, programRowTitle } from './ProgramsView';
 
 /*
  * Чип «Під програму» в рейці фільтрів стрічки (`utils/programCandidateFilter`)
@@ -171,19 +171,23 @@ const FitNote = styled.p`
 /**
  * Позначка на рядку кандидатки, коли стрічку звужено під програму:
  * «✓ Підходить під програму» або «? Не вказано: резус» — невідоме фільтр не
- * відсіює, і агенція мусить бачити, що саме уточнити.
+ * відсіює, і агенція мусить бачити, що саме уточнити. Кандидатці, якій ще
+ * рано після пологів (перерва програми), — «◷ Підійде через 4 міс. …»: вона
+ * не відсіюється, але й «підходить» сьогодні було б неправдою.
  */
 export const ProgramCandidateNote = ({ card, filter, language }) => {
   if (!isProgramFilterActive(filter)) return null;
   const result = evaluateCardForProgram(card, filter);
   if (!result || result.matches === false) return null;
+  const later = result.later ? describeProgramLater(result.later, language) : '';
   if (!result.uncertain) {
+    if (later) return <FitNote $uncertain data-testid="program-candidate-note">◷ {later}</FitNote>;
     return <FitNote data-testid="program-candidate-note">✓ {uiText('Підходить під програму', language)}</FitNote>;
   }
   const unknown = describeUnknownRequirements(result.checks, language);
   return (
     <FitNote $uncertain data-testid="program-candidate-note">
-      ? {uiText('Може підходити — в анкеті не вказано', language)}{unknown.length ? `: ${unknown.join(', ')}` : ''}
+      ? {uiText('Може підходити — в анкеті не вказано', language)}{unknown.length ? `: ${unknown.join(', ')}` : ''}{later ? ` · ${later}` : ''}
     </FitNote>
   );
 };

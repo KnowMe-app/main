@@ -482,6 +482,12 @@
                 "maxBirths": {
                   ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10"
                 },
+                "afterBirthMonths": {
+                  ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 36"
+                },
+                "afterCsectionMonths": {
+                  ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 36"
+                },
                 "rh": {
                   ".validate": "newData.val() == 'any' || newData.val() == '+' || newData.val() == '-'"
                 },

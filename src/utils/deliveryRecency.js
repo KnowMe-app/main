@@ -50,6 +50,9 @@ const readDateParts = (raw, now) => {
   return { year: partial.y, month, day: 1 };
 };
 
+/** Рік, місяць і день останніх пологів — для «підійде з …» програм. */
+export const readDeliveryDateParts = (raw, now = new Date()) => readDateParts(raw, now);
+
 export const monthsSinceDate = (raw, now = new Date()) => {
   const parts = readDateParts(raw, now);
   if (!parts) return null;

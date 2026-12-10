@@ -424,7 +424,7 @@ describe('програми з оголошень: що зберігається'
     expect(program.requirements.csectionMax).toBe('individual');
     expect(describeProgramRequirements(program)).toContainEqual({ key: 'csection', text: 'Можна з КР' });
     expect(evaluateProgram(program, { age: 35, csections: 3 })).toEqual({
-      matches: true, uncertain: false, checks: [{ key: 'age', ok: true }],
+      matches: true, uncertain: false, later: null, checks: [{ key: 'age', ok: true }],
     });
     expect(evaluateProgram(program, { age: 37, csections: 0 }).matches).toBe(false);
   });
@@ -668,5 +668,85 @@ describe('кому належать програми картки', () => {
   it('сховати всі ролі не можна — тоді картка лишає й програми', () => {
     expect(isProgramsOwnerRoleHidden(['ag', 'ip'], ['ag', 'ip'])).toBe(false);
     expect(isProgramsOwnerRoleHidden(['ag'], ['ag'])).toBe(false);
+  });
+});
+
+describe('перерва після пологів', () => {
+  const now = new Date(2026, 11, 10);
+  const program = normalizeProgram({
+    id: 'sm-kyiv',
+    type: 'sm',
+    requirements: { afterBirthMonths: '9', afterCsectionMonths: 24.4, csectionMax: '1' },
+    payments: { final: { amount: 21000, currency: 'USD' } },
+  });
+
+  it('зберігає місяці цілими й лише в межах 1–36', () => {
+    expect(program.requirements).toMatchObject({ afterBirthMonths: 9, afterCsectionMonths: 24 });
+    const outside = normalizeProgram({ id: 'x', type: 'sm', requirements: { afterBirthMonths: 0, afterCsectionMonths: 40 } });
+    expect(outside.requirements.afterBirthMonths).toBeUndefined();
+    expect(outside.requirements.afterCsectionMonths).toBeUndefined();
+    expect(describeProgramRequirements(program)).toContainEqual({
+      key: 'recovery',
+      text: 'після пологів від {birth} міс., після КР від {csection} міс.',
+      variables: { birth: 9, csection: 24 },
+    });
+  });
+
+  it('після КР ще рано — підходить, але пізніше, з датою й залишком місяців', () => {
+    const result = evaluateProgram(program, { csections: 1, births: 1, lastDelivery: '15.05.2025' }, { now });
+    expect(result.matches).toBe(true);
+    expect(result.later).toMatchObject({ monthsLeft: 6, required: 24, reason: 'csection' });
+    expect(result.later.availableFrom).toEqual(new Date(2027, 4, 15));
+  });
+
+  it('після звичайних пологів рахує свою перерву, а минула — підходить', () => {
+    expect(evaluateProgram(program, { csections: 0, births: 1, lastDelivery: '2026-06-01' }, { now }).later)
+      .toMatchObject({ monthsLeft: 3, required: 9, reason: 'birth' });
+    const passed = evaluateProgram(program, { csections: 0, births: 2, lastDelivery: '01.01.2026' }, { now });
+    expect(passed.later).toBeNull();
+    expect(passed.checks).toContainEqual({ key: 'recovery', ok: true });
+  });
+
+  it('без дати пологів просить її, а без пологів чекати нема чого', () => {
+    expect(evaluateProgram(program, { csections: 0, births: 1 }, { now })).toMatchObject({
+      matches: true, uncertain: true, later: null,
+    });
+    expect(evaluateProgram(program, { csections: 0, births: 0 }, { now }).uncertain).toBe(false);
+  });
+
+  it('невідома кількість КР: «рано» лише за перервою після будь-яких пологів', () => {
+    const early = evaluateProgram(program, { births: 1, lastDelivery: '2026-06-01' }, { now });
+    expect(early.later).toMatchObject({ monthsLeft: 3, reason: 'birth' });
+    const unclear = evaluateProgram(program, { births: 1, lastDelivery: '01.01.2026' }, { now });
+    expect(unclear.later).toBeNull();
+    expect(unclear.checks).toContainEqual({ key: 'recovery', ok: null, missing: 'csection' });
+  });
+
+  it('програма з самою лише перервою — не чернетка, її видно', () => {
+    const only = normalizeProgram({ id: 'z', type: 'sm', requirements: { afterBirthMonths: 6 } });
+    expect(isProgramPresentable(only)).toBe(true);
+  });
+
+  it('ще рано, а віку немає — це «може підходити», а не «підійде пізніше»', () => {
+    const withAge = normalizeProgram({ id: 'a', type: 'sm', requirements: { ageTo: 33, afterBirthMonths: 9 }, payments: { final: { amount: 1, currency: 'USD' } } });
+    const lastMonth = new Date();
+    lastMonth.setMonth(lastMonth.getMonth() - 1);
+    const lastDelivery = `${lastMonth.getFullYear()}-${String(lastMonth.getMonth() + 1).padStart(2, '0')}`;
+    const summary = summarizeCardPrograms({ programs: { a: withAge } }, { viewerType: 'sm', facts: { csections: 0, births: 1, lastDelivery } });
+    expect(summary).toMatchObject({ matched: 0, later: 0, uncertain: 1 });
+  });
+
+  it('перерва лише після КР не стосується кандидатки без КР', () => {
+    const onlyCsection = normalizeProgram({ id: 'y', type: 'sm', requirements: { afterCsectionMonths: 24 } });
+    expect(evaluateProgram(onlyCsection, { csections: 0, births: 1, lastDelivery: '2026-11-01' }, { now }).later).toBeNull();
+  });
+
+  it('у стрічці рахується окремо від тих, що підходять уже', () => {
+    const card = { programs: { 'sm-kyiv': program } };
+    const lastMonth = new Date();
+    lastMonth.setMonth(lastMonth.getMonth() - 1);
+    const lastDelivery = `${lastMonth.getFullYear()}-${String(lastMonth.getMonth() + 1).padStart(2, '0')}`;
+    const summary = summarizeCardPrograms(card, { viewerType: 'sm', facts: { csections: 1, births: 1, lastDelivery } });
+    expect(summary).toMatchObject({ matched: 0, later: 1, uncertain: 0 });
   });
 });

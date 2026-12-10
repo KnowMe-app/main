@@ -27,6 +27,7 @@ import {
 } from './programCurrency';
 import { listProfileRoles, listViewerRoles } from './matchingPeerVisibility';
 import { resolveOblastFromPlace } from './profileNormalization';
+import { monthsSinceDate, readDeliveryDateParts } from './deliveryRecency';
 
 export const PROGRAM_TYPES = Object.freeze(['ed', 'sm']);
 
@@ -247,7 +248,19 @@ export const PROGRAM_COVERAGE_PER = Object.freeze([
   { key: 'month', label: 'на місяць' },
 ]);
 
-export const PROGRAM_REQUIREMENT_KEYS = Object.freeze(['age', 'bmi', 'height', 'rh', 'bloodGroups', 'amh', 'regions', 'marital', 'ownKids', 'births', 'csection']);
+export const PROGRAM_REQUIREMENT_KEYS = Object.freeze(['age', 'bmi', 'height', 'rh', 'bloodGroups', 'amh', 'regions', 'marital', 'ownKids', 'births', 'csection', 'recovery']);
+
+/**
+ * Перерва після пологів — скільки місяців мусить минути від останніх пологів
+ * (`requirements.afterBirthMonths`) і окремо після кесаревого
+ * (`afterCsectionMonths`), 10.12 на прохання власниці продукту: «з 1 КР від
+ * 2 років», «через 9 місяців після пологів». Рахується від дати останніх
+ * пологів в анкеті (`lastDelivery`). Кандидатку, якій ще рано, програма не
+ * відсіює, а каже, з якого місяця підійде (`evaluateProgram` → `later`).
+ * Якщо в анкеті є хоч одне КР, діє перерва після КР: кесаревим найчастіше
+ * були й останні пологи, а окремого питання «останні — КР?» анкета не має.
+ */
+export const RECOVERY_MONTHS_LIMITS = Object.freeze({ min: 1, max: 36 });
 
 /**
  * Група крові — окремо від резусу: «бажано 2, 3, 4 (+)». Лежить рядком
@@ -304,6 +317,7 @@ export const PROGRAM_REQUIREMENT_LABELS = Object.freeze({
   ownKids: 'Власні діти',
   births: 'Кількість пологів',
   csection: 'Кесарів розтин',
+  recovery: 'Перерва після пологів',
   eyes: 'Колір очей',
   hair: 'Колір волосся',
   education: 'Вища освіта',
@@ -507,6 +521,10 @@ export const normalizeProgram = (raw, id) => {
   if (bmiMax !== null) requirements.bmiMax = bmiMax;
   if (heightFrom !== null) requirements.heightFrom = heightFrom;
   if (maxBirths !== null) requirements.maxBirths = maxBirths;
+  ['afterBirthMonths', 'afterCsectionMonths'].forEach(key => {
+    const months = wholeNumber(requirementsRaw[key], RECOVERY_MONTHS_LIMITS);
+    if (months !== null) requirements[key] = Math.round(months);
+  });
   const bloodGroups = normalizeBloodGroups(requirementsRaw.bloodGroups);
   if (bloodGroups) requirements.bloodGroups = bloodGroups;
   const amhFrom = wholeNumber(requirementsRaw.amhFrom, { min: 0.1, max: 20 });
@@ -726,7 +744,7 @@ export const isProgramPresentable = program => {
   if (!program) return false;
   const payments = program.payments || {};
   const req = program.requirements || {};
-  const hasRequirement = ['ageFrom', 'ageTo', 'bmiMax', 'heightFrom', 'maxBirths', 'amhFrom', 'bloodGroups', 'regionsExcluded', ...PROGRAM_WISH_FIELDS].some(key => req[key] !== undefined && req[key] !== null && req[key] !== '')
+  const hasRequirement = ['ageFrom', 'ageTo', 'bmiMax', 'heightFrom', 'maxBirths', 'amhFrom', 'afterBirthMonths', 'afterCsectionMonths', 'bloodGroups', 'regionsExcluded', ...PROGRAM_WISH_FIELDS].some(key => req[key] !== undefined && req[key] !== null && req[key] !== '')
     || ['rh', 'marital', 'ownKids', 'csectionMax'].some(key => req[key] && req[key] !== 'any');
   return Object.keys(payments).length > 0
     || Boolean(program.otherPayments?.length)
@@ -855,6 +873,8 @@ export const extractViewerProgramFacts = (profile, helpers = {}) => {
     marital: readMarital(profile.maritalStatus),
     births: readCount(profile.ownKids),
     csections: readCount(csectionRaw),
+    // Сира дата, як її пише анкета: рахує `evaluateProgram` на момент показу.
+    lastDelivery: String(last(profile.lastDelivery) ?? '').trim(),
     experience: readCount(profile.surrogacyExperience ?? profile.experience ?? profile.donationExperience ?? profile.previousDonation),
     // Не для вимог програми — для побажань батьків до зовнішності донорки
     // (`utils/parentWishes`): «✓ як у вас» на картці батьків.
@@ -872,7 +892,7 @@ export const extractViewerProgramFacts = (profile, helpers = {}) => {
  * відмовити можна лише на тому, що відомо. Невідоме показується окремо —
  * «вкажіть вік в анкеті», — а не ховає програму.
  */
-export const evaluateProgram = (program, facts) => {
+export const evaluateProgram = (program, facts, { now = new Date() } = {}) => {
   const req = program?.requirements || {};
   const checks = [];
   const push = (key, ok) => checks.push({ key, ok });
@@ -894,9 +914,51 @@ export const evaluateProgram = (program, facts) => {
   if (['0', '1', '2'].includes(req.csectionMax)) {
     push('csection', f.csections === null || f.csections === undefined ? null : f.csections <= Number(req.csectionMax));
   }
+  const recovery = evaluateRecovery(req, f, now);
+  if (recovery) checks.push(recovery);
   const failed = checks.some(check => check.ok === false);
   const unknown = checks.some(check => check.ok === null);
-  return { matches: !failed, uncertain: !failed && unknown, checks };
+  const later = !failed && recovery?.ok === 'later' ? recovery.later : null;
+  return { matches: !failed, uncertain: !failed && unknown, later, checks };
+};
+
+/**
+ * Перерва після пологів проти анкети. `ok`: `true` — минула (чи пологів не
+ * було), `null` — анкета не каже (`missing`: `date` чи `csection`),
+ * `'later'` — ще рано: `later` несе дату, з якої програма підійде
+ * (`availableFrom`), скільки місяців лишилось і чия це перерва (`reason`).
+ * Відмовою це не буває: перерва минає сама.
+ */
+const evaluateRecovery = (req, facts, now) => {
+  const afterBirth = req.afterBirthMonths || 0;
+  const afterCsection = req.afterCsectionMonths || 0;
+  if (!afterBirth && !afterCsection) return null;
+  const check = ok => ({ key: 'recovery', ok });
+  const cs = facts.csections;
+  const csKnown = cs !== null && cs !== undefined;
+  // Після КР діє своя перерва, а без неї — та сама, що після пологів.
+  const withCsection = afterCsection || afterBirth;
+  const required = !csKnown ? Math.max(afterBirth, withCsection) : cs > 0 ? withCsection : afterBirth;
+  // Без КР перерва лише після КР кандидатки не стосується.
+  if (!required) return check(true);
+  const since = facts.lastDelivery ? monthsSinceDate(facts.lastDelivery, now) : null;
+  if (since === null) {
+    // Пологів не було — чекати нема чого.
+    if (facts.births === 0) return check(true);
+    return { ...check(null), missing: 'date' };
+  }
+  if (since >= required) return check(true);
+  // Кількість КР невідома: «ще рано» певне лише за перервою після будь-яких
+  // пологів; довша, після КР, залежить від того, чого анкета не каже.
+  const certain = csKnown ? required : afterBirth;
+  if (since >= certain) return { ...check(null), missing: 'csection' };
+  const reason = csKnown && cs > 0 && afterCsection ? 'csection' : 'birth';
+  const parts = readDeliveryDateParts(facts.lastDelivery, now);
+  const availableFrom = parts ? new Date(parts.year, parts.month - 1 + certain, parts.day) : null;
+  return {
+    ...check('later'),
+    later: { availableFrom, monthsLeft: certain - since, required: certain, reason },
+  };
 };
 
 /** Тип програм, які стосуються читача: донорка бачить донорські, СМ — свої. */
@@ -932,7 +994,11 @@ export const summarizeCardPrograms = (card, { viewerType = '', facts = null } = 
   // «Підходить» — лише те, що анкета підтвердила. Програму, вимоги якої
   // анкета не каже (резус не вказано), заголовок рахував як підхожу, а чіп
   // поруч писав «? Може підходити»: два сигнали, що суперечили один одному.
-  const matched = evaluated.filter(item => item.result?.matches && !item.result?.uncertain).length;
+  const matched = evaluated.filter(item => item.result?.matches && !item.result?.uncertain && !item.result?.later).length;
+  // Програма, якій ще рано через недавні пологи, — окремо: «підійде пізніше».
+  // Якщо ж анкета ще й чогось не каже, це «може підходити»: інакше вийшло б,
+  // що програма підійде сама, хоч вік, може, уже поза межею.
+  const later = evaluated.filter(item => item.result?.later && !item.result?.uncertain).length;
   const uncertain = evaluated.filter(item => item.result?.uncertain).length;
   // Діапазон рядка — гарантовано за програму, а не сама фінальна виплата:
   // картка програми показує саме цю суму першою, і число в рядку мусить
@@ -947,6 +1013,7 @@ export const summarizeCardPrograms = (card, { viewerType = '', facts = null } = 
     ownTotal: own.length,
     matched: viewerType && facts && own.length ? matched : null,
     uncertain: viewerType && facts && own.length ? uncertain : 0,
+    later: viewerType && facts && own.length ? later : 0,
     evaluated,
     finals,
     byType,
@@ -1096,6 +1163,13 @@ export const describeProgramRequirements = program => {
   if (req.csectionMax === 'individual') items.push({ key: 'csection', text: 'Можна з КР' });
   if (req.csectionMax === '1') items.push({ key: 'csection', text: 'можна з 1 КР' });
   if (req.csectionMax === '2') items.push({ key: 'csection', text: 'можна з 2 КР' });
+  if (req.afterBirthMonths && req.afterCsectionMonths) {
+    items.push({ key: 'recovery', text: 'після пологів від {birth} міс., після КР від {csection} міс.', variables: { birth: req.afterBirthMonths, csection: req.afterCsectionMonths } });
+  } else if (req.afterBirthMonths) {
+    items.push({ key: 'recovery', text: 'після пологів від {value} міс.', variables: { value: req.afterBirthMonths } });
+  } else if (req.afterCsectionMonths) {
+    items.push({ key: 'recovery', text: 'після КР від {value} міс.', variables: { value: req.afterCsectionMonths } });
+  }
   const described = [...items];
   // Текст агенції йде змінною, а не шаблоном: фігурні дужки в ньому не мусять
   // ставати підстановкою, а перекладати чужий текст словник не вміє.

@@ -331,6 +331,11 @@ await it('виплата понад основну приймає позначк
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { twins: { amount: 3000, currency: 'USD', guaranteed: 'так' } } })));
   await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: 'individual' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: '3' } })));
+  // Перерва після пологів і після КР — місяці від 1 до 36.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterBirthMonths: 9, afterCsectionMonths: 24 } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterBirthMonths: 0 } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterCsectionMonths: 48 } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterCsectionMonths: '24' } })));
   await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), base), null));
 });
 
