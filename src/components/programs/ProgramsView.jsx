@@ -51,7 +51,7 @@ import {
 } from '../../utils/programTimeline';
 import { formatDate } from '../inputValidations';
 import { describeProgramWishes } from '../../utils/parentWishes';
-import { getExtraLocale } from '../../utils/locales';
+import { getExtraLocale, listMonthNames } from '../../utils/locales';
 import { uiText } from '../../utils/uiTranslations';
 import { revealCss } from '../../styles/revealAnimation';
 import Collapsible, { COLLAPSE_DURATION_MS } from '../Collapsible';
@@ -265,7 +265,8 @@ const Chips = styled.ul`
   list-style: none;
 `;
 
-const tone = ok => (ok === true ? GOOD : ok === false ? BAD : ok === null ? UNSURE : '');
+// «Підійде пізніше» (`'later'`, перерва після пологів) — тим самим жовтим, що й «може».
+const tone = ok => (ok === true ? GOOD : ok === false ? BAD : ok === null || ok === 'later' ? UNSURE : '');
 
 // Вимога — рамка; збіг з анкетою читачки фарбує рамку й ставить значок.
 const Chip = styled.li`
@@ -364,7 +365,33 @@ const REQUIREMENT_FIX_HINTS = Object.freeze({
   ownKids: 'Вкажіть кількість пологів в анкеті',
   births: 'Вкажіть кількість пологів в анкеті',
   csection: 'Вкажіть кількість КР в анкеті',
+  recovery: 'Вкажіть дату останніх пологів в анкеті',
 });
+
+// Чого бракує перерві після пологів: дати пологів чи кількості КР.
+const recoveryHint = check => REQUIREMENT_FIX_HINTS[check?.missing === 'csection' ? 'csection' : 'recovery'];
+
+/**
+ * «Підійде через 5 міс. (травень 2027)» — програма, якій заважає лише
+ * недавні пологи. Місяць — назвою мовою читачки, без дня: день тут нічого не
+ * вирішує, а точна дата пологів — подія з чужого життя.
+ */
+const laterDateText = (date, language) => (date instanceof Date && !Number.isNaN(date.getTime())
+  ? `${listMonthNames(language, { capitalize: false })[date.getMonth()]} ${date.getFullYear()}`
+  : '');
+
+export const describeProgramLater = (later, language, { full = false } = {}) => {
+  if (!later) return '';
+  const variables = { count: later.monthsLeft, date: laterDateText(later.availableFrom, language), required: later.required };
+  if (full) {
+    return uiText(later.reason === 'csection'
+      ? 'Підійде через {count} міс. ({date}): після КР має минути {required} міс.'
+      : 'Підійде через {count} міс. ({date}): після пологів має минути {required} міс.', language, variables);
+  }
+  return uiText(later.reason === 'csection'
+    ? 'Підійде через {count} міс. ({date}) · після КР'
+    : 'Підійде через {count} міс. ({date}) · після пологів', language, variables);
+};
 
 /** Перемикач валюти — сегментом поруч із заголовком програм. */
 export const ProgramCurrencySwitch = ({ value, onChange, language }) => (
@@ -961,16 +988,18 @@ export const ProgramCard = ({
   const { main, guaranteedBonuses, additional, total } = programBreakdown(program, { selectedBonusKeys: selectedBonuses, rates, facts });
   const requirements = describeProgramRequirements(program);
   const wishes = describeProgramWishes(program, language, facts);
-  const unknown = requirements.filter(item => checkByKey.get(item.key) === null).map(item => REQUIREMENT_FIX_HINTS[item.key]);
+  const recoveryCheck = (result?.checks || []).find(check => check.key === 'recovery');
+  const unknown = requirements.filter(item => checkByKey.get(item.key) === null)
+    .map(item => (item.key === 'recovery' ? recoveryHint(recoveryCheck) : REQUIREMENT_FIX_HINTS[item.key]));
   const coverage = describeProgramCoverage(program);
   const relocation = program.relocation || null;
   const toggleBonus = controlled ? onToggleBonus : toggleOwnBonus;
-  const state = result ? (result.matches ? (result.uncertain ? 'uncertain' : 'match') : 'mismatch') : '';
-  const verdictText = {
+  const state = programFitState(result);
+  const verdictText = state === 'later' ? describeProgramLater(result.later, language, { full: true }) : uiText({
     match: 'Вам підходить',
     uncertain: 'Може підходити — уточніть в агенції або доповніть анкету',
     mismatch: 'Не підходить за вимогами',
-  }[state];
+  }[state] || '', language);
   const familyLabel = PROGRAM_FAMILY_OPTIONS.find(option => option.key === relocation?.family && option.key)?.label || '';
   const plus = money => plainMoney(money, currency, rates).replace(/^(≈ )?/, (match, approx) => `${approx || ''}+`);
   const lineMoney = item => (item.monthsEstimated ? { ...item.subtotal, approximate: true } : item.subtotal);
@@ -1074,13 +1103,13 @@ export const ProgramCard = ({
       {requirements.length || wishes.length ? (
         <Section>
           <SectionTitle>{uiText('Що від вас потрібно', language)}</SectionTitle>
-          {verdictText ? <Verdict $state={state}>{uiText(verdictText, language)}</Verdict> : null}
+          {verdictText ? <Verdict $state={state} data-testid="program-details-verdict">{verdictText}</Verdict> : null}
           <Chips>
             {requirements.map(item => {
               const ok = checkByKey.has(item.key) ? checkByKey.get(item.key) : undefined;
               return (
                 <Chip key={item.key} $ok={ok}>
-                  {ok === true ? <b aria-hidden="true">✓</b> : ok === false ? <b aria-hidden="true">✕</b> : null}
+                  {ok === true ? <b aria-hidden="true">✓</b> : ok === false ? <b aria-hidden="true">✕</b> : ok === 'later' ? <b aria-hidden="true">◷</b> : null}
                   {requirementText(item, language)}
                 </Chip>
               );
@@ -1374,7 +1403,10 @@ const FAILED_FACT_TEXT = Object.freeze({
  */
 export const describeUnknownRequirements = (checks, language) => [...new Set((checks || [])
   .filter(check => check.ok === null)
-  .map(check => PROGRAM_REQUIREMENT_LABELS[check.key])
+  // Перерві після пологів бракує поля анкети, а не «перерви».
+  .map(check => (check.key === 'recovery'
+    ? (check.missing === 'csection' ? PROGRAM_REQUIREMENT_LABELS.csection : 'Дата останніх пологів')
+    : PROGRAM_REQUIREMENT_LABELS[check.key]))
   .filter(Boolean))]
   .map(label => {
     const text = uiText(label, language);
@@ -1404,6 +1436,7 @@ export const describeProgramFit = (result, requirements, facts, language) => {
     }).filter(Boolean);
     return `✕ ${failed.length ? failed.join(' · ') : uiText('Не підходить', language)}`;
   }
+  if (result.later) return `◷ ${describeProgramLater(result.later, language)}`;
   if (result.uncertain) {
     const unknown = describeUnknownRequirements(result.checks, language);
     return `? ${uiText('Може підходити', language)}${unknown.length ? ` · ${uiText('не вказано в анкеті', language)}: ${unknown.join(', ')}` : ''}`;
@@ -1458,7 +1491,7 @@ const FitLine = styled.p`
   font-size: 12.5px;
   line-height: 1.4;
   font-weight: ${({ $state }) => ($state ? 600 : 400)};
-  color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : $state === 'uncertain' ? null : undefined) || MUTED};
+  color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : $state === 'uncertain' || $state === 'later' ? null : undefined) || MUTED};
 
   svg {
     flex: none;
@@ -1471,11 +1504,12 @@ const FitLine = styled.p`
   svg[data-open] { transform: rotate(180deg); }
 `;
 
-const programFitState = result => {
+function programFitState(result) {
   if (!result) return '';
   if (!result.matches) return 'mismatch';
+  if (result.later) return 'later';
   return result.uncertain ? 'uncertain' : 'match';
-};
+}
 
 
 /**
@@ -1617,7 +1651,8 @@ export const describeProgramsUpdatedAt = (at, language, now = Date.now()) => {
   return uiText('оновлено {date}', language, { date: `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}` });
 };
 
-const FIT_ORDER = Object.freeze({ match: 0, uncertain: 1, mismatch: 2, '': 0 });
+// Програма, якій заважає лише недавні пологи, — одразу за тими, що підходять.
+const FIT_ORDER = Object.freeze({ match: 0, later: 1, uncertain: 2, mismatch: 3, '': 0 });
 
 /**
  * Порядок програм типу читачки — за збігом з її анкетою (15.11, на прохання
@@ -1708,6 +1743,8 @@ export const AgencyProgramsPanel = ({
       programs: programsGenitive(summary.ownTotal, language),
     }) + (summary.uncertain
       ? uiText(' · ще {count} може підходити — уточніть анкету', language, { count: summary.uncertain })
+      : '') + (summary.later
+      ? uiText(' · ще {count} підійде пізніше', language, { count: summary.later })
       : '')
     : '';
   const updated = describeProgramsUpdatedAt(readCardProgramsAt(card), language);

@@ -726,3 +726,42 @@ describe('кесарів розтин: перший або повторний', 
     expect(screen.getByRole('checkbox', { name: /Повторний кесарів розтин/ })).toBeInTheDocument();
   });
 });
+
+describe('перерва після пологів у картці агенції', () => {
+  const kyiv = {
+    id: 'sm-kyiv',
+    type: 'sm',
+    location: 'Київ',
+    requirements: { ageTo: 33, csectionMax: '1', afterBirthMonths: 9, afterCsectionMonths: 24 },
+    payments: { final: { amount: 21000, currency: 'USD' } },
+  };
+
+  beforeEach(() => {
+    resetProgramsStoreForTests();
+    window.localStorage.clear();
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 11, 10));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    setProgramsTransport(null);
+  });
+
+  it('недавнє КР: «підійде через N міс.», а не «не підходить»', () => {
+    const facts = { age: 30, births: 1, csections: 1, lastDelivery: '15.05.2025' };
+    render(<CardRoleBlock card={{ userId: 'AG1', role: 'ag', programs: { 'sm-kyiv': kyiv } }} programsContext={{ viewerType: 'sm', facts, rates, displayCurrency: 'USD', onDisplayCurrencyChange: jest.fn() }} language="uk" />);
+    expect(screen.getByTestId('programs-summary')).toHaveTextContent('Вам підходить 0 з 1 програми · ще 1 підійде пізніше');
+    const row = screen.getByTestId('program-list-item');
+    expect(within(row).getByTestId('program-verdict')).toHaveTextContent('◷ Підійде через 6 міс. (травень 2027) · після КР');
+    openDetails(row);
+    expect(screen.getByTestId('program-details-verdict')).toHaveTextContent('Підійде через 6 міс. (травень 2027): після КР має минути 24 міс.');
+    expect(row).toHaveTextContent('після пологів від 9 міс., після КР від 24 міс.');
+  });
+
+  it('без дати пологів просить її в анкеті', () => {
+    const facts = { age: 30, births: 1, csections: 0 };
+    render(<CardRoleBlock card={{ userId: 'AG1', role: 'ag', programs: { 'sm-kyiv': kyiv } }} programsContext={{ viewerType: 'sm', facts, rates, displayCurrency: 'USD', onDisplayCurrencyChange: jest.fn() }} language="uk" />);
+    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · не вказано в анкеті: дата останніх пологів');
+  });
+});

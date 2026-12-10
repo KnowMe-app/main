@@ -13,6 +13,7 @@ import {
   PROGRAM_COVERAGE_OPTIONS,
   PROGRAM_COVERAGE_PER,
   PROGRAM_CSECTION_OPTIONS,
+  RECOVERY_MONTHS_LIMITS,
   PROGRAM_FAMILY_OPTIONS,
   PROGRAM_KIDS_OPTIONS,
   PROGRAM_MARITAL_OPTIONS,
@@ -591,6 +592,23 @@ const Range = styled.div`
   > span { color: ${MUTED}; font-size: 14px; }
 `;
 
+// Дві перерви (після пологів і після КР) — парами «підпис · число · міс», які
+// на вузькому екрані переносяться цілими.
+const RecoveryRange = styled(Range)`
+  flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 16px;
+`;
+
+const RecoveryPair = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: ${MUTED};
+  font-size: 14px;
+  white-space: nowrap;
+`;
+
 const Segments = styled.div`
   display: flex;
   flex-wrap: wrap;
@@ -923,6 +941,8 @@ const REQUIREMENT_LIMITS = Object.freeze({
   heightFrom: { min: 130, max: 200 },
   maxBirths: { min: 0, max: 10 },
   amhFrom: { min: 0.1, max: 20 },
+  afterBirthMonths: RECOVERY_MONTHS_LIMITS,
+  afterCsectionMonths: RECOVERY_MONTHS_LIMITS,
 });
 
 const readNumber = value => {
@@ -1075,6 +1095,10 @@ const REQUIREMENT_DEFS = Object.freeze([
   { key: 'ownKids', kind: 'select', field: 'ownKids', label: 'Власна дитина', options: PROGRAM_KIDS_OPTIONS },
   { key: 'births', kind: 'number', field: 'maxBirths', label: 'Пологів, не більше' },
   { key: 'csection', kind: 'select', field: 'csectionMax', label: 'Кесарів розтин', options: PROGRAM_CSECTION_OPTIONS },
+  // Скільки місяців мусить минути від останніх пологів — двома числами:
+  // після звичайних і після КР (`RECOVERY_MONTHS_LIMITS`). Кандидатка, якій
+  // ще рано, бачить «Підійде через N міс.», а не «не підходить».
+  { key: 'recovery', kind: 'recovery', fields: ['afterBirthMonths', 'afterCsectionMonths'], label: 'Перерва після пологів' },
   { key: 'marital', kind: 'select', field: 'marital', label: 'Сімейний стан', options: PROGRAM_MARITAL_OPTIONS },
   // Побажання до донорки — не вимога: не відсіюють і в «підходить» не
   // рахуються, картка лише ставить «✓ як у вас» (`PROGRAM_WISH_FIELDS`). Жили
@@ -1087,6 +1111,7 @@ const REQUIREMENT_DEFS = Object.freeze([
 const requirementDefsFor = type => REQUIREMENT_DEFS.filter(def => !def.types || def.types.includes(type === 'sm' ? 'sm' : 'ed'));
 
 const requirementFilled = (program, def) => {
+  if (def.fields) return def.fields.some(field => String(program.requirements?.[field] ?? '').trim() !== '');
   const value = program.requirements?.[def.field];
   if (def.kind === 'select') return Boolean(value) && value !== 'any';
   return value !== undefined && value !== null && String(value).trim() !== '';
@@ -1769,7 +1794,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     const label = uiText(def.label, language);
     const metaLabel = uiText(PROGRAM_REQUIREMENT_LABELS[def.key], language);
     const inputId = `${idPrefix}-req-${def.key}`;
-    const error = errors[def.field];
+    const error = def.fields ? def.fields.map(field => errors[field]).find(Boolean) : errors[def.field];
     // Агенція бачить, які області впізнано: лише за ними анкету й відсіємо.
     const recognizedOblasts = def.kind === 'text' ? listExcludedOblasts(program.requirements?.[def.field]) : [];
     const regionHint = def.kind === 'text' && String(program.requirements?.[def.field] || '').trim()
@@ -1779,7 +1804,10 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       : '';
     const clear = () => {
       hide(`req:${def.key}`);
-      onChange({ ...program, requirements: { ...program.requirements, [def.field]: def.kind === 'select' ? 'any' : '' } });
+      const cleared = def.fields
+        ? Object.fromEntries(def.fields.map(field => [field, '']))
+        : { [def.field]: def.kind === 'select' ? 'any' : '' };
+      onChange({ ...program, requirements: { ...program.requirements, ...cleared } });
     };
     const selectedGroups = String(program.requirements?.bloodGroups || '').split(',').filter(Boolean);
     const toggleGroup = key => {
@@ -1816,6 +1844,29 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
                   );
                 })}
               </Segments>
+            ) : def.kind === 'recovery' ? (
+              <RecoveryRange>
+                {[
+                  { field: 'afterBirthMonths', label: 'Після пологів' },
+                  { field: 'afterCsectionMonths', label: 'Після КР' },
+                ].map((item, index) => (
+                  <RecoveryPair key={item.field}>
+                    <span>{uiText(item.label, language)}</span>
+                    <Num
+                      id={index === 0 ? inputId : `${inputId}-csection`}
+                      $w={52}
+                      inputMode="numeric"
+                      aria-label={uiText('{label}, місяців', language, { label: uiText(item.label, language) })}
+                      placeholder="—"
+                      $invalid={Boolean(errors[item.field])}
+                      aria-invalid={Boolean(errors[item.field])}
+                      value={program.requirements?.[item.field] ?? ''}
+                      onChange={event => setReq({ [item.field]: event.target.value })}
+                    />
+                    <span>{uiText('міс', language)}</span>
+                  </RecoveryPair>
+                ))}
+              </RecoveryRange>
             ) : def.kind === 'higher' ? (
               <Readout id={inputId}>{uiText('Бажано з вищою освітою', language)}</Readout>
             ) : def.kind === 'text' ? (
@@ -1845,6 +1896,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         {error ? <FieldError role="alert">{uiText(error.text, language, error.vars)}</FieldError> : null}
         {def.kind === 'groups' && !selectedGroups.length ? <Readout>{uiText('Нічого не відмічено — підходить будь-яка', language)}</Readout> : null}
         {def.kind === 'text' && regionHint ? <Readout>{regionHint}</Readout> : null}
+        {def.kind === 'recovery' ? <Readout>{uiText('Рахуємо від дати останніх пологів в анкеті. Кому ще рано, побачить, з якого місяця програма підійде', language)}</Readout> : null}
         {def.kind === 'wish' ? <Readout>{uiText('Не відсіює: донорка з іншим кольором теж бачить «підходить», а збіг позначено «✓»', language)}</Readout> : null}
       </ReqRow>
     );

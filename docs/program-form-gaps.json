@@ -54,8 +54,8 @@
       "lastSeen": "2026-12-10"
     },
     "csection-interval": {
-      "title": "Мінімальний час після КР",
-      "status": "open",
+      "title": "Мінімальний час після КР (тепер «Перерва після пологів»: afterBirthMonths / afterCsectionMonths)",
+      "status": "done",
       "count": 1,
       "cards": [
         "hlY9vTUFP2bRmvKvryUq4tns3ZH3"
