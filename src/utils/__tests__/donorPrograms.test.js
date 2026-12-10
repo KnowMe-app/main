@@ -124,13 +124,13 @@ describe('модель програми', () => {
   it('сума програми — основна плюс гарантовані, щомісячна — × місяці; додаткові — лише в максимумі', () => {
     const breakdown = programBreakdown(normalizeProgram(screenshotProgram, 'p2'));
     const monthly = breakdown.bonuses.find(line => line.key === 'monthly');
-    expect(monthly).toMatchObject({ months: DEFAULT_MONTHLY_MONTHS, monthsEstimated: true, subtotal: { amount: 4500, currency: 'USD' } });
-    // 23 000 + 4 500 + 200 + 100; дев'ять місяців — наша оцінка, тож сума «≈».
-    expect(breakdown.guaranteed).toMatchObject({ amount: 27800, currency: 'USD', approximate: true });
-    expect(breakdown.total.amount).toBe(27800);
+    expect(monthly).toMatchObject({ months: DEFAULT_MONTHLY_MONTHS, monthsEstimated: true, subtotal: { amount: 4000, currency: 'USD' } });
+    // 23 000 + 4 000 + 200 + 100; вісім місяців — наша оцінка, тож сума «≈».
+    expect(breakdown.guaranteed).toMatchObject({ amount: 27300, currency: 'USD', approximate: true });
+    expect(breakdown.total.amount).toBe(27300);
     // КС, двійня й повторна програма — додаткові.
     expect(breakdown.additional.map(item => item.key)).toEqual(['cSection', 'twins', 'other-0']);
-    expect(breakdown.max.amount).toBe(32800);
+    expect(breakdown.max.amount).toBe(32300);
   });
 
   it('кількість місяців задає агенція, і вона переживає нормалізацію', () => {
@@ -145,11 +145,11 @@ describe('модель програми', () => {
 
   it('відмічені додаткові виплати йдуть у суму, гарантовані — завжди', () => {
     const program = normalizeProgram(screenshotProgram, 'p2');
-    expect(programBreakdown(program, { selectedBonusKeys: ['cSection'] }).total.amount).toBe(29300);
-    expect(programBreakdown(program, { selectedBonusKeys: ['cSection', 'twins'] }).total.amount).toBe(32300);
-    expect(programBreakdown(program, { selectedBonusKeys: [] }).total.amount).toBe(27800);
+    expect(programBreakdown(program, { selectedBonusKeys: ['cSection'] }).total.amount).toBe(28800);
+    expect(programBreakdown(program, { selectedBonusKeys: ['cSection', 'twins'] }).total.amount).toBe(31800);
+    expect(programBreakdown(program, { selectedBonusKeys: [] }).total.amount).toBe(27300);
     // Зняти гарантовану не можна: вона не перемикач.
-    expect(programBreakdown(program, { selectedBonusKeys: ['cSection'] }).guaranteed.amount).toBe(27800);
+    expect(programBreakdown(program, { selectedBonusKeys: ['cSection'] }).guaranteed.amount).toBe(27300);
   });
 
   it('виплата в іншій валюті йде в суму за курсом, а без курсу — окремою частиною', () => {
@@ -167,11 +167,11 @@ describe('модель програми', () => {
   it('стара програма з самою загальною сумою показує її, а зі складовими — рахує сама', () => {
     expect(programBreakdown(normalizeProgram({ type: 'sm', payments: { total: { amount: 21000, currency: 'USD' } } }, 'x')).guaranteed.amount).toBe(21000);
     const both = normalizeProgram({ ...screenshotProgram, payments: { ...screenshotProgram.payments, total: { amount: 21000, currency: 'USD' } } }, 'p2');
-    expect(programBreakdown(both).guaranteed.amount).toBe(27800);
+    expect(programBreakdown(both).guaranteed.amount).toBe(27300);
   });
 
   it('фільтр і сортування рахують ту саму гарантовану суму', () => {
-    expect(programGuaranteedUsd(normalizeProgram(screenshotProgram, 'p2'), rates)).toBe(27800);
+    expect(programGuaranteedUsd(normalizeProgram(screenshotProgram, 'p2'), rates)).toBe(27300);
     expect(listPaymentBuckets({ role: 'ag', programs: { p2: screenshotProgram } }, rates, ['sm'])).toEqual(['sm_26k']);
   });
 

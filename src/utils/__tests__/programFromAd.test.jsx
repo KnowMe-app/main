@@ -28,18 +28,18 @@ describe('програма СМ з оголошення: Грузія, 40–41 �
     expect(program.coverageDetails.clothes.limit.amount).toBe(300);
   });
 
-  it('сума: 19 000 + 400 × 9 (місяців агенція не вказала) + перший перенос; решта — додаткові', () => {
+  it('сума: 19 000 + 400 × 8 (місяців агенція не вказала) + перший перенос; решта — додаткові', () => {
     const { guaranteed, max } = programBreakdown(program);
-    expect(guaranteed.amount).toBe(19000 + 3600 + 300);
+    expect(guaranteed.amount).toBe(19000 + 3200 + 300);
     expect(guaranteed.approximate).toBe(true);
-    expect(max.amount).toBe(22900 + 1000 + 500 + 400 + 500);
+    expect(max.amount).toBe(22500 + 1000 + 500 + 400 + 500);
   });
 
   it('картка показує все, що написала агенція', () => {
     const text = previewText(program);
     [
       'Шукаємо сурогатну маму',
-      '≈ 22 900–25 300 $',
+      '≈ 22 500–24 900 $',
       'Грузія — частково або повністю виїзна',
       '19 000 $',
       '400 $/міс',
