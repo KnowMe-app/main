@@ -12,6 +12,7 @@ import {
   PROGRAM_COVERAGE_MODES,
   PROGRAM_COVERAGE_OPTIONS,
   PROGRAM_COVERAGE_PER,
+  PROGRAM_SUPPORT_COVERAGE,
   PROGRAM_CSECTION_OPTIONS,
   RECOVERY_MONTHS_LIMITS,
   PROGRAM_FAMILY_OPTIONS,
@@ -631,6 +632,7 @@ const Pill = styled.button`
   font-weight: ${({ $on }) => ($on ? 700 : 500)};
   cursor: pointer;
 
+  // Галочку відміченого чіпа малює лише CSS: текстова «✓ » поруч давала «✓ ✓».
   ${({ $on }) => ($on ? '&::before { content: "✓"; margin-right: 6px; }' : '')}
 
   &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
@@ -1317,6 +1319,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const coverageDetails = program.coverageDetails || {};
   const coverageOptions = listCoverageOptions(program.type);
   const coverageKeys = (program.coverage || []).filter(key => coverageOptions.some(option => option.key === key));
+  const expenseKeys = coverageKeys.filter(key => !PROGRAM_SUPPORT_COVERAGE.includes(key));
   const setRelocation = patch => set({ relocation: { ...relocation, ...patch } });
   const setCoverageDetail = (key, patch) => set({ coverageDetails: { ...coverageDetails, [key]: { ...(coverageDetails[key] || {}), ...patch } } });
   const showRelocation = revealed.has('relocation') || Boolean(relocation.when || relocation.family || relocation.note);
@@ -1365,12 +1368,15 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     })(),
     steps: (() => {
       const count = normalized?.steps?.length || 0;
-      return count ? uiText('Кроків: {count}', language, { count }) : uiText('Кроки не описано', language);
+      return [
+        count ? uiText('Кроків: {count}', language, { count }) : '',
+        showRelocation ? uiText('переїзд', language) : '',
+      ].filter(Boolean).join(' · ') || uiText('Кроки не описано', language);
     })(),
     coverage: [
-      coverageKeys.length ? `${uiText('покриває', language)} ${countText(coverageKeys.length, WORDS.expense, language)}` : '',
+      expenseKeys.length ? `${uiText('покриває', language)} ${countText(expenseKeys.length, WORDS.expense, language)}` : '',
+      expenseKeys.length < coverageKeys.length ? uiText('є гарантії', language) : '',
       customCoverage.filter(item => String(item || '').trim()).length ? uiText('є свої варіанти', language) : '',
-      showRelocation ? uiText('переїзд', language) : '',
     ].filter(Boolean).join(' · ') || uiText('Нічого не вказано', language),
   };
 
@@ -1830,7 +1836,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               <Segments id={inputId} role="group" aria-label={label}>
                 {PROGRAM_BLOOD_GROUPS.map(option => {
                   const on = selectedGroups.includes(option.key);
-                  return <Pill key={option.key} type="button" $on={on} aria-pressed={on} onClick={() => toggleGroup(option.key)}>{on ? '✓ ' : ''}{option.label}</Pill>;
+                  return <Pill key={option.key} type="button" $on={on} aria-pressed={on} onClick={() => toggleGroup(option.key)}>{option.label}</Pill>;
                 })}
               </Segments>
             ) : def.kind === 'wish' ? (
@@ -1839,7 +1845,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
                   const on = isWishSelected(program.requirements?.[def.field], def.wish, option);
                   return (
                     <Pill key={option.placeholder} type="button" $on={on} aria-pressed={on} onClick={() => setReq({ [def.field]: toggleWish(program.requirements?.[def.field], def.wish, option) })}>
-                      {on ? '✓ ' : ''}{option.recorded ? option.placeholder : getOptionLabel(option, language)}
+                      {option.recorded ? option.placeholder : getOptionLabel(option, language)}
                     </Pill>
                   );
                 })}
@@ -1974,7 +1980,46 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
           {steps.length < MAX_PROGRAM_STEPS && !steps.some(item => !String(item.text || '').trim()) ? (
             <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setSteps([...steps, { text: '' }]); focusSoon(`${idPrefix}-step-${steps.length}`); }}>+ {uiText('Крок', language)}</AddChip>
           ) : null}
+          {/* Переїзд — тут, а не в «Додатково покривається»: кандидатка
+              бачить його в «Як це відбувається», і агенція заповнює там само. */}
+          <Pill
+            type="button"
+            $on={showRelocation}
+            aria-pressed={showRelocation}
+            onClick={() => (showRelocation ? clearRelocation() : openRelocation())}
+          >
+            {uiText('Переїзд', language)}
+          </Pill>
         </Segments>
+        {showRelocation ? (openCoverage === 'relocation' ? (
+          <Block $tone="separate" data-testid="coverage-relocation">
+            <BlockHead>
+              <BlockTitle type="button" aria-expanded="true" onClick={() => setOpenCoverage('')}><b>{uiText('Переїзд', language)}</b></BlockTitle>
+            </BlockHead>
+            <FieldRow>
+              <Field id={`${idPrefix}-reloc-when`} label="Коли переїзд" language={language}>
+                <TextInput id={`${idPrefix}-reloc-when`} value={relocation.when || ''} maxLength={80} placeholder={uiText(isSurrogacy ? 'Наприклад: з 12 тижня' : 'Наприклад: на 5 днів стимуляції', language)} onChange={event => setRelocation({ when: event.target.value })} />
+              </Field>
+              <Field id={`${idPrefix}-family`} label="Сімʼя" grow={false} language={language}>
+                <Select id={`${idPrefix}-family`} value={relocation.family || ''} onChange={event => setRelocation({ family: event.target.value })}>
+                  {PROGRAM_FAMILY_OPTIONS.map(option => <option key={option.key} value={option.key}>{uiText(option.label, language)}</option>)}
+                </Select>
+              </Field>
+            </FieldRow>
+            <Field id={`${idPrefix}-reloc-note`} label="Примітка" optional language={language}>
+              <TextInput id={`${idPrefix}-reloc-note`} value={relocation.note || ''} maxLength={120} placeholder={uiText(isSurrogacy ? 'Наприклад: квартира біля пологового' : 'Наприклад: квартира біля клініки', language)} onChange={event => setRelocation({ note: event.target.value })} />
+            </Field>
+            {coverageOkFooter(uiText('Переїзд', language))}
+          </Block>
+        ) : collapsedCoverage({
+          key: 'relocation',
+          label: uiText('Переїзд', language),
+          details: [
+            relocation.when,
+            relocation.family ? uiText(PROGRAM_FAMILY_OPTIONS.find(option => option.key === relocation.family)?.label || '', language) : '',
+            relocation.note,
+          ],
+        })) : null}
       </>
     ),
     basic: (
@@ -2094,69 +2139,37 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     ),
     coverage: (
       <>
-        <Field label="Що покриваєте й пропонуєте" language={language}>
-          <Segments>
-            {coverageOptions.map(option => {
-              const on = (program.coverage || []).includes(option.key);
-              return (
-                <Pill
-                  key={option.key}
-                  type="button"
-                  $on={on}
-                  aria-pressed={on}
-                  onClick={() => set({ coverage: on ? program.coverage.filter(key => key !== option.key) : [...(program.coverage || []), option.key] })}
-                >
-                  {on ? '✓ ' : ''}{uiText(option.label, language)}
-                </Pill>
-              );
-            })}
-            {/* Переїзд — такий самий пункт, як решта: відмічений відкриває
-                свій блок, знятий прибирає записане. Окремим «+ Переїзд»
-                унизу він губився серед чіпів «свого варіанту». */}
-            <Pill
-              type="button"
-              $on={showRelocation}
-              aria-pressed={showRelocation}
-              onClick={() => (showRelocation ? clearRelocation() : openRelocation())}
-            >
-              {showRelocation ? '✓ ' : ''}{uiText('Переїзд', language)}
-            </Pill>
-          </Segments>
-        </Field>
-        {showRelocation ? (openCoverage === 'relocation' ? (
-          <Block $tone="separate" data-testid="coverage-relocation">
-            <BlockHead>
-              <BlockTitle type="button" aria-expanded="true" onClick={() => setOpenCoverage('')}><b>{uiText('Переїзд', language)}</b></BlockTitle>
-            </BlockHead>
-            <FieldRow>
-              <Field id={`${idPrefix}-reloc-when`} label="Коли переїзд" language={language}>
-                <TextInput id={`${idPrefix}-reloc-when`} value={relocation.when || ''} maxLength={80} placeholder={uiText(isSurrogacy ? 'Наприклад: з 12 тижня' : 'Наприклад: на 5 днів стимуляції', language)} onChange={event => setRelocation({ when: event.target.value })} />
-              </Field>
-              <Field id={`${idPrefix}-family`} label="Сімʼя" grow={false} language={language}>
-                <Select id={`${idPrefix}-family`} value={relocation.family || ''} onChange={event => setRelocation({ family: event.target.value })}>
-                  {PROGRAM_FAMILY_OPTIONS.map(option => <option key={option.key} value={option.key}>{uiText(option.label, language)}</option>)}
-                </Select>
-              </Field>
-            </FieldRow>
-            <Field id={`${idPrefix}-reloc-note`} label="Примітка" optional language={language}>
-              <TextInput id={`${idPrefix}-reloc-note`} value={relocation.note || ''} maxLength={120} placeholder={uiText(isSurrogacy ? 'Наприклад: квартира біля пологового' : 'Наприклад: квартира біля клініки', language)} onChange={event => setRelocation({ note: event.target.value })} />
-            </Field>
-            {coverageOkFooter(uiText('Переїзд', language))}
-          </Block>
-        ) : collapsedCoverage({
-          key: 'relocation',
-          label: uiText('Переїзд', language),
-          details: [
-            relocation.when,
-            relocation.family ? uiText(PROGRAM_FAMILY_OPTIONS.find(option => option.key === relocation.family)?.label || '', language) : '',
-            relocation.note,
-          ],
-        })) : null}
+        {/* Витрати й гарантії — окремими питаннями, як і в картці: «що
+            оплатите» і «чим захищаєте». Переїзд — у «Як це відбувається». */}
+        {[
+          { key: 'expenses', label: 'Що покриваєте й пропонуєте', options: coverageOptions.filter(option => !PROGRAM_SUPPORT_COVERAGE.includes(option.key)) },
+          { key: 'support', label: 'Гарантії й супровід', options: coverageOptions.filter(option => PROGRAM_SUPPORT_COVERAGE.includes(option.key)) },
+        ].map(group => (
+          <Field key={group.key} label={group.label} language={language}>
+            <Segments>
+              {group.options.map(option => {
+                const on = (program.coverage || []).includes(option.key);
+                return (
+                  <Pill
+                    key={option.key}
+                    type="button"
+                    $on={on}
+                    aria-pressed={on}
+                    onClick={() => set({ coverage: on ? program.coverage.filter(key => key !== option.key) : [...(program.coverage || []), option.key] })}
+                  >
+                    {uiText(option.label, language)}
+                  </Pill>
+                );
+              })}
+            </Segments>
+          </Field>
+        ))}
         {coverageKeys.map(key => {
           const option = PROGRAM_COVERAGE_OPTIONS.find(item => item.key === key);
           if (!option) return null;
           const detail = coverageDetails[key] || {};
           const label = uiText(option.label, language);
+          const guarantee = PROGRAM_SUPPORT_COVERAGE.includes(key);
           const shown = revealed.has(`cov:${key}`) || Object.keys(detail).length > 0;
           if (!shown) return null;
           if (openCoverage !== key) {
@@ -2165,7 +2178,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
             return collapsedCoverage({
               key,
               label,
-              details: [
+              details: guarantee ? [detail.note] : [
                 mode ? uiText(mode.label, language) : '',
                 hasMoney(detail.limit) ? `${uiText('до', language)} ${money(Number(detail.limit.amount), detail.limit.currency || currency)} ${uiText(per?.label || '', language)}`.trim() : '',
                 detail.note,
@@ -2177,6 +2190,9 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               <BlockHead>
                 <BlockTitle type="button" aria-expanded="true" onClick={() => setOpenCoverage('')}><b>{label}</b></BlockTitle>
               </BlockHead>
+              {/* Гарантії (договір, супровід) — без «як покриваєте» й межі:
+                  це не витрата, тож лише примітка. */}
+              {guarantee ? null : (
               <FieldRow>
                 <Field id={`${idPrefix}-cov-${key}-mode`} label="Як покриваєте" language={language}>
                   <Select id={`${idPrefix}-cov-${key}-mode`} aria-label={uiText('Як покриваєте: {label}', language, { label })} value={detail.mode || ''} onChange={event => setCoverageDetail(key, { mode: event.target.value || undefined })}>
@@ -2195,6 +2211,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
                   </Field>
                 ) : null}
               </FieldRow>
+              )}
               <Field id={`${idPrefix}-cov-${key}-note`} label="Примітка" optional language={language}>
                 <TextInput id={`${idPrefix}-cov-${key}-note`} value={detail.note || ''} maxLength={120} placeholder={uiText(coverageNoteExample(key, isSurrogacy), language)} onChange={event => setCoverageDetail(key, { note: event.target.value })} />
               </Field>
@@ -2216,7 +2233,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
                       key={key}
                       type="button"
                       aria-label={uiText('Уточнити: {label}', language, { label: uiText(option.label, language) })}
-                      onClick={() => { reveal(`cov:${key}`); setOpenCoverage(key); setPickCoverageDetail(false); focusSoon(`${idPrefix}-cov-${key}-mode`); }}
+                      onClick={() => { reveal(`cov:${key}`); setOpenCoverage(key); setPickCoverageDetail(false); focusSoon(`${idPrefix}-cov-${key}-${PROGRAM_SUPPORT_COVERAGE.includes(key) ? 'note' : 'mode'}`); }}
                     >
                       {uiText(option.label, language)}
                     </AddChip>

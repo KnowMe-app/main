@@ -480,7 +480,7 @@ describe('редактор програм', () => {
     expect(screen.queryByRole('button', { name: 'Переїзд із сімʼєю' })).not.toBeInTheDocument();
   });
 
-  it('подробиці покриття згортає «OK», підказка — про сам пункт, переїзд — чіп серед покриття', () => {
+  it('подробиці покриття згортає «OK», підказка — про сам пункт, переїзд — у «Як це відбувається»', () => {
     const onSave = jest.fn();
     const programs = { p5: { id: 'p5', type: 'sm', coverage: ['housing'], payments: { final: { amount: 20000, currency: 'USD' } } } };
     render(<ProgramsEditor programs={programs} onSave={onSave} language="uk" />);
@@ -494,6 +494,9 @@ describe('редактор програм', () => {
     expect(screen.queryByLabelText('Як покриваєте: Житло')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Змінити: Житло' })).toHaveTextContent('двокімнатна');
 
+    // У «Додатково покривається» переїзду більше немає — він у кроках.
+    expect(screen.queryByRole('button', { name: 'Переїзд' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Як це відбувається/ }));
     expect(screen.queryByRole('button', { name: '+ Переїзд' })).not.toBeInTheDocument();
     const relocation = screen.getByRole('button', { name: 'Переїзд' });
     expect(relocation).toHaveAttribute('aria-pressed', 'false');
@@ -501,8 +504,27 @@ describe('редактор програм', () => {
     expect(screen.getByLabelText('Коли переїзд')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Готово: Переїзд' }));
     expect(screen.queryByLabelText('Коли переїзд')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '✓ Переїзд' }));
+    // Галочку відміченого малює CSS — у назві кнопки її немає, стан каже aria-pressed.
+    expect(screen.getByRole('button', { name: 'Переїзд' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Переїзд' }));
     expect(screen.getByRole('button', { name: 'Переїзд' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('гарантії — окремою групою і з самою приміткою, без «як покриваєте» й межі', () => {
+    const onSave = jest.fn();
+    const programs = { p7: { id: 'p7', type: 'sm', coverage: ['notary'], coverageDetails: { notary: { mode: 'allowance', note: 'ризики прописані' } }, payments: { final: { amount: 20000, currency: 'USD' } } } };
+    const { unmount } = render(<ProgramsEditor programs={programs} onSave={onSave} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Додатково/ }));
+    expect(screen.getByText('Гарантії й супровід')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Супровід' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Змінити: Нотаріальний договір' }));
+    expect(screen.queryByLabelText('Як покриваєте: Нотаріальний договір')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Межа: Нотаріальний договір')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue('ризики прописані'), { target: { value: 'усі ризики прописані' } });
+    unmount();
+    const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p7;
+    expect(saved.coverageDetails).toEqual({ notary: { note: 'усі ризики прописані' } });
   });
 
   it('вибір пункту для уточнення підписаний і має вихід', () => {
