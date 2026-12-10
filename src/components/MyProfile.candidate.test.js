@@ -22,7 +22,8 @@ describe('«Мій профіль» як посилання для кандид�
     expect(source).toContain('{CANDIDATE_ANKETA_ROLES.map(role => (');
     expect(source).toContain('const profileSections = candidateGuest && !candidateRole ? null : visibleSections.map(section => {');
     expect(source).toContain('{candidateGuest ? null : <PhotoSection');
-    expect(source).toContain("{candidateGuest ? (candidateRole ? candidateSaveCard : null) : <SubmitWrap id={sectionAnchorId('publish')}");
+    expect(source).toContain('{candidateGuest ? (candidateRole ? candidateSaveCard : null) : publishCard}');
+    expect(source).toContain("<SubmitWrap id={sectionAnchorId('publish')}");
   });
 
   // Без ролі й пошти тут вилазило два тости один над одним, а тост ролі
