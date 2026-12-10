@@ -12,7 +12,7 @@ describe('«Мій профіль» не показує порожньої ан�
   );
 
   it('чекає на анкету, щойно відомо, що людина увійшла', () => {
-    expect(source).toContain('const [profileLoading, setProfileLoading] = useState(() => Boolean(auth.currentUser) && !cachedProfileView);');
+    expect(source).toContain('const [profileLoading, setProfileLoading] = useState(() => !isAdminEditor && Boolean(auth.currentUser) && !cachedProfileView);');
     expect(loadBody.indexOf('setProfileLoading(true);')).toBeLessThan(loadBody.indexOf('await fetchUserById(uid, { includePhotos: false })'));
   });
 
@@ -20,7 +20,7 @@ describe('«Мій профіль» не показує порожньої ан�
   // хоч анкета з минулого разу не змінилась. Тепер сторінка малює анкету з
   // памʼяті пристрою, а свіжа лягає поверх без заставки.
   it('показує анкету з памʼяті пристрою одразу й не ховає її за заставкою', () => {
-    expect(source).toContain('const [cachedProfileView] = useState(readCachedMyProfileView);');
+    expect(source).toContain('const [cachedProfileView] = useState(() => adminProfile ? null : readCachedMyProfileView());');
     expect(loadBody).toContain('if (!showsCachedProfile) setProfileLoading(true);');
     expect(loadBody).toContain('writeMyProfileCache(uid, displayedData)');
   });

@@ -68,7 +68,7 @@ import InfoModal, {
 import { uiText } from 'utils/uiTranslations';
 import { isSearchIdIndexedField } from 'utils/searchKeyUtils';
 import { useAppSettings } from 'hooks/useAppSettings';
-import { resolveAccess } from 'utils/accessLevel';
+import { canGrantProfilePrivileges, resolveAccess } from 'utils/accessLevel';
 import { getCurrentDate } from './foramtDate';
 import { authNotifications } from './authNotifications';
 import TelegramLinkCard from './TelegramLinkCard';
@@ -97,8 +97,8 @@ import {
   saveCardPrograms,
   useProgramsVersion,
 } from '../utils/programsStore';
-import { forgetProgramTerm, isSuggestedProgramTerm, loadProgramTerms, rememberProgramTerms } from './programs/programsRemote';
-import { isProgramsOwnerRoleHidden, listPrograms, listProgramBonuses, resolveProgramsOwnerRole } from '../utils/donorPrograms';
+import { forgetProgramTerm, isSuggestedProgramTerm, loadProgramTerms, readProgramsFromDb, rememberProgramTerms, writeProgramsToDb } from './programs/programsRemote';
+import { isProgramsOwnerRoleHidden, listPrograms, listProgramBonuses, programsToRecord, resolveProgramsOwnerRole } from '../utils/donorPrograms';
 import { MyProfileCardPreview } from './MyProfileCardPreview';
 import { MyProfileShare } from './MyProfileShare';
 import { getCurrentValue } from './getCurrentValue';
@@ -1835,17 +1835,20 @@ const PendingEditsNotice = styled.div`
   background: var(--km-fill, rgba(0, 0, 0, 0.05));
 `;
 
-export const MyProfile = ({ candidate = false } = {}) => {
+export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // «Мій профіль» — той самий набір полів, що й картка в матчингу, тож і мова
   // в нього та сама: підписи, чіпи варіантів, заголовки блоків і тости.
   const { language: appLanguage } = useAppSettings();
   // Посилання для кандидаток — лише українською: його надсилають вузькому
   // колу (донорки й СМ), і перемикач мови там лише плутав би.
   const language = candidate ? 'uk' : appLanguage;
-  const [cachedProfileView] = useState(readCachedMyProfileView);
-  const [state, setState] = useState(() => (cachedProfileView
+  const [cachedProfileView] = useState(() => adminProfile ? null : readCachedMyProfileView());
+  const [ownState, setOwnState] = useState(() => (adminProfile ? {} : cachedProfileView
     ? { userRole: 'ed', ...cachedProfileView.loadedProfile, userId: cachedProfileView.uid }
     : (candidate ? seedCandidateDraftRole(readMyProfileDraft() || {}) : readMyProfileDraft() || {})));
+  const state = adminProfile?.state ?? ownState;
+  const setState = adminProfile?.setState ?? setOwnState;
+  const isAdminEditor = Boolean(adminProfile);
   const navigate = useNavigate();
   const location = useLocation();
   const currentUid = auth.currentUser?.uid || getStoredAuthenticatedOwnerId();
@@ -1951,7 +1954,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       stateRef.current = nextState;
       return nextState;
     });
-  }, []);
+  }, [setState]);
   const keepPhotoCache = useCallback((uid, patch) => {
     if (!uid || auth.currentUser?.uid !== uid) return;
     if (persistedProfileRef.current.uid === uid) {
@@ -1974,7 +1977,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
   // своєї анкети, бачила її стертою, а опублікована — неопублікованою.
   // Анкета з памʼяті пристрою цього очікування не потребує: вона справжня,
   // лише, можливо, трохи старша за базу.
-  const [profileLoading, setProfileLoading] = useState(() => Boolean(auth.currentUser) && !cachedProfileView);
+  const [profileLoading, setProfileLoading] = useState(() => !isAdminEditor && Boolean(auth.currentUser) && !cachedProfileView);
 
   useEffect(() => {
     stateRef.current = state;
@@ -1994,10 +1997,10 @@ export const MyProfile = ({ candidate = false } = {}) => {
     setProfilePhotoSource(null);
     setMissing({});
     setHasAgreed(false);
-  }, []);
+  }, [setState]);
 
   const restoreLocalDraft = useCallback(() => {
-    if (userId || stateRef.current.userId) return;
+    if (isAdminEditor || userId || stateRef.current.userId) return;
 
     const localDraft = readMyProfileDraft();
     if (!localDraft) return;
@@ -2008,7 +2011,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       stateRef.current = nextState;
       return nextState;
     });
-  }, [userId]);
+  }, [isAdminEditor, setState, userId]);
 
   useEffect(() => {
     restoreLocalDraft();
@@ -2025,10 +2028,10 @@ export const MyProfile = ({ candidate = false } = {}) => {
   }, [restoreLocalDraft]);
 
   useEffect(() => {
-    if (userId || state.userId) return;
+    if (isAdminEditor || userId || state.userId) return;
 
     localStorage.setItem(MY_PROFILE_DRAFT_STORAGE_KEY, JSON.stringify(buildMyProfileDraft(state)));
-  }, [state, userId]);
+  }, [isAdminEditor, state, userId]);
 
   useEffect(() => () => {
     authHintTimersRef.current.forEach(timerId => window.clearTimeout(timerId));
@@ -2056,7 +2059,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       stateRef.current = nextState;
       return nextState;
     });
-  }, []);
+  }, [setState]);
 
   const loadAuthenticatedProfile = useCallback(async (uid, shouldApply = () => true) => {
     latestFetchUidRef.current = uid;
@@ -2163,7 +2166,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
     editedFieldsRef.current.add(name);
     // Спершу на пристрій: без звʼязку запис висить у памʼяті вкладки, і
     // закрита вкладка губила б правку (`utils/myProfilePendingEdits`).
-    rememberPendingProfileEdit(userId || stateRef.current.userId, name, updatedValue, { searchId: isSearchIdIndexedField(name) });
+    if (!isAdminEditor) rememberPendingProfileEdit(userId || stateRef.current.userId, name, updatedValue, { searchId: isSearchIdIndexedField(name) });
     setMissing(prev => ({ ...prev, [name]: false }));
 
     const nextState = {
@@ -2178,6 +2181,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
     // телеграмом, набраними тут, за ними не знаходилась: поза цією гілкою
     // `syncUserSearchIdIndex` з «Мого профілю» не викликається ніде, а
     // `updateDataInRealtimeDB` індексу не чіпає взагалі.
+    if (isAdminEditor) return adminProfile.onCommit(nextState, name);
     triggerAutosave(nextState, { searchIdFields: isSearchIdIndexedField(name) ? [name] : [] });
   };
 
@@ -2185,16 +2189,21 @@ export const MyProfile = ({ candidate = false } = {}) => {
     saveFieldValue(name, '', field);
   };
 
-  const normalizedRole = String(state.userRole || state.role || '').trim().toLowerCase();
+  const normalizedRole = isAdminEditor
+    ? resolveViewerCurrentRole(state.userRole || state.role)
+    : String(state.userRole || state.role || '').trim().toLowerCase();
   const selectedRole = MY_PROFILE_ROLE_OPTIONS.some(option => option.value === normalizedRole)
     ? normalizedRole
     : 'ed';
   // Остання роль — основна: під нею людина гортає стрічку. Решта вибраних
   // ролей додають свої блоки анкети без окремого поняття «другої анкети».
   const rolesList = useMemo(() => {
-    const list = profileRoles.length ? profileRoles.filter(role => role !== selectedRole) : [];
+    const source = isAdminEditor
+      ? resolveMyProfileRoles({ cardRole: state.role, storedRole: state.userRole, hiddenRoles: state.hiddenRoles })
+      : profileRoles;
+    const list = source.filter(role => role !== selectedRole);
     return [...list, selectedRole];
-  }, [profileRoles, selectedRole]);
+  }, [isAdminEditor, profileRoles, selectedRole, state.hiddenRoles, state.role, state.userRole]);
   const personRole = rolesList.find(role => PERSON_ROLES.includes(role)) || '';
   const organisationRole = rolesList.find(role => ORGANISATION_ROLES.includes(role)) || '';
   // Програми веде не лише організація: батьки так само пропонують донорці чи
@@ -2293,7 +2302,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       console.warn('Failed to change profile role.', error);
       toast.error(uiText('Не вдалося змінити роль — спробуйте ще раз', language));
     }
-  }, [language, userId]);
+  }, [language, setState, userId]);
 
   const toggleUserRole = useCallback(async nextRole => {
     const role = String(nextRole || '').trim().toLowerCase();
@@ -2404,7 +2413,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
   const ownLikedAudienceUid = userId || state.userId || '';
   const ownProfileSharedWithLiked = isLikedAudienceProfile(state) && state.publish !== true;
   useEffect(() => {
-    if (!ownLikedAudienceUid || !ownProfileSharedWithLiked) return;
+    if (isAdminEditor || !ownLikedAudienceUid || !ownProfileSharedWithLiked) return;
     if (auth.currentUser?.uid !== ownLikedAudienceUid) return;
     if (likedAudienceReconciledForRef.current === ownLikedAudienceUid) return;
     likedAudienceReconciledForRef.current = ownLikedAudienceUid;
@@ -2413,7 +2422,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       if (!cancelled && result.ok) setLikedAudienceCount(result.count);
     });
     return () => { cancelled = true; };
-  }, [ownLikedAudienceUid, ownProfileSharedWithLiked]);
+  }, [isAdminEditor, ownLikedAudienceUid, ownProfileSharedWithLiked]);
 
   const sections = useMemo(() => baseSections.map(section => {
     if (section.key !== 'personal' || !isProfileAccessConfirmed || section.fields.includes('email')) {
@@ -2532,12 +2541,14 @@ export const MyProfile = ({ candidate = false } = {}) => {
   // Програми — не поле анкети: вони лежать у `multiData/programs/{uid}`, і
   // «Мій профіль» бере їх так само, як стрічка, — спершу з браузера.
   const programsVersion = useProgramsVersion();
-  const programsOwnerId = userId || state.userId || '';
+  const programsOwnerId = adminProfile?.isDraft ? '' : userId || state.userId || '';
   const ownProgramsEntry = useMemo(
     () => (programsOwnerId ? peekOwnPrograms(programsOwnerId) : null),
     [programsOwnerId, programsVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const ownPrograms = ownProgramsEntry?.items || null;
+  const [adminPrograms, setAdminPrograms] = useState(null);
+  const [adminProgramsError, setAdminProgramsError] = useState(false);
+  const ownPrograms = isAdminEditor ? adminPrograms : ownProgramsEntry?.items || null;
   const ownVisiblePrograms = useMemo(() => listPrograms(ownPrograms), [ownPrograms]);
   const ownProgramsCount = useMemo(() => listPrograms(ownPrograms, { includeHidden: true }).length, [ownPrograms]);
 
@@ -2545,6 +2556,15 @@ export const MyProfile = ({ candidate = false } = {}) => {
     if (!programsOwnerId || !programsRole) return undefined;
     let cancelled = false;
     (async () => {
+      if (isAdminEditor) {
+        try {
+          const loaded = await readProgramsFromDb(programsOwnerId);
+          if (!cancelled) setAdminPrograms(loaded?.items || stateRef.current.programs || {});
+        } catch {
+          if (!cancelled) setAdminProgramsError(true);
+        }
+        return;
+      }
       // Не збережене минулого разу (відмова бази, закрита вкладка) —
       // спершу дописується, і лише тоді база може щось перебити.
       await retryPendingPrograms(programsOwnerId, { advertise: programsAdvertiseRef.current }).catch(error => {
@@ -2565,7 +2585,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       }
     })();
     return () => { cancelled = true; };
-  }, [programsRole, programsOwnerId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isAdminEditor, programsRole, programsOwnerId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!programsRole || programTerms) return;
@@ -2582,7 +2602,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
     return {
       payment: pick(programTerms.payment),
       bonus: pick(programTerms.bonus),
-      onDelete: isAdmin
+      onDelete: isAdmin && !isAdminEditor
         ? label => {
           forgetProgramTerm(label)
             .then(() => {
@@ -2597,11 +2617,18 @@ export const MyProfile = ({ candidate = false } = {}) => {
         }
         : undefined,
     };
-  }, [isAdmin, language, programTerms]);
+  }, [isAdmin, isAdminEditor, language, programTerms]);
 
   const saveOwnPrograms = useCallback(record => {
     const targetUserId = userId || stateRef.current?.userId;
     if (!targetUserId) return;
+    if (isAdminEditor) {
+      if (!adminPrograms || !canGrantProfilePrivileges(auth.currentUser?.uid)) return false;
+      const items = programsToRecord(record || {});
+      return writeProgramsToDb(targetUserId, items, Date.now(), { advertise: programsAdvertiseRef.current })
+        .then(() => { setAdminPrograms(items); return true; })
+        .catch(() => { toast.error(uiText('Не вдалося зберегти програми', language)); return false; });
+    }
     const list = listPrograms(record, { includeHidden: true });
     // Проміс каже редакторові, чи прийняла база запис («Збережено» чи «поки
     // лише в цьому браузері»).
@@ -2624,9 +2651,11 @@ export const MyProfile = ({ candidate = false } = {}) => {
         toast.error(uiText('Програми поки лише в цьому браузері — збережемо, коли база відповість', language), { id: 'programs-save-failed' });
         return false;
       });
-  }, [language, userId]);
+  }, [adminPrograms, isAdminEditor, language, userId]);
   const firstSectionKey = visibleSections[0]?.key || 'personal';
-  const navSections = useMemo(() => (candidateGuest ? [
+  const navSections = useMemo(() => (isAdminEditor
+    ? visibleSections.filter(section => !adminProfile.isDraft || section.custom !== 'programs')
+    : candidateGuest ? [
     // Вхід (Telegram, Google, пошта з паролем) — угорі, далі розділи анкети; фото й публікація
     // відкриваються після збереження (акаунта до нього немає).
     { key: 'auth', title: 'Вхід', fields: ['email', 'password', 'terms'], isVirtual: true },
@@ -2636,9 +2665,10 @@ export const MyProfile = ({ candidate = false } = {}) => {
     { key: 'photo', title: '📷 Фото', fields: ['photos'], isVirtual: true },
     ...visibleSections,
     { key: 'publish', title: 'Публікація', isVirtual: true },
-  ]), [candidateGuest, isProfileAccessConfirmed, visibleSections]);
+  ]), [adminProfile?.isDraft, candidateGuest, isAdminEditor, isProfileAccessConfirmed, visibleSections]);
 
   useEffect(() => {
+    if (isAdminEditor) return undefined;
     let isMounted = true;
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -2666,7 +2696,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       isMounted = false;
       unsubscribe();
     };
-  }, [loadAuthenticatedProfile, resetAuthenticatedProfileState, restoreLocalDraft]);
+  }, [isAdminEditor, loadAuthenticatedProfile, resetAuthenticatedProfileState, restoreLocalDraft]);
 
   // Фото, завантажені до кешування в браузері, дістають його тут — раз на
   // пристрій (`ensureOwnAvatarCacheControl`), коли анкета вже на екрані.
@@ -2676,11 +2706,12 @@ export const MyProfile = ({ candidate = false } = {}) => {
   }, [userId, profileLoading]);
 
   useEffect(() => {
+    if (isAdminEditor) return undefined;
     const unsubscribe = onAuthStateChanged(auth, async user => {
       setIsEmailVerified(Boolean(user?.emailVerified));
     });
     return () => unsubscribe();
-  }, []);
+  }, [isAdminEditor]);
 
   useEffect(() => {
     if (state.areTermsConfirmed && !hasAgreed) {
@@ -2783,7 +2814,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
 
   // «⋮» стоїть у рядку спільної навігації праворуч від «Мій профіль», а не
   // окремою кнопкою в шапці анкети; дії меню (очистити, видалити) — ці самі.
-  usePrimaryNavigationSlot({ renderMenu: dotsMenu });
+  usePrimaryNavigationSlot({ renderMenu: dotsMenu, enabled: !isAdminEditor });
 
   const fieldsMap = useMemo(() => new Map([...pickerFields, ...MY_PROFILE_EXTRA_FIELDS].map(field => [field.name, field])), []);
   // Програми заповнені, коли вони є в сховищі, а не в анкеті.
@@ -3356,10 +3387,11 @@ export const MyProfile = ({ candidate = false } = {}) => {
   // побажання — обʼєкти, а `makeUploadedInfo` зводить значення до історії
   // версій, яка для них нічого не означає.
   const saveRoleField = (name, value) => {
-    rememberPendingProfileEdit(userId || stateRef.current.userId, name, value, { direct: true });
+    if (!isAdminEditor) rememberPendingProfileEdit(userId || stateRef.current.userId, name, value, { direct: true });
     const nextState = { ...stateRef.current, [name]: value };
     stateRef.current = nextState;
     setState(nextState);
+    if (isAdminEditor) return adminProfile.onCommit(nextState, name);
     triggerAutosave(nextState, { directFields: [name] });
   };
 
@@ -3877,13 +3909,16 @@ export const MyProfile = ({ candidate = false } = {}) => {
     [name, ...Object.keys(extra)].forEach(key => editedFieldsRef.current.add(key));
     // Відповідь чіпом — така сама правка, як набране поле: без звʼязку вона
     // мусить пережити вкладку (`utils/myProfilePendingEdits`).
-    const pendingUid = userId || stateRef.current.userId;
-    Object.entries({ [name]: value, ...extra }).forEach(([key, nextValue]) => {
-      rememberPendingProfileEdit(pendingUid, key, nextValue, { searchId: isSearchIdIndexedField(key) });
-    });
+    if (!isAdminEditor) {
+      const pendingUid = userId || stateRef.current.userId;
+      Object.entries({ [name]: value, ...extra }).forEach(([key, nextValue]) => {
+        rememberPendingProfileEdit(pendingUid, key, nextValue, { searchId: isSearchIdIndexedField(key) });
+      });
+    }
     setMissing(prev => ({ ...prev, [name]: false }));
     stateRef.current = nextState;
     setState(nextState);
+    if (isAdminEditor) return adminProfile.onCommit(nextState, [name, ...Object.keys(extra)]);
     triggerAutosave(nextState);
   };
 
@@ -4547,6 +4582,108 @@ export const MyProfile = ({ candidate = false } = {}) => {
     </CandidateDialogBackdrop>
   ) : null;
 
+  const sectionNavigation = (
+      <SectionNavigation aria-label={uiText('Розділи анкети', language)}>
+        <Tabs ref={tabsRef} onScroll={updateSectionOverflow}>
+          {navSections.map(s => {
+            const info = s.key === 'photo'
+              ? { complete: Array.isArray(state.photos) && state.photos.length > 0 }
+              : sectionProgress[s.key] || {};
+            return <Tab
+              key={s.key}
+              ref={node => { tabRefs.current[s.key] = node; }}
+              $active={activeTab === s.key}
+              $complete={Boolean(info.complete)}
+              aria-current={activeTab === s.key ? 'location' : undefined}
+              aria-controls={sectionAnchorId(s.key)}
+              type="button"
+              onClick={event => scrollToSection(s.key, { focus: event.detail === 0 })}
+            >
+              {stripSectionEmoji(uiText(s.title, language))}
+              {info.complete ? <FaCheck size={11} aria-hidden="true" /> : null}
+            </Tab>;
+          })}
+        </Tabs>
+      </SectionNavigation>
+  );
+
+  const profileSections = candidateGuest && !candidateRole ? null : visibleSections.map(section => {
+      if (adminProfile?.isDraft && section.custom === 'programs') return null;
+      const SectionCard = !isProfileAccessConfirmed && section.key === firstSectionKey ? FirstContentCard : Card;
+      const anketaLabel = section.anketaRole
+        ? MY_PROFILE_ROLE_OPTIONS.find(option => option.value === section.anketaRole)?.label || section.anketaRole
+        : '';
+      return (
+      <React.Fragment key={section.key}>
+      {anketaLabel ? (
+        <AnketaDivider $hidden={hiddenRoles.includes(section.anketaRole)}>
+          <small>{uiText('Анкета', language)}</small>
+          <b>{uiText(anketaLabel, language)}</b>
+          {hiddenRoles.includes(section.anketaRole) ? <span>{uiText('сховано — у стрічці її не видно', language)}</span> : null}
+        </AnketaDivider>
+      ) : null}
+      <SectionCard id={sectionAnchorId(section.key)} ref={node => { sectionRefs.current[section.key] = node; }}>
+        <Header>
+          <SectionHeading tabIndex={-1} data-section-heading>{stripSectionEmoji(uiText(section.title, language))}</SectionHeading>
+          <div style={{ marginLeft: 'auto', fontSize: 12, color: sectionProgress[section.key]?.complete ? 'var(--km-success-text)' : 'var(--muted)', background: sectionProgress[section.key]?.complete ? 'var(--km-success-bg)' : 'var(--border)', padding: '2px 8px', borderRadius: 99 }}>
+            {/* Програми — це записи, а не поле: «1/1» при трьох програмах
+                казав лише, що поле «programs» не порожнє. Тут — скільки їх. */}
+            {section.custom === 'programs'
+              ? ownProgramsCount
+              : `${sectionProgress[section.key]?.filled || 0}/${sectionProgress[section.key]?.total || section.fields.length}`}
+          </div>
+        </Header>
+        <FieldGroup data-profile-field={section.custom === 'programs' ? 'programs' : undefined}>
+          {section.custom === 'programs' ? (
+            isAdminEditor && !adminPrograms ? (
+              <p role={adminProgramsError ? 'alert' : 'status'}>
+                {uiText(adminProgramsError ? 'Не вдалося завантажити програми' : 'Завантажуємо програми…', language)}
+              </p>
+            ) : <ProgramsEditor
+              programs={ownPrograms}
+              onSave={saveOwnPrograms}
+              language={language}
+              rates={programRates}
+              suggestions={programTermSuggestions}
+              profilePublished={state.publish === true || isLikedAudience}
+              profileSharedWithLiked={isLikedAudience}
+              onEditingChange={setEditingProgram}
+            />
+          ) : null}
+          {section.custom === 'parents' ? <ParentProfileFields state={state} onCommit={saveRoleField} language={language} showProgramLocation={showParentProgramLocation} /> : null}
+          {section.custom && section.extraFields?.length ? section.extraFields.map(renderField) : null}
+          {!section.custom && section.key === 'social' ? renderSocialFields(section) : null}
+          {!section.custom && section.key !== 'social' ? section.fields.map(renderField) : null}
+        </FieldGroup>
+      </SectionCard>
+      </React.Fragment>
+      );
+    });
+
+  if (adminProfile) {
+    return (
+      <Page
+        as="section"
+        ref={pageRef}
+        aria-label={uiText('Редагувати анкету', language)}
+        onFocus={keepFocusedControlVisible}
+        style={{ '--km-sticky-offset': `calc(var(--km-top-nav-h, 0px) + ${stickyHeight}px)` }}
+      >
+        <StickyProgress ref={stickyProgressRef}>{sectionNavigation}</StickyProgress>
+        <MyProfileCardPreview
+          previews={previewCards}
+          language={language}
+          rates={programRates}
+          displayCurrency={programDisplayCurrency}
+          onDisplayCurrencyChange={setProgramDisplayCurrency}
+          initiallyOpen
+          closedLabel="Переглянути анкету"
+        />
+        {profileSections}
+      </Page>
+    );
+  }
+
   // Липке редактора програм стає під липкою смугою прогресу, а та — під липким
   // рядком навігації телефона (`--km-top-nav-h`).
   // Поки анкета їде, сторінка змонтована, але невидима (`visibility`, а не
@@ -4627,28 +4764,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
       </PendingEditsNotice>
     ) : null}
 
-      <SectionNavigation aria-label={uiText('Розділи анкети', language)}>
-        <Tabs ref={tabsRef} onScroll={updateSectionOverflow}>
-          {navSections.map(s => {
-            const info = s.key === 'photo'
-              ? { complete: Array.isArray(state.photos) && state.photos.length > 0 }
-              : sectionProgress[s.key] || {};
-            return <Tab
-              key={s.key}
-              ref={node => { tabRefs.current[s.key] = node; }}
-              $active={activeTab === s.key}
-              $complete={Boolean(info.complete)}
-              aria-current={activeTab === s.key ? 'location' : undefined}
-              aria-controls={sectionAnchorId(s.key)}
-              type="button"
-              onClick={event => scrollToSection(s.key, { focus: event.detail === 0 })}
-            >
-              {stripSectionEmoji(uiText(s.title, language))}
-              {info.complete ? <FaCheck size={11} aria-hidden="true" /> : null}
-            </Tab>;
-          })}
-        </Tabs>
-      </SectionNavigation>
+      {sectionNavigation}
     </StickyProgress>
 
     {candidate ? null : guestAuthCard}
@@ -4712,53 +4828,7 @@ export const MyProfile = ({ candidate = false } = {}) => {
     </PhotoSection>}
 
 
-    {candidateGuest && !candidateRole ? null : visibleSections.map(section => {
-      const SectionCard = !isProfileAccessConfirmed && section.key === firstSectionKey ? FirstContentCard : Card;
-      const anketaLabel = section.anketaRole
-        ? MY_PROFILE_ROLE_OPTIONS.find(option => option.value === section.anketaRole)?.label || section.anketaRole
-        : '';
-      return (
-      <React.Fragment key={section.key}>
-      {anketaLabel ? (
-        <AnketaDivider $hidden={hiddenRoles.includes(section.anketaRole)}>
-          <small>{uiText('Анкета', language)}</small>
-          <b>{uiText(anketaLabel, language)}</b>
-          {hiddenRoles.includes(section.anketaRole) ? <span>{uiText('сховано — у стрічці її не видно', language)}</span> : null}
-        </AnketaDivider>
-      ) : null}
-      <SectionCard id={sectionAnchorId(section.key)} ref={node => { sectionRefs.current[section.key] = node; }}>
-        <Header>
-          <SectionHeading tabIndex={-1} data-section-heading>{stripSectionEmoji(uiText(section.title, language))}</SectionHeading>
-          <div style={{ marginLeft: 'auto', fontSize: 12, color: sectionProgress[section.key]?.complete ? 'var(--km-success-text)' : 'var(--muted)', background: sectionProgress[section.key]?.complete ? 'var(--km-success-bg)' : 'var(--border)', padding: '2px 8px', borderRadius: 99 }}>
-            {/* Програми — це записи, а не поле: «1/1» при трьох програмах
-                казав лише, що поле «programs» не порожнє. Тут — скільки їх. */}
-            {section.custom === 'programs'
-              ? ownProgramsCount
-              : `${sectionProgress[section.key]?.filled || 0}/${sectionProgress[section.key]?.total || section.fields.length}`}
-          </div>
-        </Header>
-        <FieldGroup data-profile-field={section.custom === 'programs' ? 'programs' : undefined}>
-          {section.custom === 'programs' ? (
-            <ProgramsEditor
-              programs={ownPrograms}
-              onSave={saveOwnPrograms}
-              language={language}
-              rates={programRates}
-              suggestions={programTermSuggestions}
-              profilePublished={state.publish === true || isLikedAudience}
-              profileSharedWithLiked={isLikedAudience}
-              onEditingChange={setEditingProgram}
-            />
-          ) : null}
-          {section.custom === 'parents' ? <ParentProfileFields state={state} onCommit={saveRoleField} language={language} showProgramLocation={showParentProgramLocation} /> : null}
-          {section.custom && section.extraFields?.length ? section.extraFields.map(renderField) : null}
-          {!section.custom && section.key === 'social' ? renderSocialFields(section) : null}
-          {!section.custom && section.key !== 'social' ? section.fields.map(renderField) : null}
-        </FieldGroup>
-      </SectionCard>
-      </React.Fragment>
-      );
-    })}
+    {profileSections}
 
 
 

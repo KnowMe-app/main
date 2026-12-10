@@ -185,6 +185,7 @@ import { AccountDeletionQueue } from './AddNewProfileAccountDeletions';
 import SearchBar, { detectSearchParams, getSearchCacheKeyForParams } from './SearchBar';
 import { Pagination } from './Pagination';
 import { ProfileForm, getFieldsToRender } from './ProfileForm';
+import { MyProfile } from './MyProfile';
 import {
   sanitizeTechnicalPayload,
 } from './formFields';
@@ -1455,6 +1456,8 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   // either, since it's only ever written from inside that same kind of
   // functional updater (see the setState wrapper below).
   const liveFieldsRef = useRef(state);
+  const [profileEditorUid, setProfileEditorUid] = useState('');
+  useEffect(() => setProfileEditorUid(''), [state.userId]);
   // Accumulated, not-yet-confirmed deleted field names for the currently
   // open profile - lets a queued write reinforce an earlier, still-in-flight
   // deletion even if this call's own delCondition is a different field.
@@ -1776,6 +1779,11 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       }
     }
 
+    const fieldPatch = Array.isArray(overwrite) ? {
+      ...Object.fromEntries(overwrite.filter(field => hasOwn(syncedState, field)).map(field => [field, syncedState[field]])),
+      lastAction: syncedState.lastAction,
+    } : null;
+    const nextIndexState = fieldPatch ? { ...existingData, ...fieldPatch } : syncedState;
     if (syncedState?.userId) {
       try {
         // The index root follows the id format; writing a profile into both roots
@@ -1787,14 +1795,20 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         // назавжди. Для анкети акаунта (довгий id) це був єдиний шанс:
         // `updateDataInRealtimeDB` індексу не чіпає.
         await Promise.all([
-          syncUserSearchIdIndex(syncedState.userId, existingData || {}, syncedState, deletedKeys),
-          syncUserSearchKeyIndex(syncedState.userId, existingData || {}, syncedState),
+          syncUserSearchIdIndex(syncedState.userId, existingData || {}, nextIndexState, deletedKeys),
+          syncUserSearchKeyIndex(syncedState.userId, existingData || {}, nextIndexState),
         ]);
       } catch (indexError) {
         const details = indexError?.message || String(indexError);
         console.error('Submit: search index sync failed, continuing with save', indexError);
         toast.error(`Індексація не виконана (${details}), продовжуємо збереження`);
       }
+    }
+
+    if (fieldPatch) {
+      const write = syncedState.userId.length > 20 ? updateDataInRealtimeDB : updateProfileNodesInRTDB;
+      await write(syncedState.userId, fieldPatch, 'update');
+      return;
     }
 
     console.log('[SAVE] userId:', syncedState.userId);
@@ -2045,12 +2059,15 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       localCardState.photo = updatedState.photo;
     }
 
-    if (formattedLastDelivery) {
-      syncedState.lastDelivery = formattedLastDelivery;
-      localCardState.lastDelivery = formattedLastDelivery;
-    } else {
-      delete syncedState.lastDelivery;
-      delete localCardState.lastDelivery;
+    // The profile editor already normalizes the date and preserves partial dates.
+    if (!Array.isArray(overwrite)) {
+      if (formattedLastDelivery) {
+        syncedState.lastDelivery = formattedLastDelivery;
+        localCardState.lastDelivery = formattedLastDelivery;
+      } else {
+        delete syncedState.lastDelivery;
+        delete localCardState.lastDelivery;
+      }
     }
 
     registerHistorySnapshot(syncedState);
@@ -6094,7 +6111,29 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 на пристрої й надішлються, щойно звʼязок повернеться.
               </PendingSavesNote>
             )}
-            <ProfileForm
+            {canGrantProfilePrivileges(auth.currentUser?.uid) ? (
+              <MoreActionsCommandButton
+                type="button"
+                aria-pressed={profileEditorUid === state.userId}
+                onClick={() => setProfileEditorUid(uid => uid === state.userId ? '' : state.userId)}
+              >
+                Вигляд анкети
+              </MoreActionsCommandButton>
+            ) : null}
+            {profileEditorUid === state.userId && canGrantProfilePrivileges(auth.currentUser?.uid) ? (
+              <MyProfile
+                key={state.userId}
+                adminProfile={{
+                  state,
+                  setState,
+                  isDraft: isDraftProfileRecord(state),
+                  onCommit: (nextState, fields) => {
+                    if (nextState.userId !== liveFieldsRef.current?.userId || !canGrantProfilePrivileges(auth.currentUser?.uid)) return;
+                    return handleSubmit(nextState, Array.isArray(fields) ? fields : [fields]);
+                  },
+                }}
+              />
+            ) : <ProfileForm
               state={state}
               setState={setState}
               handleBlur={handleBlur}
@@ -6105,7 +6144,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               isAdmin={isAdmin}
               extendedMode={extendedMode}
               onOverlayEntriesChange={setTopBlockOverlay}
-            />
+            />}
           </>
         ) : (
           <div>

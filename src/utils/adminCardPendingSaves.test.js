@@ -47,4 +47,13 @@ describe('adminCardPendingSaves', () => {
     });
     expect(applyPendingCardSave(UID, { userId: 'c2', name: 'Інша' })).toEqual({ userId: 'c2', name: 'Інша' });
   });
+
+  it('повторно надсилає лише змінені поля анкети', () => {
+    const merged = mergePendingCardSaveParams(
+      { syncedState: { userId: 'c1', name: 'Аня' }, overwrite: ['name'] },
+      { syncedState: { userId: 'c1', name: 'Анна', city: 'Київ' }, overwrite: ['name', 'city'] },
+    );
+    expect(merged.overwrite).toEqual(['name', 'city']);
+    expect(merged.syncedState.name).toBe('Анна');
+  });
 });

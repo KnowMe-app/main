@@ -119,7 +119,9 @@ export const mergePendingCardSaveParams = (prev, next) => {
     removedIndexValues: mergeRemovedIndexValues(prev.removedIndexValues, next.removedIndexValues),
     // Різні поля «переписати» — переписується вся картка: стан у формі
     // повний, а одне поле з двох інакше злилось би з базою як нова версія.
-    overwrite: prev.overwrite === next.overwrite ? next.overwrite : 'overwrite',
+    overwrite: Array.isArray(prev.overwrite) && Array.isArray(next.overwrite)
+      ? unique([...prev.overwrite, ...next.overwrite])
+      : prev.overwrite === next.overwrite ? next.overwrite : 'overwrite',
     hasNewState: Boolean(prev.hasNewState || next.hasNewState),
   };
 };

@@ -10,7 +10,7 @@ describe('«Мій профіль» як посилання для кандид�
   const confirmBody = source.slice(source.indexOf('const handleAuthConfirm = async () => {'), source.indexOf('const saveState = ('));
 
   it('вмикається пропом, лише для гостя й лише українською', () => {
-    expect(source).toContain('export const MyProfile = ({ candidate = false } = {}) => {');
+    expect(source).toContain('export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {');
     expect(source).toContain('const candidateGuest = candidate && !isProfileAccessConfirmed;');
     expect(source).toContain("const language = candidate ? 'uk' : appLanguage;");
   });
@@ -20,7 +20,7 @@ describe('«Мій профіль» як посилання для кандид�
   it('ставить реєстрацію й анкету на одну сторінку з кнопкою внизу', () => {
     expect(source).toContain('{candidateGuest ? <>{candidateRoleCard}{guestAuthCard}{candidateExistingDialog}</> : <RoleCard');
     expect(source).toContain('{CANDIDATE_ANKETA_ROLES.map(role => (');
-    expect(source).toContain('{candidateGuest && !candidateRole ? null : visibleSections.map(section => {');
+    expect(source).toContain('const profileSections = candidateGuest && !candidateRole ? null : visibleSections.map(section => {');
     expect(source).toContain('{candidateGuest ? null : <PhotoSection');
     expect(source).toContain("{candidateGuest ? (candidateRole ? candidateSaveCard : null) : <SubmitWrap id={sectionAnchorId('publish')}");
   });

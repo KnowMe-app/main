@@ -97,9 +97,9 @@ export const usePrimaryNavigationMenuSubscription = () => (
  * Перереєстрація стається лише тоді, коли міняється видиме — є стрілка чи
  * немає, є меню чи немає, який підпис.
  */
-export const usePrimaryNavigationSlot = ({ onBack, renderMenu, workspaceLabel } = {}) => {
+export const usePrimaryNavigationSlot = ({ onBack, renderMenu, workspaceLabel, enabled = true } = {}) => {
   const context = useContext(PrimaryNavigationSlotContext);
-  const setSlot = context?.setSlot;
+  const setSlot = enabled ? context?.setSlot : null;
   const latestRef = useRef({ onBack, renderMenu });
   latestRef.current = { onBack, renderMenu };
   const hasBack = typeof onBack === 'function';
@@ -121,7 +121,7 @@ export const usePrimaryNavigationSlot = ({ onBack, renderMenu, workspaceLabel } 
 
   // Без залежностей навмисно: після кожного коміту сторінки ref уже свіжий, і
   // відкрите меню перечитує його (`usePrimaryNavigationMenuSubscription`).
-  const notifyMenu = context?.notifyMenu;
+  const notifyMenu = enabled ? context?.notifyMenu : null;
   useEffect(() => {
     notifyMenu?.();
   });
