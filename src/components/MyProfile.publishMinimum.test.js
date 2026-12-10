@@ -19,7 +19,19 @@ describe('мінімум для публікації особистої анке
     ['name', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood', 'maritalStatus']
       .forEach(field => expect(block).toContain(`'${field}'`));
     ['noseShape', 'hobbies', 'profession'].forEach(field => expect(block).not.toContain(`'${field}'`));
-    expect(source).toContain(': personRole ? PERSON_OPTIONAL_PROFILE_FIELDS : OPTIONAL_PROFILE_FIELDS;');
+    expect(source).toContain(': personRole ? PERSON_OPTIONAL_PROFILE_FIELDS');
+  });
+
+  // Агенцію чи клініку тримають лише телефон і програми.
+  it('не вимагає від організації назви, контакту, пошти, країни, міста й опису', () => {
+    const block = source.slice(
+      source.indexOf('const ORGANISATION_ONLY_OPTIONAL_FIELDS = new Set(['),
+      source.indexOf('const ORGANISATION_ONLY_OPTIONAL_FIELDS = new Set([') + 200,
+    );
+    ['name', 'agencyName', 'surname', 'email', 'country', 'city', 'moreInfo_main']
+      .forEach(field => expect(block).toContain(`'${field}'`));
+    expect(block).not.toContain("'phone'");
+    expect(source).toContain('? ORGANISATION_ONLY_OPTIONAL_FIELDS');
   });
 
   it('називає всі порожні поля, а не перше', () => {
