@@ -28,7 +28,8 @@
  * report — таблиця з логу раннера після запису.
  * phone — лише читання, права інспектора: сторонній контакт (клініка,
  *   агенція, куратор, номер з оголошення) у searchId за всіма написаннями
- *   номера (як у чаті, лише цифри, з «+», без «38», з «0») або назви; друкує
+ *   номера (українські варіанти — лише для українського) або назви (name,
+ *   telegram, з «УК СМ» і без), лише збіги в цих полях; друкує
  *   лише id карток/чернеток і поле збігу. Одна → пропозиція на неї, жодної →
  *   окрема чернетка.
  *
@@ -499,16 +500,22 @@ const runNotes = ({ out, ids, width }) => {
   console.log(notesBlocks(fs.readFileSync(path.join(out, 'notes.txt'), 'utf8'), list, Number(width) || 200));
 };
 
-// Усі написання стороннього номера, якими його могли зберегти чи шукати:
-// як у чаті, лише цифри, міжнародний з «+» і без, національний з «0».
+// Усі написання стороннього номера, якими його могли зберегти чи шукати.
+// Українські варіанти (380…, +380…, 0…) — лише для українського номера:
+// іноземний з них не синтезується, інакше чужий номер «знайшов» би
+// українську картку з тими ж дев'ятьма цифрами.
 const phoneSearchVariants = raw => {
   const value = String(raw ?? '').trim();
   const digits = value.replace(/\D/g, '');
   if (digits.length < 9) return value ? [value] : [];
-  const national = digits.startsWith('380') ? `0${digits.slice(3)}` : (digits.startsWith('0') ? digits : `0${digits.slice(-9)}`);
-  const international = `38${national}`;
-  return [...new Set([value, digits, international, `+${international}`, national])];
+  const ukrainian = digits.startsWith('380') ? digits.slice(3)
+    : (digits.length === 10 && digits.startsWith('0') ? digits.slice(1) : (digits.length === 9 ? digits : ''));
+  if (ukrainian.length !== 9) return [...new Set([value, digits, `+${digits}`])];
+  return [...new Set([value, digits, `380${ukrainian}`, `+380${ukrainian}`, `0${ukrainian}`])];
 };
+
+// Назва — у полях, що є в індексі searchId (agencyName там немає).
+const CONTACT_NAME_FIELDS = ['name', 'telegram'];
 
 const runPhone = async values => {
   if (!values.length) throw new Error('Usage: phone <номер або назва> […]');
@@ -519,21 +526,23 @@ const runPhone = async values => {
   const rows = [];
   for (const raw of values) {
     const isPhone = searchKeys.looksLikePhoneSearchInput(raw);
-    const spellings = isPhone ? phoneSearchVariants(raw) : [String(raw).trim()];
-    const fields = isPhone ? ['phone'] : ['name', 'agencyName', 'telegram'];
+    const name = String(raw).trim();
+    const spellings = isPhone ? phoneSearchVariants(raw)
+      : [...new Set([name, name.replace(/^УК СМ\s+/i, ''), `УК СМ ${name.replace(/^УК СМ\s+/i, '')}`])];
+    const fields = isPhone ? ['phone'] : CONTACT_NAME_FIELDS;
+    // Ключі — лише через buildSearchIdValueKey: він нормалізує й кодує
+    // значення так само, як запис індексу (крапка в назві не ламає шлях).
     const keys = new Set();
-    spellings.forEach(spelling => {
-      fields.forEach(field => { const key = searchKeys.buildSearchIdValueKey(field, spelling); if (key) keys.add(key); });
-      searchKeys.buildSearchIdCandidateKeys(
-        searchKeys.normalizeExactSearchIdInput(spelling, [], isPhone ? 'phone' : ''), spelling,
-        { includeAdaptedPhoneVariant: true, includeUkSmVariant: !isPhone },
-      ).forEach(key => keys.add(key));
-    });
+    spellings.forEach(spelling => fields.forEach(field => {
+      const key = searchKeys.buildSearchIdValueKey(field, spelling);
+      if (key) keys.add(key);
+    }));
     const found = {};
     for (const key of keys) {
       // eslint-disable-next-line no-await-in-loop
       const entry = await read(`searchId/${key}`);
-      (entry ? searchKeys.readSearchIdEntryMatches(entry) : [])
+      // Ключ спільний для всіх полів: беремо лише збіги в полях контакту.
+      (entry ? searchKeys.readSearchIdEntryMatches(entry, fields) : [])
         .forEach(({ id, field }) => { found[id] = [...new Set([...(found[id] || []), field || '?'])]; });
     }
     const ids = Object.keys(found);

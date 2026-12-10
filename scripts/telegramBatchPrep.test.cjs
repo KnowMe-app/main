@@ -226,6 +226,7 @@ test('phoneSearchVariants: every spelling of a third-party number', () => {
     ['+380 (93) 000 00 00', '380930000000', '+380930000000', '0930000000']);
   assert.deepEqual(phoneSearchVariants('093-000-00-00'), ['093-000-00-00', '0930000000', '380930000000', '+380930000000']);
   assert.deepEqual(phoneSearchVariants('930000000'), ['930000000', '380930000000', '+380930000000', '0930000000']);
+  assert.deepEqual(phoneSearchVariants('+48 93 000 00 00'), ['+48 93 000 00 00', '48930000000', '+48930000000']);
   assert.deepEqual(phoneSearchVariants('Агенція'), ['Агенція']);
   assert.deepEqual(phoneSearchVariants(''), []);
 });

@@ -382,9 +382,12 @@ repository (personal data).
 - `report`: one table from the runner's log (card, action, fields, errors).
 - `phone <number or name> […]` (read-only, inspector's rules, like `match`):
   a third-party contact in searchId under every spelling of the number (as
-  written, digits only, `380…`, `+380…`, `0…`, plus the app's own search
-  variants) or of a name (`name`, `agencyName`, `telegram`). Prints only
-  card/draft ids with the matched field and the action: one → proposal,
+  written, digits only; `380…`, `+380…`, `0…` only for a Ukrainian number,
+  a foreign one stays as written / `+digits`) or of a name (`name`,
+  `telegram`, with and without `УК СМ`; `agencyName` is not indexed, so an
+  organisation known only by it is not found — search its phone). Only
+  matches in those fields count (a `searchId` key is shared by all fields).
+  Prints only card/draft ids with the matched field and the action: one → proposal,
   none → new draft, several → «перевірити». No custom database scripts for
   this.
 - Every participant of a batch (a sender or one who only joined) ends up
