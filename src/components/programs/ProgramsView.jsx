@@ -1077,11 +1077,17 @@ export const ProgramCard = ({
             </div>
           ) : null}
 
-          {coverage.all.length ? (
-            <>
-              <SubTitle>{uiText('Додатково покривається', language)}</SubTitle>
-              <CoverList aria-label={uiText('Додатково покривається', language)}>
-                {[...coverage.expenses, ...coverage.support, ...coverage.custom].map(item => {
+          {/* Витрати й гарантії — два питання («що мені оплатять» і «чи я
+              захищена»), тож і два підзаголовки. Своє агенції (подарунок,
+              аванс) — до витрат: це те, що вона дає. */}
+          {[
+            { key: 'expenses', title: 'Додатково покривається', items: [...coverage.expenses, ...coverage.custom] },
+            { key: 'support', title: 'Гарантії й супровід', items: coverage.support },
+          ].filter(group => group.items.length).map(group => (
+            <React.Fragment key={group.key}>
+              <SubTitle>{uiText(group.title, language)}</SubTitle>
+              <CoverList aria-label={uiText(group.title, language)} data-testid={`program-coverage-${group.key}`}>
+                {group.items.map(item => {
                   const Icon = item.custom ? FaGift : COVERAGE_ICONS[item.key] || FaShieldAlt;
                   const detail = item.custom ? '' : coverageDetailText(item, language, currency, rates);
                   return (
@@ -1095,8 +1101,8 @@ export const ProgramCard = ({
                   );
                 })}
               </CoverList>
-            </>
-          ) : null}
+            </React.Fragment>
+          ))}
         </Section>
       ) : null}
 

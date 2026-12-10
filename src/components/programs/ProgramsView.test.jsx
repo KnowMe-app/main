@@ -781,3 +781,27 @@ describe('перерва після пологів у картці агенці�
     expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · не вказано в анкеті: дата останніх пологів');
   });
 });
+
+describe('покриття в картці програми', () => {
+  it('витрати й гарантії — двома підзаголовками', () => {
+    const program = {
+      id: 'c1',
+      type: 'sm',
+      payments: { final: { amount: 20000, currency: 'USD' } },
+      coverage: ['travel', 'notary', 'support'],
+      coverageDetails: { notary: { note: 'ризики прописані' } },
+      customCoverage: ['Подарунок на 28-му тижні'],
+    };
+    render(<ProgramCard program={program} rates={rates} displayCurrency="USD" language="uk" />);
+    const expenses = screen.getByTestId('program-coverage-expenses');
+    expect(expenses).toHaveTextContent('Проїзд');
+    expect(expenses).toHaveTextContent('Подарунок на 28-му тижні');
+    expect(expenses).not.toHaveTextContent('Нотаріальний');
+    const support = screen.getByTestId('program-coverage-support');
+    expect(support).toHaveTextContent('Нотаріальний договір');
+    expect(support).toHaveTextContent('ризики прописані');
+    expect(support).toHaveTextContent('Супровід');
+    expect(support).not.toHaveTextContent('24/7');
+    expect(screen.getByText('Гарантії й супровід')).toBeInTheDocument();
+  });
+});

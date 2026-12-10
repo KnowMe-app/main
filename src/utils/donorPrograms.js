@@ -202,7 +202,9 @@ export const PROGRAM_COVERAGE_OPTIONS = Object.freeze([
   { key: 'insurance', label: 'Страховка' },
   { key: 'legal', label: 'Юридичний супровід' },
   { key: 'notary', label: 'Нотаріальний договір' },
-  { key: 'support', label: 'Супровід 24/7' },
+  // Без «24/7»: назва пункту обіцяла цілодобовий супровід кожній агенції,
+  // яка відмітила просто «супровід». Цілодобовість — примітка агенції.
+  { key: 'support', label: 'Супровід' },
   { key: 'family', label: 'Переїзд із сімʼєю' },
 ]);
 
@@ -718,8 +720,11 @@ const normalizeCoverageDetails = (raw, coverage) => {
   Object.entries(raw).forEach(([key, value]) => {
     if (!allowed.has(key) || !value || typeof value !== 'object') return;
     const item = {};
-    if (COVERAGE_MODE_KEYS.has(value.mode)) item.mode = value.mode;
-    const limit = normalizeProgramMoney(value.limit);
+    // Гарантія — не витрата: «як покриваєте» й «межа на день» для
+    // нотаріального договору чи супроводу нічого не кажуть, лишається примітка.
+    const guarantee = PROGRAM_SUPPORT_COVERAGE.includes(key);
+    if (!guarantee && COVERAGE_MODE_KEYS.has(value.mode)) item.mode = value.mode;
+    const limit = guarantee ? null : normalizeProgramMoney(value.limit);
     if (limit) {
       item.limit = limit;
       if (COVERAGE_PER_KEYS.has(value.per) && value.per !== 'total') item.per = value.per;
