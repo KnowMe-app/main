@@ -995,11 +995,11 @@ export const ProgramCard = ({
   const relocation = program.relocation || null;
   const toggleBonus = controlled ? onToggleBonus : toggleOwnBonus;
   const state = programFitState(result);
-  const verdictText = state === 'later' ? describeProgramLater(result.later, language, { full: true }) : uiText({
+  const verdictText = state === 'later' ? describeProgramLater(result.later, language, { full: true }) : [uiText({
     match: 'Вам підходить',
     uncertain: 'Може підходити — уточніть в агенції або доповніть анкету',
     mismatch: 'Не підходить за вимогами',
-  }[state] || '', language);
+  }[state] || '', language), state === 'uncertain' && result?.later ? describeProgramLater(result.later, language, { full: true }) : ''].filter(Boolean).join('. ');
   const familyLabel = PROGRAM_FAMILY_OPTIONS.find(option => option.key === relocation?.family && option.key)?.label || '';
   const plus = money => plainMoney(money, currency, rates).replace(/^(≈ )?/, (match, approx) => `${approx || ''}+`);
   const lineMoney = item => (item.monthsEstimated ? { ...item.subtotal, approximate: true } : item.subtotal);
@@ -1436,11 +1436,14 @@ export const describeProgramFit = (result, requirements, facts, language) => {
     }).filter(Boolean);
     return `✕ ${failed.length ? failed.join(' · ') : uiText('Не підходить', language)}`;
   }
-  if (result.later) return `◷ ${describeProgramLater(result.later, language)}`;
   if (result.uncertain) {
     const unknown = describeUnknownRequirements(result.checks, language);
-    return `? ${uiText('Може підходити', language)}${unknown.length ? ` · ${uiText('не вказано в анкеті', language)}: ${unknown.join(', ')}` : ''}`;
+    // Перерва після пологів не ховає того, чого анкета не каже: вік може
+    // бути вже поза межею, тож «підійде» без нього обіцяло б зайве.
+    const later = result.later ? ` · ${describeProgramLater(result.later, language)}` : '';
+    return `? ${uiText('Може підходити', language)}${unknown.length ? ` · ${uiText('не вказано в анкеті', language)}: ${unknown.join(', ')}` : ''}${later}`;
   }
+  if (result.later) return `◷ ${describeProgramLater(result.later, language)}`;
   return result.checks.length
     ? `✓ ${uiText('Підходите за всіма вимогами', language)}`
     : `✓ ${uiText('Підходить', language)}`;
@@ -1507,8 +1510,8 @@ const FitLine = styled.p`
 function programFitState(result) {
   if (!result) return '';
   if (!result.matches) return 'mismatch';
-  if (result.later) return 'later';
-  return result.uncertain ? 'uncertain' : 'match';
+  if (result.uncertain) return 'uncertain';
+  return result.later ? 'later' : 'match';
 }
 
 

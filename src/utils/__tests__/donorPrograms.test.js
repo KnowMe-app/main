@@ -722,6 +722,20 @@ describe('перерва після пологів', () => {
     expect(unclear.checks).toContainEqual({ key: 'recovery', ok: null, missing: 'csection' });
   });
 
+  it('програма з самою лише перервою — не чернетка, її видно', () => {
+    const only = normalizeProgram({ id: 'z', type: 'sm', requirements: { afterBirthMonths: 6 } });
+    expect(isProgramPresentable(only)).toBe(true);
+  });
+
+  it('ще рано, а віку немає — це «може підходити», а не «підійде пізніше»', () => {
+    const withAge = normalizeProgram({ id: 'a', type: 'sm', requirements: { ageTo: 33, afterBirthMonths: 9 }, payments: { final: { amount: 1, currency: 'USD' } } });
+    const lastMonth = new Date();
+    lastMonth.setMonth(lastMonth.getMonth() - 1);
+    const lastDelivery = `${lastMonth.getFullYear()}-${String(lastMonth.getMonth() + 1).padStart(2, '0')}`;
+    const summary = summarizeCardPrograms({ programs: { a: withAge } }, { viewerType: 'sm', facts: { csections: 0, births: 1, lastDelivery } });
+    expect(summary).toMatchObject({ matched: 0, later: 0, uncertain: 1 });
+  });
+
   it('перерва лише після КР не стосується кандидатки без КР', () => {
     const onlyCsection = normalizeProgram({ id: 'y', type: 'sm', requirements: { afterCsectionMonths: 24 } });
     expect(evaluateProgram(onlyCsection, { csections: 0, births: 1, lastDelivery: '2026-11-01' }, { now }).later).toBeNull();

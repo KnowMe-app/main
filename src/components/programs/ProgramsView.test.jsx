@@ -3,6 +3,8 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ProgramCard, ProgramsSummary, describeProgramOffer, describeProgramsUpdatedAt } from './ProgramsView';
 import { CardRoleBlock, isCounterpartyCard } from './CardRoleBlock';
+import { ProgramCandidateNote } from './ProgramCandidateFilter';
+import { buildProgramFilter } from '../../utils/programCandidateFilter';
 import {
   loadOwnPrograms,
   peekOwnPrograms,
@@ -757,6 +759,20 @@ describe('перерва після пологів у картці агенці�
     openDetails(row);
     expect(screen.getByTestId('program-details-verdict')).toHaveTextContent('Підійде через 6 міс. (травень 2027): після КР має минути 24 міс.');
     expect(row).toHaveTextContent('після пологів від 9 міс., після КР від 24 міс.');
+  });
+
+  it('ще рано, а віку в анкеті немає — просить вік і каже про перерву', () => {
+    const facts = { births: 1, csections: 1, lastDelivery: '15.05.2025' };
+    render(<CardRoleBlock card={{ userId: 'AG1', role: 'ag', programs: { 'sm-kyiv': kyiv } }} programsContext={{ viewerType: 'sm', facts, rates, displayCurrency: 'USD', onDisplayCurrencyChange: jest.fn() }} language="uk" />);
+    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · не вказано в анкеті: вік · Підійде через 6 міс. (травень 2027) · після КР');
+    expect(screen.getByTestId('programs-summary')).toHaveTextContent('ще 1 може підходити');
+    expect(screen.getByTestId('programs-summary')).not.toHaveTextContent('підійде пізніше');
+  });
+
+  it('агенції в стрічці кандидаток: не «✓ підходить», а коли підійде', () => {
+    const filter = buildProgramFilter(kyiv, 'Київ');
+    render(<ProgramCandidateNote card={{ userId: 'SM1', role: 'sm', birth: '01.01.1995', ownKids: '1', csection: '1', lastDelivery: '15.05.2025' }} filter={filter} language="uk" />);
+    expect(screen.getByTestId('program-candidate-note')).toHaveTextContent('◷ Підійде через 6 міс. (травень 2027) · після КР');
   });
 
   it('без дати пологів просить її в анкеті', () => {

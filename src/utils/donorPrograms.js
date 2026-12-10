@@ -744,7 +744,7 @@ export const isProgramPresentable = program => {
   if (!program) return false;
   const payments = program.payments || {};
   const req = program.requirements || {};
-  const hasRequirement = ['ageFrom', 'ageTo', 'bmiMax', 'heightFrom', 'maxBirths', 'amhFrom', 'bloodGroups', 'regionsExcluded', ...PROGRAM_WISH_FIELDS].some(key => req[key] !== undefined && req[key] !== null && req[key] !== '')
+  const hasRequirement = ['ageFrom', 'ageTo', 'bmiMax', 'heightFrom', 'maxBirths', 'amhFrom', 'afterBirthMonths', 'afterCsectionMonths', 'bloodGroups', 'regionsExcluded', ...PROGRAM_WISH_FIELDS].some(key => req[key] !== undefined && req[key] !== null && req[key] !== '')
     || ['rh', 'marital', 'ownKids', 'csectionMax'].some(key => req[key] && req[key] !== 'any');
   return Object.keys(payments).length > 0
     || Boolean(program.otherPayments?.length)
@@ -996,8 +996,10 @@ export const summarizeCardPrograms = (card, { viewerType = '', facts = null } = 
   // поруч писав «? Може підходити»: два сигнали, що суперечили один одному.
   const matched = evaluated.filter(item => item.result?.matches && !item.result?.uncertain && !item.result?.later).length;
   // Програма, якій ще рано через недавні пологи, — окремо: «підійде пізніше».
-  const later = evaluated.filter(item => item.result?.later).length;
-  const uncertain = evaluated.filter(item => item.result?.uncertain && !item.result?.later).length;
+  // Якщо ж анкета ще й чогось не каже, це «може підходити»: інакше вийшло б,
+  // що програма підійде сама, хоч вік, може, уже поза межею.
+  const later = evaluated.filter(item => item.result?.later && !item.result?.uncertain).length;
+  const uncertain = evaluated.filter(item => item.result?.uncertain).length;
   // Діапазон рядка — гарантовано за програму, а не сама фінальна виплата:
   // картка програми показує саме цю суму першою, і число в рядку мусить
   // бути тим самим числом, а не третім.
