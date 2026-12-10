@@ -464,7 +464,6 @@ const BY_UK = {
   'перенос, тижні вагітності, щомісячні': 'terugplaatsing, zwangerschapsweken, maandelijks',
   'Загальна винагорода вже містить ці виплати — у картці вони стоять розбивкою і до суми не додаються.': 'De totale vergoeding bevat deze betalingen al — de kaart toont ze als uitsplitsing en telt ze niet op.',
   'Виплати, які отримує кожна учасниця, з умовою й терміном. Разом застосунок порахує сам — коли графік повний.': 'Betalingen die elke deelnemer krijgt, met voorwaarde en moment. Het totaal wordt automatisch berekend als het schema compleet is.',
-  'Вкажіть, скільки місяців щомісячна виплата, — інакше разом у картці не показується (≈ {amount} за 9 міс).': 'Geef aan hoeveel maanden de maandelijkse betaling duurt — anders wordt geen totaal getoond (≈ {amount} voor 9 maanden).',
   'Порожнє — «не вказано». «Без обмежень», «бажано» й «індивідуально» — рівень під вимогою; за строгими вимогами кандидатка одразу бачить, чи програма їй підходить.': 'Leeg betekent niet opgegeven. „Geen beperking”, „liefst” en „individueel” zijn niveaus van elke eis; strikte eisen laten de kandidaat meteen zien of het programma past.',
   'Вік і тіло': 'Leeftijd en lichaam',
   'Здоровʼя': 'Gezondheid',

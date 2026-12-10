@@ -464,7 +464,6 @@ const BY_UK = {
   'перенос, тижні вагітності, щомісячні': 'transferencia, semanas de embarazo, mensual',
   'Загальна винагорода вже містить ці виплати — у картці вони стоять розбивкою і до суми не додаються.': 'La compensación total ya incluye estos pagos: la tarjeta los muestra como desglose y no los suma.',
   'Виплати, які отримує кожна учасниця, з умовою й терміном. Разом застосунок порахує сам — коли графік повний.': 'Pagos que recibe cada participante, con condición y plazo. El total se calcula automáticamente cuando el calendario está completo.',
-  'Вкажіть, скільки місяців щомісячна виплата, — інакше разом у картці не показується (≈ {amount} за 9 міс).': 'Indique cuántos meses dura el pago mensual; si no, no se muestra el total (≈ {amount} por 9 meses).',
   'Порожнє — «не вказано». «Без обмежень», «бажано» й «індивідуально» — рівень під вимогою; за строгими вимогами кандидатка одразу бачить, чи програма їй підходить.': 'Vacío significa sin indicar. «Sin restricción», «preferible» e «individualmente» son niveles de cada requisito; los requisitos estrictos dicen a la candidata enseguida si el programa le encaja.',
   'Вік і тіло': 'Edad y cuerpo',
   'Здоровʼя': 'Salud',
