@@ -67,17 +67,35 @@ it.each([
   renderForm({ handleSubmit });
   const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
   const program = { id: 'test-sm', type: 'sm', location: 'Україна', requirements: { csectionMax: 'individual' } };
-  importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false });
+  const publication = { publish: true, publishAudience: null, hiddenRoles: 'sm' };
+  importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false, publication });
   fireEvent.change(input, { target: { value: JSON.stringify(wrap(program), null, 2) } });
   expect(screen.queryByTestId('programs-summary')).toBeNull();
   fireEvent.blur(input);
   await waitFor(() => expect(input.value).toBe(''));
   expect(importAgencyProgram).toHaveBeenCalledWith('AC00042', program);
-  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Програму збережено.'));
-  expect(handleSubmit).not.toHaveBeenCalled();
+  // Публікуються лише програми: анкета агенції, інші ролі сховані.
+  expect(handleSubmit).toHaveBeenCalledWith(
+    expect.objectContaining({ userId: 'AC00042', ...publication }),
+    ['publish', 'publishAudience', 'hiddenRoles'],
+  );
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('лише анкета агенції'));
   expect(screen.getByTestId('program-requirements').textContent).toContain('Можна з КР');
   fireEvent.click(screen.getByTestId('program-head'));
   expect(screen.getByTestId('program-head').getAttribute('aria-expanded')).toBe('true');
+});
+
+it('не публікує агенцію, відкриту лише вподобаним', async () => {
+  const handleSubmit = jest.fn();
+  renderForm({ handleSubmit });
+  const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
+  const program = { id: 'test-sm', type: 'sm', location: 'Україна' };
+  importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false, publication: { blocked: 'liked' } });
+  fireEvent.change(input, { target: { value: JSON.stringify(program) } });
+  fireEvent.blur(input);
+  await waitFor(() => expect(input.value).toBe(''));
+  expect(handleSubmit).not.toHaveBeenCalled();
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('лише вподобаним'));
 });
 
 it('залишає пошкоджений JSON у полі для виправлення', () => {

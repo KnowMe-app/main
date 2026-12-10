@@ -1,4 +1,4 @@
-import { normalizeProfileRole } from './profileRole';
+import { normalizeProfileRole, splitProfileRoleValue } from './profileRole';
 
 /**
  * У стандартній деці донорка бачить усі картки, крім карток донорок.
@@ -16,12 +16,8 @@ const PEER_HIDDEN_VIEWER_ROLE = 'ed';
  */
 const COUNTERPARTY_ROLES = new Set(['ag', 'ip', 'cl', 'pp']);
 
-const roleValues = value => {
-  if (Array.isArray(value)) return value.flatMap(roleValues);
-  if (value && typeof value === 'object') return Object.values(value).flatMap(roleValues);
-  const text = String(value ?? '').trim();
-  return text ? [text] : [];
-};
+// Рядок «sm, ag» — дві ролі, як і масив (`splitProfileRoleValue`).
+const roleValues = splitProfileRoleValue;
 
 /** Ролі картки — нормалізовані й без порожніх. Порядок збережено. */
 export const listProfileRoles = user => [

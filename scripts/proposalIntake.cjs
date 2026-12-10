@@ -178,7 +178,9 @@ const mergeProposed = (before = {}, now = {}) => {
 
 // ---------- запуск ----------
 
-const bootstrap = () => {
+// `uid` — від чийого імені пише раннер (правила бази діють як для нього);
+// типово інспектор. `scripts/programImport.cjs` пише як адмін.
+const bootstrap = ({ uid = INSPECTOR_UID, appName = 'proposal-intake' } = {}) => {
   for (const name of ['FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL', 'REACT_APP_PROJECT_ID', 'REACT_APP_DATABASE_URL']) {
     if (!process.env[name]) throw new Error(`Missing env ${name}`);
   }
@@ -197,10 +199,10 @@ const bootstrap = () => {
       privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
     }),
     databaseURL: process.env.REACT_APP_DATABASE_URL,
-    databaseAuthVariableOverride: { uid: INSPECTOR_UID },
-  }, 'proposal-intake');
+    databaseAuthVariableOverride: { uid },
+  }, appName);
   const db = getDatabase(app)._delegate;
-  const user = { uid: INSPECTOR_UID };
+  const user = { uid };
   const realAuth = rootReq('firebase/auth');
   const overrides = {
     'firebase/database': { ...adminDbModule, getDatabase: () => db },

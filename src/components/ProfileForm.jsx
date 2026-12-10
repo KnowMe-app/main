@@ -1978,12 +1978,19 @@ ${entries.join('\n')}`;
       try {
         const payload = JSON.parse(rawValue);
         const program = Object.prototype.hasOwnProperty.call(payload, 'program') ? payload.program : payload;
-        const { program: savedProgram, visibleInFeed } = await importAgencyProgram(state.userId, program);
+        const { program: savedProgram, publication } = await importAgencyProgram(state.userId, program);
         setImportedProgram({ uid: state.userId, program: savedProgram });
         setPpTechnicalInput(current => current.trim() === rawValue ? '' : current);
-        toast.success(visibleInFeed
-          ? 'Програму опубліковано на картці агенції.'
-          : 'Програму збережено. У стрічці вона зʼявиться після публікації анкети з видимою роллю агенції.');
+        // Імпорт програм — це публікація програм: виходить лише анкета агенції,
+        // інші анкети людини лишаються схованими (`planAgencyProgramsPublication`).
+        if (publication?.blocked) {
+          toast.success('Програму збережено. Анкету відкрито лише вподобаним — агенцію для всіх публікуйте вручну.');
+        } else if (publication) {
+          await handleSubmit({ ...state, ...publication }, Object.keys(publication));
+          toast.success('Програму опубліковано: у стрічці лише анкета агенції, інші анкети не публікувались.');
+        } else {
+          toast.success('Програму опубліковано на картці агенції.');
+        }
       } catch (error) {
         toast.error(error instanceof SyntaxError ? 'Перевірте синтаксис JSON програми.' : error.message);
       } finally {
@@ -2043,7 +2050,7 @@ ${entries.join('\n')}`;
     });
 
     setPpTechnicalInput('');
-  }, [isAdmin, isDraftRecord, ppTechnicalInput, setState, state?.userId, submitWithNormalization]);
+  }, [handleSubmit, isAdmin, isDraftRecord, ppTechnicalInput, setState, state, submitWithNormalization]);
 
   const handleOpenModal = fieldName => {
     setSelectedField(fieldName);

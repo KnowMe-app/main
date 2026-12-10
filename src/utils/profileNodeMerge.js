@@ -1,4 +1,5 @@
 import { expandMatchingCard, MATCHING_SUMMARY_FLAG } from './matchingCardIndex';
+import { normalizeStoredRoleValue } from './profileRole';
 
 /**
  * Збирає анкету назад із розділених вузлів.
@@ -68,6 +69,13 @@ export const mergeProfileNodes = ({
   // анкеті без `profileDetails` лишиться ініціал, і це чесніше за порожнечу.
   Object.keys(CARD_DERIVED_OVERRIDABLE).forEach(field => {
     if (details && isFilled(details[field])) merged[field] = details[field];
+  });
+
+  // Старий рядок ролей «sm, ag» приходить у застосунок масивом, як і пише
+  // його застосунок: форма й «Мій профіль» бачать обидві ролі, а наступне ж
+  // збереження кладе масив і в базу.
+  ['role', 'userRole'].forEach(field => {
+    if (isFilled(merged[field])) merged[field] = normalizeStoredRoleValue(merged[field]);
   });
 
   // Фото повні тільки тоді, коли їх дав `profileDetails`. Аватар із картки —

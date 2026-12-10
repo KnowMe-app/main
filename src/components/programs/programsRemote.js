@@ -17,6 +17,7 @@ import {
 import { listProfileRoles } from '../../utils/matchingPeerVisibility';
 import { PROFILE_NODES } from '../../utils/profileNodeSchema';
 import { setProgramsTransport } from '../../utils/programsStore';
+import { planAgencyProgramsPublication } from '../../utils/programsPublication';
 
 /*
  * Мережевий бік сховища програм (`utils/programsStore`).
@@ -86,11 +87,9 @@ export const importAgencyProgram = async (uid, input) => {
   const cardPath = `${MATCHING_CARDS_ROOT}/${uid}`;
   const card = (await get(ref(database, cardPath))).val();
   const agencyRoleVisible = listProfileRoles(card).includes('ag');
-  if (!agencyRoleVisible) {
-    const hiddenRoles = (await get(ref(database, `${PROFILE_NODES.profileDetails}/${uid}/hiddenRoles`))).val();
-    if (!parseHiddenRoles(hiddenRoles).includes('ag')) {
-      throw new Error('Для імпорту програми збережіть в анкеті роль «Агенція».');
-    }
+  const hiddenRoles = (await get(ref(database, `${PROFILE_NODES.profileDetails}/${uid}/hiddenRoles`))).val();
+  if (!agencyRoleVisible && !parseHiddenRoles(hiddenRoles).includes('ag')) {
+    throw new Error('Для імпорту програми збережіть в анкеті роль «Агенція».');
   }
 
   const items = (await readProgramsFromDb(uid))?.items || {};
@@ -110,7 +109,13 @@ export const importAgencyProgram = async (uid, input) => {
     ...(card ? { [`${cardPath}/${MATCHING_CARD_PROGRAMS_AT_FIELD}`]: agencyRoleVisible ? at : null } : {}),
   });
   const feedDate = card?.[MATCHING_CARD_FEED_FIELD];
-  return { program, visibleInFeed: agencyRoleVisible && typeof feedDate === 'string' && Boolean(feedDate) };
+  return {
+    program,
+    visibleInFeed: agencyRoleVisible && typeof feedDate === 'string' && Boolean(feedDate),
+    // Що дописати в анкету, щоб програми вийшли в стрічку, не публікуючи
+    // інших анкет людини: записує викликач звичайним збереженням анкети.
+    publication: planAgencyProgramsPublication({ card, hiddenRoles }),
+  };
 };
 
 /**
