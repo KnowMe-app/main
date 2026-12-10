@@ -1783,6 +1783,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       ...Object.fromEntries(overwrite.filter(field => hasOwn(syncedState, field)).map(field => [field, syncedState[field]])),
       lastAction: syncedState.lastAction,
     } : null;
+    const indexDeletedKeys = fieldPatch
+      ? [...new Set([...(deletedKeys || []), ...overwrite.filter(field => fieldPatch[field] === '' || fieldPatch[field] === null)])]
+      : deletedKeys;
     const nextIndexState = fieldPatch ? { ...existingData, ...fieldPatch } : syncedState;
     if (syncedState?.userId) {
       try {
@@ -1795,7 +1798,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         // назавжди. Для анкети акаунта (довгий id) це був єдиний шанс:
         // `updateDataInRealtimeDB` індексу не чіпає.
         await Promise.all([
-          syncUserSearchIdIndex(syncedState.userId, existingData || {}, nextIndexState, deletedKeys),
+          syncUserSearchIdIndex(syncedState.userId, existingData || {}, nextIndexState, indexDeletedKeys),
           syncUserSearchKeyIndex(syncedState.userId, existingData || {}, nextIndexState),
         ]);
       } catch (indexError) {
@@ -6125,11 +6128,17 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 key={state.userId}
                 adminProfile={{
                   state,
-                  setState,
+                  onLegacyProgramsRemoved: uid => setState(current => {
+                    if (current.userId !== uid) return current;
+                    const { programs, ...rest } = current;
+                    return rest;
+                  }),
                   isDraft: isDraftProfileRecord(state),
                   onCommit: (nextState, fields) => {
                     if (nextState.userId !== liveFieldsRef.current?.userId || !canGrantProfilePrivileges(auth.currentUser?.uid)) return;
-                    return handleSubmit(nextState, Array.isArray(fields) ? fields : [fields]);
+                    const changedFields = Array.isArray(fields) ? fields : [fields];
+                    const patch = Object.fromEntries(changedFields.map(field => [field, nextState[field]]));
+                    return handleSubmit({ ...liveFieldsRef.current, ...patch }, changedFields);
                   },
                 }}
               />

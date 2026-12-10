@@ -97,7 +97,7 @@ import {
   saveCardPrograms,
   useProgramsVersion,
 } from '../utils/programsStore';
-import { forgetProgramTerm, isSuggestedProgramTerm, loadProgramTerms, readProgramsFromDb, rememberProgramTerms, writeProgramsToDb } from './programs/programsRemote';
+import { forgetProgramTerm, isSuggestedProgramTerm, loadProgramTerms, migrateLegacyProfilePrograms, readProgramsFromDb, rememberProgramTerms, writeProgramsToDb } from './programs/programsRemote';
 import { isProgramsOwnerRoleHidden, listPrograms, listProgramBonuses, programsToRecord, resolveProgramsOwnerRole } from '../utils/donorPrograms';
 import { MyProfileCardPreview } from './MyProfileCardPreview';
 import { MyProfileShare } from './MyProfileShare';
@@ -1843,11 +1843,15 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // колу (донорки й СМ), і перемикач мови там лише плутав би.
   const language = candidate ? 'uk' : appLanguage;
   const [cachedProfileView] = useState(() => adminProfile ? null : readCachedMyProfileView());
-  const [ownState, setOwnState] = useState(() => (adminProfile ? {} : cachedProfileView
+  const [ownState, setOwnState] = useState(() => (adminProfile ? normalizeMyProfileData(adminProfile.state) : cachedProfileView
     ? { userRole: 'ed', ...cachedProfileView.loadedProfile, userId: cachedProfileView.uid }
     : (candidate ? seedCandidateDraftRole(readMyProfileDraft() || {}) : readMyProfileDraft() || {})));
-  const state = adminProfile?.state ?? ownState;
-  const setState = adminProfile?.setState ?? setOwnState;
+  const state = ownState;
+  const setState = setOwnState;
+  const adminProfileState = adminProfile?.state;
+  useEffect(() => {
+    if (adminProfileState) setOwnState(normalizeMyProfileData(adminProfileState));
+  }, [adminProfileState]);
   const isAdminEditor = Boolean(adminProfile);
   const navigate = useNavigate();
   const location = useLocation();
@@ -2163,6 +2167,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
 
   const saveFieldValue = (name, value, field) => {
     const updatedValue = normalizeFieldValue(name, value, field);
+    if (adminProfileState && updatedValue === normalizeFieldValue(name, normalizeMyProfileData(adminProfileState)[name] ?? '', field)) return;
     editedFieldsRef.current.add(name);
     // Спершу на пристрій: без звʼязку запис висить у памʼяті вкладки, і
     // закрита вкладка губила б правку (`utils/myProfilePendingEdits`).
@@ -2199,11 +2204,11 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // ролей додають свої блоки анкети без окремого поняття «другої анкети».
   const rolesList = useMemo(() => {
     const source = isAdminEditor
-      ? resolveMyProfileRoles({ cardRole: state.role, storedRole: state.userRole, hiddenRoles: state.hiddenRoles })
+      ? resolveMyProfileRoles({ cardRole: adminProfileState?.role, storedRole: adminProfileState?.userRole, hiddenRoles: adminProfileState?.hiddenRoles })
       : profileRoles;
     const list = source.filter(role => role !== selectedRole);
     return [...list, selectedRole];
-  }, [isAdminEditor, profileRoles, selectedRole, state.hiddenRoles, state.role, state.userRole]);
+  }, [adminProfileState?.hiddenRoles, adminProfileState?.role, adminProfileState?.userRole, isAdminEditor, profileRoles, selectedRole]);
   const personRole = rolesList.find(role => PERSON_ROLES.includes(role)) || '';
   const organisationRole = rolesList.find(role => ORGANISATION_ROLES.includes(role)) || '';
   // Програми веде не лише організація: батьки так само пропонують донорці чи
@@ -2619,15 +2624,26 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     };
   }, [isAdmin, isAdminEditor, language, programTerms]);
 
-  const saveOwnPrograms = useCallback(record => {
+  const onLegacyProgramsRemoved = adminProfile?.onLegacyProgramsRemoved;
+  const saveOwnPrograms = useCallback(async record => {
     const targetUserId = userId || stateRef.current?.userId;
     if (!targetUserId) return;
     if (isAdminEditor) {
       if (!adminPrograms || !canGrantProfilePrivileges(auth.currentUser?.uid)) return false;
       const items = programsToRecord(record || {});
-      return writeProgramsToDb(targetUserId, items, Date.now(), { advertise: programsAdvertiseRef.current })
-        .then(() => { setAdminPrograms(items); return true; })
-        .catch(() => { toast.error(uiText('Не вдалося зберегти програми', language)); return false; });
+      const write = () => writeProgramsToDb(targetUserId, items, Date.now(), { advertise: programsAdvertiseRef.current });
+      try {
+        if (await migrateLegacyProfilePrograms(targetUserId, stateRef.current.programs, write)) {
+          onLegacyProgramsRemoved?.(targetUserId);
+        } else {
+          await write();
+        }
+        setAdminPrograms(items);
+        return true;
+      } catch {
+        toast.error(uiText('Не вдалося зберегти програми', language));
+        return false;
+      }
     }
     const list = listPrograms(record, { includeHidden: true });
     // Проміс каже редакторові, чи прийняла база запис («Збережено» чи «поки
@@ -2651,7 +2667,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
         toast.error(uiText('Програми поки лише в цьому браузері — збережемо, коли база відповість', language), { id: 'programs-save-failed' });
         return false;
       });
-  }, [adminPrograms, isAdminEditor, language, userId]);
+  }, [adminPrograms, isAdminEditor, language, onLegacyProgramsRemoved, userId]);
   const firstSectionKey = visibleSections[0]?.key || 'personal';
   const navSections = useMemo(() => (isAdminEditor
     ? visibleSections.filter(section => !adminProfile.isDraft || section.custom !== 'programs')
