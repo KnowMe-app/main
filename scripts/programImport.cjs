@@ -12,7 +12,9 @@
  *   node scripts/programImport.cjs find --phone 0635933793
  *   node scripts/programImport.cjs import --plan <plan.json> [--dry]
  *
- * План (масив): [{ cardId, phone?, programs: [ <обʼєкт програми>, ... ] }]
+ * План (масив): [{ cardId, phone?, gaps?, programs: [ <обʼєкт програми>, ... ] }]
+ * `gaps` — чого форма не вміщує: [{ key, title, example }] → облік у
+ * docs/program-form-gaps.json; на порозі скрипт каже запропонувати зміну форми.
  * `phone` — номер з оголошення: стає останнім (поточним) у телефонах картки.
  * Потрібні змінні (значення не друкуються): FIREBASE_PRIVATE_KEY,
  * FIREBASE_CLIENT_EMAIL, REACT_APP_PROJECT_ID, REACT_APP_DATABASE_URL.
@@ -67,6 +69,35 @@ const moveContactPhoneLast = (stored, phone) => {
   }
   const value = [...list.filter(value => phoneDigits(value) !== wanted), matches[matches.length - 1]];
   return { found: true, changed: true, value };
+};
+
+const GAPS_LEDGER = path.join(ROOT, 'docs/program-form-gaps.json');
+const GAP_KEY = /^[a-z0-9-]{2,40}$/;
+
+/**
+ * Облік того, чого форма програми не вміщує (`gaps` у пункті плану:
+ * `[{ key, title, example }]`). Один пункт плану рахується раз на ключ.
+ * `ready` — відкриті ключі, що дійшли до порогу: час запропонувати власниці
+ * зміну форми (docs/program-intake.md, «Чого форма не вміщує»).
+ */
+const recordFormGaps = (ledger, items, date) => {
+  const next = { threshold: 3, ...ledger, gaps: { ...(ledger?.gaps || {}) } };
+  const ready = [];
+  items.forEach(({ cardId, gaps }) => {
+    const seen = new Set();
+    (gaps || []).forEach(gap => {
+      const key = String(gap?.key || '').trim();
+      if (!GAP_KEY.test(key) || seen.has(key)) return;
+      seen.add(key);
+      const current = next.gaps[key] || { title: gap.title || key, status: 'open', count: 0, cards: [], examples: [], firstSeen: date };
+      const cards = current.cards.includes(cardId) ? current.cards : [...current.cards, cardId];
+      const example = String(gap.example || '').trim().slice(0, 120);
+      const examples = example && !current.examples.includes(example) ? [...current.examples, example].slice(-5) : current.examples;
+      next.gaps[key] = { ...current, title: current.title || gap.title || key, count: current.count + 1, cards, examples, lastSeen: date };
+      if (next.gaps[key].status === 'open' && next.gaps[key].count >= next.threshold && !ready.includes(key)) ready.push(key);
+    });
+  });
+  return { ledger: next, ready };
 };
 
 const loadApp = () => {
@@ -166,6 +197,15 @@ const runImport = async ({ plan: planPath, dry }) => {
       && item.programs.every(program => after.programs.includes(program.id));
     if (!ok) throw new Error(`${item.cardId}: програми записано, але картка агенції не в стрічці — перевірте вручну`);
   }
+  if (dry) return;
+  const ledgerBefore = fs.existsSync(GAPS_LEDGER) ? JSON.parse(fs.readFileSync(GAPS_LEDGER, 'utf8')) : {};
+  const { ledger, ready } = recordFormGaps(ledgerBefore, plan, new Date().toISOString().slice(0, 10));
+  fs.writeFileSync(GAPS_LEDGER, `${JSON.stringify(ledger, null, 2)}\n`);
+  console.log(`нетипові вимоги записано в docs/program-form-gaps.json (${Object.keys(ledger.gaps).length} видів) — закомітьте файл`);
+  ready.forEach(key => {
+    const gap = ledger.gaps[key];
+    console.log(`ЗАПРОПОНУЙТЕ ЗМІНУ ФОРМИ: «${gap.title}» — ${gap.count} разів (${gap.cards.length} карток)`);
+  });
 };
 
 const main = async () => {
@@ -185,4 +225,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { planProblems, moveContactPhoneLast, phoneDigits };
+module.exports = { planProblems, moveContactPhoneLast, phoneDigits, recordFormGaps };

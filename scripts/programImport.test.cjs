@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { planProblems, moveContactPhoneLast } = require('./programImport.cjs');
+const { planProblems, moveContactPhoneLast, recordFormGaps } = require('./programImport.cjs');
 
 test('план імпорту програм: правильний пункт без помилок', () => {
   assert.deepEqual(planProblems([{ cardId: 'AA1', programs: [{ id: 'sm-ukraine', type: 'sm' }] }]), []);
@@ -30,4 +30,19 @@ test('телефон з оголошення переїжджає в кінец�
     { found: true, changed: false, value: '380635933793' });
   assert.deepEqual(moveContactPhoneLast(['380501112233'], '0635933793'),
     { found: false, changed: false, value: ['380501112233'] });
+});
+
+test('нетипові вимоги рахуються, а на порозі пропонується зміна форми', () => {
+  const gap = { key: 'transfer-tiers', title: 'Ступінчасті виплати за перенос', example: '300/400/500 $' };
+  let { ledger, ready } = recordFormGaps({}, [{ cardId: 'A1', gaps: [gap, gap] }], '2026-12-10');
+  assert.equal(ledger.gaps['transfer-tiers'].count, 1);
+  assert.deepEqual(ready, []);
+  ({ ledger, ready } = recordFormGaps(ledger, [{ cardId: 'A2', gaps: [gap] }, { cardId: 'A3', gaps: [{ ...gap, example: '200/300 €' }] }], '2026-12-11'));
+  assert.equal(ledger.gaps['transfer-tiers'].count, 3);
+  assert.deepEqual(ledger.gaps['transfer-tiers'].cards, ['A1', 'A2', 'A3']);
+  assert.deepEqual(ledger.gaps['transfer-tiers'].examples, ['300/400/500 $', '200/300 €']);
+  assert.deepEqual(ready, ['transfer-tiers']);
+  ledger.gaps['transfer-tiers'].status = 'proposed';
+  assert.deepEqual(recordFormGaps(ledger, [{ cardId: 'A4', gaps: [gap] }], '2026-12-12').ready, []);
+  assert.equal(recordFormGaps({}, [{ cardId: 'A1', gaps: [{ key: 'Bad Key' }] }], 'd').ledger.gaps['Bad Key'], undefined);
 });
