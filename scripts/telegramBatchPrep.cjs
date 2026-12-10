@@ -9,6 +9,7 @@
  *   node scripts/telegramBatchPrep.cjs notes   --out <dir> [--ids A,B] [--width 200]
  *   node scripts/telegramBatchPrep.cjs report  --log <log.json>
  *   node scripts/telegramBatchPrep.cjs due     --at <YYYY-MM-DD> --weeks N | --transfer <YYYY-MM-DD>
+ *   node scripts/telegramBatchPrep.cjs phone   <номер або назва> […]
  *
  * flatten — без бази: <dir>/chat.txt (основа лінка вгорі; рядки «id дата ↩reply текст», згруповані
  *   за відправником, без бота, службових повідомлень, медіа без тексту й
@@ -25,6 +26,12 @@
  * due — очікувана дата пологів: `--at <дата> --weeks N [--days D]` (термін на
  *   дату повідомлення) або `--transfer <дата> [--embryo-day 5]` (від переносу).
  * report — таблиця з логу раннера після запису.
+ * phone — лише читання, права інспектора: сторонній контакт (клініка,
+ *   агенція, куратор, номер з оголошення) у searchId за всіма написаннями
+ *   номера (українські варіанти — лише для українського) або назви (name,
+ *   telegram, з «УК СМ» і без), лише збіги в цих полях; друкує
+ *   лише id карток/чернеток і поле збігу. Одна → пропозиція на неї, жодної →
+ *   окрема чернетка.
  *
  * Правила зіставлення й запису — docs/telegram-chat-intake.md («Batch prep»).
  * Персональні дані — лише у <dir> поза репозиторієм.
@@ -493,6 +500,58 @@ const runNotes = ({ out, ids, width }) => {
   console.log(notesBlocks(fs.readFileSync(path.join(out, 'notes.txt'), 'utf8'), list, Number(width) || 200));
 };
 
+// Усі написання стороннього номера, якими його могли зберегти чи шукати.
+// Українські варіанти (380…, +380…, 0…) — лише для українського номера:
+// іноземний з них не синтезується, інакше чужий номер «знайшов» би
+// українську картку з тими ж дев'ятьма цифрами.
+const phoneSearchVariants = raw => {
+  const value = String(raw ?? '').trim();
+  const digits = value.replace(/\D/g, '');
+  if (digits.length < 9) return value ? [value] : [];
+  const ukrainian = digits.startsWith('380') ? digits.slice(3)
+    : (digits.length === 10 && digits.startsWith('0') ? digits.slice(1) : (digits.length === 9 ? digits : ''));
+  if (ukrainian.length !== 9) return [...new Set([value, digits, `+${digits}`])];
+  return [...new Set([value, digits, `380${ukrainian}`, `+380${ukrainian}`, `0${ukrainian}`])];
+};
+
+// Назва — у полях, що є в індексі searchId (agencyName там немає).
+const CONTACT_NAME_FIELDS = ['name', 'telegram'];
+
+const runPhone = async values => {
+  if (!values.length) throw new Error('Usage: phone <номер або назва> […]');
+  const { bootstrap } = require('./proposalIntake.cjs');
+  const ctx = bootstrap();
+  const searchKeys = require(path.join(ROOT, 'src/utils/searchKeyUtils'));
+  const read = async refPath => (await ctx.adminDbModule.get(ctx.adminDbModule.ref(ctx.db, refPath))).val();
+  const rows = [];
+  for (const raw of values) {
+    const isPhone = searchKeys.looksLikePhoneSearchInput(raw);
+    const name = String(raw).trim();
+    const spellings = isPhone ? phoneSearchVariants(raw)
+      : [...new Set([name, name.replace(/^УК СМ\s+/i, ''), `УК СМ ${name.replace(/^УК СМ\s+/i, '')}`])];
+    const fields = isPhone ? ['phone'] : CONTACT_NAME_FIELDS;
+    // Ключі — лише через buildSearchIdValueKey: він нормалізує й кодує
+    // значення так само, як запис індексу (крапка в назві не ламає шлях).
+    const keys = new Set();
+    spellings.forEach(spelling => fields.forEach(field => {
+      const key = searchKeys.buildSearchIdValueKey(field, spelling);
+      if (key) keys.add(key);
+    }));
+    const found = {};
+    for (const key of keys) {
+      // eslint-disable-next-line no-await-in-loop
+      const entry = await read(`searchId/${key}`);
+      // Ключ спільний для всіх полів: беремо лише збіги в полях контакту.
+      (entry ? searchKeys.readSearchIdEntryMatches(entry, fields) : [])
+        .forEach(({ id, field }) => { found[id] = [...new Set([...(found[id] || []), field || '?'])]; });
+    }
+    const ids = Object.keys(found);
+    rows.push([raw, keys.size, ids.map(id => `${id} (${found[id].join(',')})`).join('; ') || '—',
+      ids.length === 1 ? 'пропозиція на картку' : (ids.length ? 'кілька — перевірити' : 'нова чернетка')]);
+  }
+  console.log(table(['запит', 'ключів', 'знайдено', 'дія'], rows));
+};
+
 const runReport = ({ log }) => {
   if (!log) throw new Error('Usage: report --log <log.json>');
   const rows = reportRows(JSON.parse(fs.readFileSync(log, 'utf8')));
@@ -503,6 +562,7 @@ const runReport = ({ log }) => {
 
 const main = async () => {
   const [command, ...rest] = process.argv.slice(2);
+  if (command === 'phone') return runPhone(rest);
   const { values } = parseArgs({
     args: rest,
     options: {
@@ -517,7 +577,7 @@ const main = async () => {
   if (command === 'report') return runReport(values);
   if (command === 'notes') return runNotes(values);
   if (command === 'due') return runDue(values);
-  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|notes|report|due …');
+  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|notes|report|due|phone …');
 };
 
 if (require.main === module) {
@@ -530,4 +590,5 @@ module.exports = {
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
   hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
+  phoneSearchVariants,
 };
