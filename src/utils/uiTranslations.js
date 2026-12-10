@@ -247,7 +247,7 @@ const EN_BY_UK = {
   '{amount}/міс · скільки місяців — уточніть в агенції': '{amount}/mo · ask the agency how many months',
   '{amount}/міс × {months} {unit}': '{amount}/mo × {months} {unit}',
   'сума програми {amount}': 'program total {amount}',
-  'Вкажіть кількість місяців — інакше рахуємо 9, і сума буде приблизною': 'Enter the number of months — otherwise we count 9 and the total is approximate',
+  'Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною': 'Enter the number of months — otherwise we count {months} and the total is approximate',
   'Головна сума й усі доплати. У картці кожна доплата стоїть з позначкою, і кандидатка може зняти ті, що її не стосуються.': 'Main amount plus all supplements. On the card each supplement has a checkbox, and the candidate can untick the ones that do not apply to her.',
   'Усе, що ви доплачуєте понад головну суму: за досвід, вік, кількість клітин, повторну донацію.': 'Everything you pay on top of the main amount: for experience, age, number of eggs, a repeat donation.',
   'Фіксована сума за один цикл': 'A fixed amount for one cycle',

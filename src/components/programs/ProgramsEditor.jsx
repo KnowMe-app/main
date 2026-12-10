@@ -1630,7 +1630,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
           <Readout>
             {months
               ? <>{money(Number(value.amount), value.currency || currency)}/{uiText('міс', language)} × {months} = <b>{money(Number(value.amount) * months, value.currency || currency)}</b></>
-              : uiText('Вкажіть кількість місяців — інакше рахуємо 9, і сума буде приблизною', language)}
+              : uiText('Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною', language, { months: DEFAULT_MONTHLY_MONTHS })}
           </Readout>
         ) : null}
         <GuaranteedToggle
@@ -1756,7 +1756,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         {terms.length > 1 ? <p>{terms.map(term).join(' + ')}</p> : null}
         {grows ? <p>{uiText('З додатковими виплатами — до {amount}', language, { amount: sumText(breakdown.max) })}</p> : null}
         {breakdown.hasMonthlyEstimate ? (
-          <p>{uiText('Вкажіть кількість місяців — інакше рахуємо 9, і сума буде приблизною', language)}</p>
+          <p>{uiText('Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною', language, { months: DEFAULT_MONTHLY_MONTHS })}</p>
         ) : null}
       </TotalBox>
     );

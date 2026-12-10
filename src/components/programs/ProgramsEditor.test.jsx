@@ -96,8 +96,8 @@ describe('редактор програм', () => {
     render(<ProgramsEditor programs={surrogate} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
     expect(screen.queryByText('Загальна сума за програму')).not.toBeInTheDocument();
-    // Без кількості місяців — дев'ять і «≈», з підказкою, чому сума приблизна.
-    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('≈ 24 500 $');
+    // Без кількості місяців — вісім і «≈», з підказкою, чому сума приблизна.
+    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('≈ 24 000 $');
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('Вкажіть кількість місяців');
     fireEvent.click(screen.getByRole('button', { name: 'Змінити виплату: Щомісячно' }));
     fireEvent.change(screen.getByLabelText('Скільки місяців'), { target: { value: '10' } });

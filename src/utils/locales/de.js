@@ -231,7 +231,7 @@ const BY_UK = {
   '{amount}/міс · скільки місяців — уточніть в агенції': '{amount}/Monat · wie viele Monate, erfahren Sie bei der Agentur',
   '{amount}/міс × {months} {unit}': '{amount}/Monat × {months} {unit}',
   'сума програми {amount}': 'Programmsumme {amount}',
-  'Вкажіть кількість місяців — інакше рахуємо 9, і сума буде приблизною': 'Geben Sie die Anzahl der Monate an — sonst rechnen wir mit 9 und die Summe ist ungefähr',
+  'Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною': 'Geben Sie die Anzahl der Monate an — sonst rechnen wir mit {months} und die Summe ist ungefähr',
   'Головна сума й усі доплати. У картці кожна доплата стоїть з позначкою, і кандидатка може зняти ті, що її не стосуються.': 'Hauptbetrag plus alle Zuschläge. Auf der Karte hat jeder Zuschlag ein Kästchen, und die Kandidatin kann die abwählen, die für sie nicht gelten.',
   'Усе, що ви доплачуєте понад головну суму: за досвід, вік, кількість клітин, повторну донацію.': 'Alles, was Sie zusätzlich zum Hauptbetrag zahlen: für Erfahrung, Alter, Anzahl der Eizellen, eine wiederholte Spende.',
   'Фіксована сума за один цикл': 'Fester Betrag für einen Zyklus',
