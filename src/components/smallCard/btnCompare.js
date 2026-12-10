@@ -14,12 +14,14 @@ import {
   saveMyCardComment,
   saveComparisonField,
   transferOwnerMarksBetweenCards,
+  updateProfileRole,
 } from '../config';
 import { setLocalComment } from '../../utils/commentsStorage';
 import { copyPublicCommentsBetweenCards } from '../../utils/legacyImportCommentMigration';
 import { ADMIN_UIDS, isAdminUid } from '../../utils/accessLevel';
 import { describeOwnerMarks } from '../../utils/ownerMarksTransfer';
-import { OWNER_MULTI_DATA_STRING_FIELDS } from '../../utils/profileNodeSchema';
+import { OWNER_MULTI_DATA_STRING_FIELDS, resolveFieldOwnerNode } from '../../utils/profileNodeSchema';
+import { getDraftRecordCreator, isDraftProfileRecord } from '../../utils/profileRecordSource';
 import { updateCachedUser } from '../../utils/cache';
 import { isJsonStateCard } from '../../utils/jsonProfileImport';
 import {
@@ -82,6 +84,39 @@ const OWNER_STRING_KEYS = new Set(OWNER_MULTI_DATA_STRING_FIELDS);
 
 const formatValue = (key, value) => new Set(comparisonValuesForKey(key, value));
 
+// Технічні ключі стану й кешу — не дані людини: показувати їх як «різницю»
+// означало б шум (`cachedAt`, `cacheVersion` приходять з кеша пристрою).
+// Фото мають власний рядок (`PHOTOS_KEY`).
+const HIDDEN_KEYS = new Set([
+  'photos', 'duplicate', 'lastAction', 'lastLogin', 'cachedAt', 'cacheVersion', 'cycleStatus',
+]);
+
+// Решту полів таблиця показує **всі**: доти третина анкети (освіта, професія,
+// зовнішність, адреса, винагорода, списки…) стояла у виключеннях, і при
+// злитті дубля її просто не було видно — вона йшла на видалення разом з ним.
+// Переносити ж уміє не кожне: права доступу з дубля не переносяться ніколи
+// (розширили б видимість), а для полів поза схемою вузлів писача немає.
+// Такі рядки видно, але дотик їх не переносить.
+const ACCESS_KEYS = new Set([
+  'accessLevel', 'canCreateProfiles', 'screenAccess', 'additionalAccessRules', 'multiDataSourceUserIds',
+]);
+// Дата реєстрації — одна, злиття зробило б з неї список.
+const READ_ONLY_KEYS = new Set([...ACCESS_KEYS, 'registrationDate']);
+const ROLE_KEYS = new Set(['userRole', 'role']);
+const SPECIAL_COPY_KEYS = new Set(['myComment', PUBLIC_COMMENTS_KEY, 'writer', 'getInTouch', ...ROLE_KEYS]);
+
+export const canTransferComparisonKey = key => !READ_ONLY_KEYS.has(key)
+  && (SPECIAL_COPY_KEYS.has(key) || !!resolveFieldOwnerNode(key));
+
+// Позначки власника лежать під id картки, тож на чернетку вони переносяться
+// так само, як на готову анкету. Поля анкети — ні: запис за id чернетки
+// заводив би поруч із нею другу, напівготову картку у вузлах.
+const DRAFT_SAFE_KEYS = new Set(['myComment']);
+
+const rolesOf = value => [...new Set((Array.isArray(value) ? value : [value])
+  .map(item => String(item ?? '').trim().toLowerCase())
+  .filter(Boolean))];
+
 export const btnCompare = (
   index,
   users,
@@ -93,15 +128,6 @@ export const btnCompare = (
   content = compareIcon,
   onOpenCard,
 ) => {
-  const delKeys = [
-    'photos', 'areTermsConfirmed', 'attitude', 'breastSize', 'chin', 'bodyType',
-    'lastAction', 'clothingSize', 'education', 'experience', 'eyeColor', 'faceShape',
-    'glasses', 'hairColor', 'hairStructure', 'language', 'lastLogin', 'lipsShape',
-    'noseShape', 'profession', 'publish', 'race', 'registrationDate', 'reward',
-    'shoeSize', 'street', 'whiteList', 'blackList',
-    'publicComment', 'accessLevel', 'canCreateProfiles', 'screenAccess', 'additionalAccessRules',
-  ];
-
   let pairIds = [];
   let requestId;
   // Перемалювання не стоїть у черзі запису (див. `copyValue`), тож два
@@ -122,6 +148,10 @@ export const btnCompare = (
       if (usersRef) usersRef.current = updateTarget(usersRef.current);
       setUsers(updateTarget);
       await refreshComparison();
+      return;
+    }
+    if (isDraftProfileRecord(latestTarget) && !DRAFT_SAFE_KEYS.has(key)) {
+      toast.error(`${targetUserId} — чернетка: поля переносяться з неї в готову анкету, а не навпаки`);
       return;
     }
     try {
@@ -151,6 +181,22 @@ export const btnCompare = (
           if (!result || typeof result.text !== 'string') throw new Error('Не підтверджено збереження коментаря');
           savedValue = result.text;
           setLocalComment(ownerId, targetUserId, savedValue, result.lastAction);
+        } else if (ROLE_KEYS.has(key)) {
+          // Роль — не поле вузла, а проєкція картки стрічки й бакет пошуку:
+          // пише її лише `updateProfileRole` (обидва ключі разом). Роль з
+          // дубля замінює роль отримувача, а не дописується до неї — інакше
+          // анкета лишилась би і в старій ролі.
+          const roles = rolesOf(sourceValue);
+          if (!roles.length) throw new Error('Порожня роль');
+          await updateProfileRole(targetUserId, roles);
+          savedValue = roles.length === 1 ? roles[0] : roles;
+          updateCachedUser({ userId: targetUserId, userRole: savedValue, role: savedValue });
+          const updateRole = previous => ({
+            ...previous,
+            [targetUserId]: { ...previous[targetUserId], userRole: savedValue, role: savedValue },
+          });
+          if (usersRef) usersRef.current = updateRole(usersRef.current);
+          setUsers(updateRole);
         } else {
           const target = (usersRef?.current || users)[targetUserId];
           if (!target) throw new Error('Картку не знайдено');
@@ -183,10 +229,10 @@ export const btnCompare = (
   // Позначки власників (нотатка, реакція, дата дзвінка) переїжджають з
   // дубля цілком і знімаються з нього — дубль далі видаляють, і лишене під
   // його id було б сміттям (`transferOwnerMarksBetweenCards`).
-  const moveOwnerMarks = async (sourceUserId, targetUserId) => {
+  const moveOwnerMarks = async (sourceUserId, targetUserId, ownerIds) => {
     try {
       const { moved, cleared } = await queueCardSave(targetUserId, () => (
-        transferOwnerMarksBetweenCards({ sourceCardId: sourceUserId, targetCardId: targetUserId })
+        transferOwnerMarksBetweenCards({ sourceCardId: sourceUserId, targetCardId: targetUserId, ownerIds })
       ));
       const movedCount = moved.reduce((sum, item) => sum + item.kinds.length, 0);
       toast.success(`Позначки власників: перенесено ${movedCount}, знято з ${sourceUserId} — ${cleared}`, { duration: 3500 });
@@ -215,10 +261,15 @@ export const btnCompare = (
     // питати базу про її id нема сенсу.
     const remoteId = user => (isJsonStateCard(user) ? undefined : user.userId);
     const remotePairIds = [remoteId(currentUserRaw), remoteId(nextUserRaw)].filter(Boolean);
+    // Автор чернетки — теж власник позначок: картка показує адмінові його
+    // нотатку («[чернетка-аналіз …]» інспектора), а таблиця її не бачила,
+    // бо питала лише адміна й `multiDataSourceUserIds`. Тож перенести
+    // пояснення з чернетки в готову анкету було нічим.
+    const draftCreatorIds = [currentUserRaw, nextUserRaw].map(getDraftRecordCreator).filter(Boolean);
     const loadOwnerMarks = async () => {
       if (remotePairIds.length !== 2) return { ownerIds: [], marks: {} };
       try {
-        const ownerIds = await resolveOwnerMarkOwnerIds();
+        const ownerIds = [...new Set([...(await resolveOwnerMarkOwnerIds()), ...draftCreatorIds])];
         return { ownerIds, marks: await readOwnerMarksForCards(remotePairIds, ownerIds) };
       } catch (error) {
         console.warn('[btnCompare] позначки власників не прочитано', error);
@@ -254,8 +305,8 @@ export const btnCompare = (
       [PUBLIC_COMMENTS_KEY]: publicCommentTexts(nextUserRaw.userId),
     };
     const filteredKeys = new Set([
-      ...Object.keys(currentUser).filter(key => !delKeys.includes(key) && key !== 'duplicate' && !key.startsWith('_')),
-      ...Object.keys(nextUser).filter(key => !delKeys.includes(key) && key !== 'duplicate' && !key.startsWith('_')),
+      ...Object.keys(currentUser).filter(key => !HIDDEN_KEYS.has(key) && !key.startsWith('_')),
+      ...Object.keys(nextUser).filter(key => !HIDDEN_KEYS.has(key) && !key.startsWith('_')),
     ]);
 
     const rows = [...filteredKeys].map(key => {
@@ -268,12 +319,18 @@ export const btnCompare = (
       const uniqueNext = [...nextSet].filter(value => !currentSet.has(value));
       const isUserId = key === 'userId';
       const canCopyPublicComments = key !== PUBLIC_COMMENTS_KEY || isAdminUid(auth.currentUser?.uid);
-      const canCopyCurrent = !isUserId && canCopyPublicComments && currentSet.size > 0;
-      const canCopyNext = !isUserId && canCopyPublicComments && nextSet.size > 0;
+      const transferable = !isUserId && canTransferComparisonKey(key);
+      const canCopyCurrent = transferable && canCopyPublicComments && currentSet.size > 0;
+      const canCopyNext = transferable && canCopyPublicComments && nextSet.size > 0;
       const cellStyle = { width: '40%', whiteSpace: 'normal', wordBreak: 'break-word' };
       return (
         <tr key={key}>
-          <td style={{ width: '20%', whiteSpace: 'normal', wordBreak: 'break-word' }}>{key}</td>
+          <td
+            style={{ width: '20%', whiteSpace: 'normal', wordBreak: 'break-word', color: transferable || isUserId ? undefined : '#888' }}
+            title={transferable || isUserId ? undefined : 'Це поле порівняння не переносить'}
+          >
+            {key}
+          </td>
           <td
             style={{ ...cellStyle, cursor: canCopyCurrent ? 'pointer' : 'default' }}
             onClick={canCopyCurrent
@@ -332,14 +389,16 @@ export const btnCompare = (
       const onCurrent = describeOwnerMarks(ownerMarks.marks[markOwnerId]?.[currentUser.userId]);
       const onNext = describeOwnerMarks(ownerMarks.marks[markOwnerId]?.[nextUser.userId]);
       if (!onCurrent.length && !onNext.length) return null;
-      const ownerLabel = markOwnerId === ownerId ? 'ви' : markOwnerId;
+      const ownerLabel = markOwnerId === ownerId
+        ? 'ви'
+        : draftCreatorIds.includes(markOwnerId) ? `${markOwnerId} (автор чернетки)` : markOwnerId;
       const marksCell = (parts, source, target) => {
         const canMove = canMoveOwnerMarks && parts.length > 0;
         return (
           <td
             style={{ width: '40%', whiteSpace: 'pre-line', wordBreak: 'break-word', cursor: canMove ? 'pointer' : 'default' }}
             title={canMove ? `Перенести позначки ${ownerLabel} в ${target.userId} і зняти з ${source.userId}` : undefined}
-            onClick={canMove ? () => moveOwnerMarks(source.userId, target.userId) : undefined}
+            onClick={canMove ? () => moveOwnerMarks(source.userId, target.userId, ownerMarks.ownerIds) : undefined}
           >
             {parts.join('\n')}
             {canMove ? <div style={{ fontWeight: 700 }}>→ перенести й зняти тут</div> : null}
