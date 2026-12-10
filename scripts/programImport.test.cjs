@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { planProblems, moveContactPhoneLast, recordFormGaps } = require('./programImport.cjs');
+const { planProblems, moveContactPhoneLast, recordFormGaps, findProgramDuplicates } = require('./programImport.cjs');
 
 test('план імпорту програм: правильний пункт без помилок', () => {
   assert.deepEqual(planProblems([{ cardId: 'AA1', programs: [{ id: 'sm-ukraine', type: 'sm' }] }]), []);
@@ -45,4 +45,17 @@ test('нетипові вимоги рахуються, а на порозі п�
   ledger.gaps['transfer-tiers'].status = 'proposed';
   assert.deepEqual(recordFormGaps(ledger, [{ cardId: 'A4', gaps: [gap] }], '2026-12-12').ready, []);
   assert.equal(recordFormGaps({}, [{ cardId: 'A1', gaps: [{ key: 'Bad Key' }] }], 'd').ledger.gaps['Bad Key'], undefined);
+});
+
+test('дублікати програм: той самий тип і сума плюс місце чи щомісячна', () => {
+  const sm = { id: 'sm-kyiv', type: 'sm', location: 'Київ', payments: { final: { amount: 19500, currency: 'EUR' }, monthly: { amount: 550, currency: 'EUR' } } };
+  const known = [
+    { cardId: 'A1', program: sm },
+    { cardId: 'B1', program: { ...sm, id: 'sm-ukraine', location: 'київ ' } },
+    { cardId: 'C1', program: { ...sm, id: 'sm-other', location: 'Грузія', payments: { final: { amount: 19500, currency: 'EUR' } } } },
+    { cardId: 'D1', program: { ...sm, id: 'sm-usd', payments: { ...sm.payments, final: { amount: 19500, currency: 'USD' } } } },
+    { cardId: 'E1', program: { ...sm, id: 'ed-kyiv', type: 'ed' } },
+  ];
+  assert.deepEqual(findProgramDuplicates('A1', sm, known), [{ cardId: 'B1', id: 'sm-ukraine', matches: ['final', 'location', 'monthly'] }]);
+  assert.deepEqual(findProgramDuplicates('Z9', { ...sm, id: 'x', location: 'Львів' }, known).map(match => match.cardId), ['A1', 'B1']);
 });
