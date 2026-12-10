@@ -62,7 +62,7 @@ describe('програми в рядку стрічки', () => {
     expect(within(rows[0]).getByTestId('program-best')).toHaveTextContent('Найкраща для вас');
     expect(within(rows[0]).getByTestId('program-verdict')).toHaveTextContent('✓ Підходите за всіма вимогами');
     // Причина відмови — словами й числом з анкети.
-    expect(within(rows[1]).getByTestId('program-verdict')).toHaveTextContent('✕ до 25 років — вам 27');
+    expect(within(rows[1]).getByTestId('program-verdict')).toHaveTextContent('✕ до 25 років включно — вам 27');
     expect(within(rows[1]).queryByTestId('program-best')).not.toBeInTheDocument();
     expect(screen.queryByTestId('program-card')).not.toBeInTheDocument();
     openDetails(rows[0]);
@@ -83,9 +83,9 @@ describe('програми в рядку стрічки', () => {
     render(<ProgramsSummary card={{ programs: ordered }} viewerType="ed" facts={donorFacts} rates={rates} displayCurrency="USD" language="uk" />);
     // Найвища винагорода серед тих, що підходять, — перша; що не підходить — у кінці.
     expect(screen.getAllByTestId('program-title').map(item => item.textContent)).toEqual([
-      'Київ · до 30 роківНайкраща для вас',
-      'Харків · до 32 років',
-      'Тбілісі · до 25 років',
+      'Київ · до 30 років включноНайкраща для вас',
+      'Харків · до 32 років включно',
+      'Тбілісі · до 25 років включно',
     ]);
   });
 
@@ -307,7 +307,7 @@ describe('картка програми — калькулятор заробі�
     const rows = screen.getAllByTestId('program-list-item');
     openDetails(rows[1]);
     const text = decodeURIComponent(within(rows[1]).getByRole('link', { name: 'Написати про цю програму' }).getAttribute('href').split('body=')[1]);
-    expect(text).toContain('Київ · до 35 років');
+    expect(text).toContain('Київ · до 35 років включно');
   });
 
   it('без контактів кнопки звернення немає', () => {
@@ -419,7 +419,7 @@ describe('програми з оголошень агенцій', () => {
     };
     render(<ProgramsSummary card={{ programs: { f: program } }} viewerType="sm" facts={{ age: 38, csections: 1 }} rates={rates} displayCurrency="USD" language="uk" />);
     const row = screen.getByTestId('program-list-item');
-    expect(within(row).getByTestId('program-verdict')).toHaveTextContent('✕ до 35 років — вам 38');
+    expect(within(row).getByTestId('program-verdict')).toHaveTextContent('✕ до 35 років включно — вам 38');
     openDetails(row);
     expect(row).not.toHaveTextContent('через 2 роки після операції');
     expect(row).not.toHaveTextContent('без обмежень');
@@ -535,7 +535,7 @@ describe('програми з оголошень агенцій', () => {
     const row = screen.getByTestId('program-list-item');
     expect(within(row).queryByLabelText('Головне')).not.toBeInTheDocument();
     expect(row).not.toHaveTextContent('щомісяця');
-    expect(within(row).getByTestId('program-requirements')).toHaveTextContent('Вимоги: до 35 років · можна з 1 КР');
+    expect(within(row).getByTestId('program-requirements')).toHaveTextContent('Вимоги: до 35 років включно · можна з 1 КР');
   });
 });
 
@@ -569,7 +569,7 @@ describe('картка агенції й батьків', () => {
       b: { id: 'b', type: 'ed', location: 'Київ', requirements: { ageTo: 35, rh: '+' }, payments: { final: { amount: 1500, currency: 'USD' } } },
     };
     render(<CardRoleBlock card={{ userId: 'AG3', role: 'ag', programs: pair }} programsContext={{ ...context, viewerType: '' }} language="uk" />);
-    expect(screen.getAllByTestId('program-title').map(item => item.textContent)).toEqual(['Київ · до 30 років', 'Київ · до 35 років']);
+    expect(screen.getAllByTestId('program-title').map(item => item.textContent)).toEqual(['Київ · до 30 років включно', 'Київ · до 35 років включно']);
   });
 
   it('показує перші п’ять програм, решту — на прохання', () => {
@@ -805,3 +805,26 @@ describe('покриття в картці програми', () => {
     expect(screen.getByText('Гарантії й супровід')).toBeInTheDocument();
   });
 });
+
+describe('деталі програми: старт і «коли платять»', () => {
+  it('«без очікування» стоїть у «Як це відбувається», а «коли» не повторює назву виплати', () => {
+    const program = {
+      id: 's1',
+      type: 'sm',
+      startNow: true,
+      requirements: { ageTo: 33 },
+      payments: {
+        final: { amount: 21000, currency: 'USD', when: 'після пологів' },
+        contract: { amount: 100, currency: 'USD', when: 'підписання договору' },
+      },
+    };
+    render(<ProgramCard program={program} rates={rates} displayCurrency="USD" language="uk" />);
+    expect(screen.getByTestId('program-process-facts')).toHaveTextContent('Стартодразу, без очікування');
+    const payments = screen.getByTestId('program-payments');
+    expect(payments).toHaveTextContent('Підписання договору');
+    expect(payments.textContent.match(/підписання договору/gi)).toHaveLength(1);
+    expect(payments).toHaveTextContent('після пологів');
+    expect(screen.getByText('до 33 років включно')).toBeInTheDocument();
+  });
+});
+

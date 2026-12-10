@@ -811,7 +811,10 @@ const Verdict = styled.p`
   color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : null)};
 `;
 
-const bonusMeta = item => [item.when, item.condition].filter(Boolean).join(' · ');
+// «Коли платять», що слово в слово повторює назву виплати («Підписання
+// договору» · «підписання договору»), нічого не додає — його не показуємо.
+const sameText = (a, b) => String(a || '').trim().toLocaleLowerCase('uk-UA') === String(b || '').trim().toLocaleLowerCase('uk-UA');
+const bonusMeta = item => [sameText(item.when, item.label) ? '' : item.when, item.condition].filter(Boolean).join(' · ');
 
 // Основна й гарантовані виплати — рядки без перемикача: вони вже в сумі.
 const PaymentLine = styled.div`
@@ -1012,7 +1015,9 @@ export const ProgramCard = ({
 
   const steps = Array.isArray(program.steps) ? program.steps : [];
   const showOffer = showPaidLines || additional.length > 0 || coverage.all.length > 0;
-  const showProcess = steps.length > 0 || Boolean(relocation);
+  // «Без очікування» — частина того, як іде програма: стоїть тут першим рядком.
+  const startNow = program.startNow === true;
+  const showProcess = steps.length > 0 || Boolean(relocation) || startNow;
 
   // Деталі відповідають на три питання кандидатки по черзі (15.11, на
   // прохання власниці продукту): що я отримаю → що від мене треба → як це
@@ -1142,9 +1147,10 @@ export const ProgramCard = ({
               ))}
             </StepList>
           ) : null}
-          {relocation ? (
-            <PlaceList style={steps.length ? { marginTop: 10 } : undefined}>
-              <dt>{uiText('Переїзд', language)}</dt><dd>{relocation.when || uiText('так', language)}</dd>
+          {relocation || startNow ? (
+            <PlaceList style={steps.length ? { marginTop: 10 } : undefined} data-testid="program-process-facts">
+              {startNow ? <><dt>{uiText('Старт', language)}</dt><dd>{uiText('одразу, без очікування', language)}</dd></> : null}
+              {relocation ? <><dt>{uiText('Переїзд', language)}</dt><dd>{relocation.when || uiText('так', language)}</dd></> : null}
               {familyLabel ? <><dt>{uiText('Сімʼя', language)}</dt><dd>{uiText(familyLabel, language)}</dd></> : null}
             </PlaceList>
           ) : null}

@@ -1148,7 +1148,9 @@ export const describeProgramRequirements = program => {
   const req = program?.requirements || {};
   const items = [];
   if (req.ageFrom !== undefined && req.ageTo !== undefined) items.push({ key: 'age', text: '{from}–{to} років', variables: { from: req.ageFrom, to: req.ageTo } });
-  else if (req.ageTo !== undefined) items.push({ key: 'age', text: 'до {value} років', variables: { value: req.ageTo } });
+  // «Включно»: підбір рахує межу як дозволену (33 — підходить), а «до 33»
+  // читалось і як «до 33-го дня народження».
+  else if (req.ageTo !== undefined) items.push({ key: 'age', text: 'до {value} років включно', variables: { value: req.ageTo } });
   else if (req.ageFrom !== undefined) items.push({ key: 'age', text: 'від {value} років', variables: { value: req.ageFrom } });
   if (req.bmiMax !== undefined) items.push({ key: 'bmi', text: 'ІМТ до {value}', variables: { value: req.bmiMax } });
   if (req.heightFrom !== undefined) items.push({ key: 'height', text: 'зріст від {value} см', variables: { value: req.heightFrom } });
