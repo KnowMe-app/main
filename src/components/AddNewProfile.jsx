@@ -129,7 +129,7 @@ import { describeMatchingCardBloodBackfill } from 'utils/matchingCardBloodBackfi
 import { describeAvatarCacheControlBackfill, describeFeedPhotoThumbsBackfill } from 'utils/photoBackfillReport';
 import { normalizePhoneState } from './inputValidations';
 import { openComparedCard as openComparedCardNavigation, restoreComparedCard } from './comparedCardNavigation';
-import { isBackToCardList, planCardUrlWrite, shouldGoBackInHistory } from './cardListHistory';
+import { isBackToCardList, planCardUrlWrite, planUserProfileViewToggle, readUserProfileViewId, shouldGoBackInHistory } from './cardListHistory';
 import InfoModal, { ModalTitle, ModalText, ModalActionRow, ModalDangerButton, ModalGhostButton } from './InfoModal';
 
 import { color, coloredCard, uiTokens } from './styles';
@@ -1456,8 +1456,8 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   // either, since it's only ever written from inside that same kind of
   // functional updater (see the setState wrapper below).
   const liveFieldsRef = useRef(state);
-  const [profileEditorUid, setProfileEditorUid] = useState('');
-  useEffect(() => setProfileEditorUid(''), [state.userId]);
+  // «Як бачить користувач» — окрема сторінка історії (`readUserProfileViewId`).
+  const profileViewUserId = readUserProfileViewId(location.search);
   // Accumulated, not-yet-confirmed deleted field names for the currently
   // open profile - lets a queued write reinforce an earlier, still-in-flight
   // deletion even if this call's own delCondition is a different field.
@@ -6117,13 +6117,20 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
             {canGrantProfilePrivileges(auth.currentUser?.uid) ? (
               <MoreActionsCommandButton
                 type="button"
-                aria-pressed={profileEditorUid === state.userId}
-                onClick={() => setProfileEditorUid(uid => uid === state.userId ? '' : state.userId)}
+                onClick={() => {
+                  const plan = planUserProfileViewToggle({
+                    search: location.search,
+                    activeUserId: state.userId,
+                    historyIdx: window.history.state?.idx || 0,
+                  });
+                  if (plan.action === 'back') navigate(-1);
+                  else navigate({ pathname: location.pathname, search: plan.search }, { replace: plan.action === 'replace' });
+                }}
               >
-                Вигляд анкети
+                {profileViewUserId === state.userId ? '← Назад до форми' : 'Як бачить користувач («Мій профіль»)'}
               </MoreActionsCommandButton>
             ) : null}
-            {profileEditorUid === state.userId && canGrantProfilePrivileges(auth.currentUser?.uid) ? (
+            {profileViewUserId && profileViewUserId === state.userId && canGrantProfilePrivileges(auth.currentUser?.uid) ? (
               <MyProfile
                 key={state.userId}
                 adminProfile={{
