@@ -38,3 +38,37 @@ export const planCardUrlWrite = ({
 /** Кнопка «Назад до попереднього списку» робить те саме, що «назад» телефона. */
 export const shouldGoBackInHistory = ({ cardReturn, locationKey }) =>
   Boolean(cardReturn && !cardReturn.restoring && cardReturn.listKey !== locationKey);
+
+/*
+ * «Як бачить користувач» — редактор «Мій профіль» для відкритої картки
+ * адміна як окрема сторінка історії: `?userId=…&profileView=user`. Дотик
+ * кладе новий запис, «назад» телефона знімає параметр і повертає технічну
+ * форму тієї ж картки. Адреса з тим самим `userId` картку не перечитує
+ * (`planCardUrlWrite` → `skip`).
+ */
+export const USER_PROFILE_VIEW_PARAM = 'profileView';
+const USER_PROFILE_VIEW_VALUE = 'user';
+
+/** Id картки, відкритої як «Мій профіль», або `''`. */
+export const readUserProfileViewId = search => {
+  const params = new URLSearchParams(search || '');
+  return params.get(USER_PROFILE_VIEW_PARAM) === USER_PROFILE_VIEW_VALUE ? params.get('userId') || '' : '';
+};
+
+/**
+ * Дотик кнопки: відкрити (`push`) або закрити. Закриття, коли сторінку
+ * відкрили дотиком, — крок назад (`back`), як і «назад» телефона; відкрита з
+ * адреси (перезавантаження) історії назад не має — тоді параметр знімається
+ * заміною (`replace`).
+ */
+export const planUserProfileViewToggle = ({ search, activeUserId, historyIdx = 0 }) => {
+  const params = new URLSearchParams(search || '');
+  if (activeUserId && readUserProfileViewId(search) === activeUserId) {
+    if (historyIdx > 0) return { action: 'back' };
+    params.delete(USER_PROFILE_VIEW_PARAM);
+    return { action: 'replace', search: `?${params.toString()}` };
+  }
+  params.set('userId', activeUserId);
+  params.set(USER_PROFILE_VIEW_PARAM, USER_PROFILE_VIEW_VALUE);
+  return { action: 'push', search: `?${params.toString()}` };
+};
