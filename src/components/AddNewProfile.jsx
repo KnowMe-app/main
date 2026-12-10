@@ -129,7 +129,15 @@ import { describeMatchingCardBloodBackfill } from 'utils/matchingCardBloodBackfi
 import { describeAvatarCacheControlBackfill, describeFeedPhotoThumbsBackfill } from 'utils/photoBackfillReport';
 import { normalizePhoneState } from './inputValidations';
 import { openComparedCard as openComparedCardNavigation, restoreComparedCard } from './comparedCardNavigation';
-import { isBackToCardList, planCardUrlWrite, planUserProfileViewToggle, readUserProfileViewId, shouldGoBackInHistory } from './cardListHistory';
+import {
+  USER_PROFILE_VIEW_STATE,
+  cardUrlSearchFor,
+  isBackToCardList,
+  planCardUrlWrite,
+  planUserProfileViewToggle,
+  readUserProfileViewId,
+  shouldGoBackInHistory,
+} from './cardListHistory';
 import InfoModal, { ModalTitle, ModalText, ModalActionRow, ModalDangerButton, ModalGhostButton } from './InfoModal';
 
 import { color, coloredCard, uiTokens } from './styles';
@@ -2650,12 +2658,12 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         locationSearch: location.search,
         pushListEntry,
       });
-      params.set('userId', activeUserId);
+      const nextCardSearch = cardUrlSearchFor(location.search, activeUserId);
       if (pushListEntry) {
         cardListReturnRef.current = { listKey: location.key, restoring: false };
       }
       navigate(
-        { pathname: location.pathname, search: `?${params.toString()}` },
+        { pathname: location.pathname, search: nextCardSearch },
         { replace: !pushListEntry }
       );
       return;
@@ -6121,10 +6129,11 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                   const plan = planUserProfileViewToggle({
                     search: location.search,
                     activeUserId: state.userId,
-                    historyIdx: window.history.state?.idx || 0,
+                    openedByButton: Boolean(location.state?.[USER_PROFILE_VIEW_STATE]),
                   });
                   if (plan.action === 'back') navigate(-1);
-                  else navigate({ pathname: location.pathname, search: plan.search }, { replace: plan.action === 'replace' });
+                  else if (plan.action === 'replace') navigate({ pathname: location.pathname, search: plan.search }, { replace: true });
+                  else navigate({ pathname: location.pathname, search: plan.search }, { state: { [USER_PROFILE_VIEW_STATE]: true } });
                 }}
               >
                 {profileViewUserId === state.userId ? '← Назад до форми' : 'Як бачить користувач («Мій профіль»)'}

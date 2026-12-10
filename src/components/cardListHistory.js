@@ -57,18 +57,32 @@ export const readUserProfileViewId = search => {
 
 /**
  * Дотик кнопки: відкрити (`push`) або закрити. Закриття, коли сторінку
- * відкрили дотиком, — крок назад (`back`), як і «назад» телефона; відкрита з
- * адреси (перезавантаження) історії назад не має — тоді параметр знімається
- * заміною (`replace`).
+ * відкрили дотиком (`openedByButton` — позначка в `location.state` її
+ * запису), — крок назад (`back`), як і «назад» телефона; відкрита з адреси
+ * історії назад не має — тоді параметр знімається заміною (`replace`).
+ * `history.state.idx` тут не годиться: react-router 6.4 його не пише.
  */
-export const planUserProfileViewToggle = ({ search, activeUserId, historyIdx = 0 }) => {
+export const USER_PROFILE_VIEW_STATE = 'userProfileViewPushed';
+
+export const planUserProfileViewToggle = ({ search, activeUserId, openedByButton = false }) => {
   const params = new URLSearchParams(search || '');
   if (activeUserId && readUserProfileViewId(search) === activeUserId) {
-    if (historyIdx > 0) return { action: 'back' };
+    if (openedByButton) return { action: 'back' };
     params.delete(USER_PROFILE_VIEW_PARAM);
     return { action: 'replace', search: `?${params.toString()}` };
   }
   params.set('userId', activeUserId);
   params.set(USER_PROFILE_VIEW_PARAM, USER_PROFILE_VIEW_VALUE);
   return { action: 'push', search: `?${params.toString()}` };
+};
+
+/**
+ * Адреса іншої картки: «Мій профіль» попередньої не переходить на нову —
+ * параметр знімається, і нова відкривається технічною формою.
+ */
+export const cardUrlSearchFor = (search, activeUserId) => {
+  const params = new URLSearchParams(search || '');
+  if (params.get('userId') !== activeUserId) params.delete(USER_PROFILE_VIEW_PARAM);
+  params.set('userId', activeUserId);
+  return `?${params.toString()}`;
 };
