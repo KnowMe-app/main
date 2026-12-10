@@ -5,6 +5,7 @@ const {
   historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
+  phoneSearchVariants,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -218,4 +219,13 @@ test('переслане повідомлення позначене автор�
 test('chatHeader: основа лінка на повідомлення один раз', () => {
   const flat = flattenExport({ chats: [{ id: -1001234, messages: [] }] });
   assert.equal(chatHeader(flat), '# лінк повідомлення: https://t.me/c/1234/<id> (id — перше число рядка)');
+});
+
+test('phoneSearchVariants: every spelling of a third-party number', () => {
+  assert.deepEqual(phoneSearchVariants('+380 (93) 000 00 00'),
+    ['+380 (93) 000 00 00', '380930000000', '+380930000000', '0930000000']);
+  assert.deepEqual(phoneSearchVariants('093-000-00-00'), ['093-000-00-00', '0930000000', '380930000000', '+380930000000']);
+  assert.deepEqual(phoneSearchVariants('930000000'), ['930000000', '380930000000', '+380930000000', '0930000000']);
+  assert.deepEqual(phoneSearchVariants('Агенція'), ['Агенція']);
+  assert.deepEqual(phoneSearchVariants(''), []);
 });

@@ -201,10 +201,14 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
    `userRole`, terms for each role on separate lines; drop nothing secondary.
 10. **Contacts.** Every channel, username, number and restriction ("Telegram
     only", "no calls") once, no duplicates. Never lose a contact: an own phone
-    → `phone`; a third-party one (clinic, curator, agency, ad) → the card
-    found by `phone` in searchId, or a separate draft (`agencyName`/`name`,
-    `userRole` cl/ag, `phone`, message link). Contact cards and group posts
-    with contacts are in `chat.txt` (see Batch prep).
+    → `phone`; a third-party one (clinic, curator, agency, ad) is always
+    written: look it up with `npm run intake:prep -- phone <number>` (every
+    spelling, see Batch prep); exactly one card or draft → a proposal on it
+    (message link + note: who shared it, where, when); none → a separate
+    draft (`agencyName`/`name`, `userRole` cl/ag, `phone`, message link,
+    note); several → the note of the person who shared it, «перевірити».
+    Contact cards and group posts with contacts are in `chat.txt` (see
+    Batch prep).
 11. **Negatives.** Keep meaningful absences, exclusions, refusals ("no
     abroad", "no full relocation", "no chronic diseases").
 12. **No over-summarising.** Never replace specifics with generic phrases
@@ -324,6 +328,7 @@ repository (personal data).
     npm run intake:prep -- flatten --export <batch_NNN.json> --out <dir>
     npm run intake:prep -- match --out <dir>
     npm run intake:prep -- report --log <log.json>
+    npm run intake:prep -- phone <number or name> […]
 
 - `flatten` (no database): `<dir>/chat.txt` starts with the message link
   base (`# лінк повідомлення: https://t.me/c/<chat>/<id>`, once, not per line),
@@ -375,6 +380,19 @@ repository (personal data).
   those targets only, lines cut to the width — read notes this way, one call
   per batch for all targets with new facts, never the whole file.
 - `report`: one table from the runner's log (card, action, fields, errors).
+- `phone <number or name> […]` (read-only, inspector's rules, like `match`):
+  a third-party contact in searchId under every spelling of the number (as
+  written, digits only, `380…`, `+380…`, `0…`, plus the app's own search
+  variants) or of a name (`name`, `agencyName`, `telegram`). Prints only
+  card/draft ids with the matched field and the action: one → proposal,
+  none → new draft, several → «перевірити». No custom database scripts for
+  this.
+- Every participant of a batch (a sender or one who only joined) ends up
+  with at least `idN` in `telegram` of a card or draft: after writing,
+  compare all `idN` of `senders.json` with the targets in `match.json` and
+  the plan, and write the missing ones (`idN` + `telegramId` note line).
+  Spam or a contact without facts is no exception — a draft with `idN` and
+  a note line on what it posted.
 - `due --at <YYYY-MM-DD> --weeks N [--days D]` or `due --transfer
   <YYYY-MM-DD> [--embryo-day 5]`: expected delivery date (40 weeks) for
   `lastDelivery`.
