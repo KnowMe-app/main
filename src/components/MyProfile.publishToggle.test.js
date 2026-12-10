@@ -19,7 +19,10 @@ describe('my-profile publication toggle', () => {
     );
 
     expect(hideProfileBody).toContain('publish: false, publishAudience: null');
-    expect(hideProfileBody).toContain("await saveState(nextState, { directFields: ['publish', 'publishAudience'] });");
+    expect(hideProfileBody).toContain("await savePublication(nextState, ['publish', 'publishAudience']);");
+    // Власниця пише через `saveState` з прямими полями, адмін — через `onCommit`.
+    expect(source).toContain('? Promise.resolve(adminProfile.onCommit(nextState, directFields))');
+    expect(source).toContain(': saveState(nextState, { directFields }));');
   });
 
   // Сховати анкету — це не лише `publish: false` в самій анкеті: у стрічці її
@@ -55,7 +58,7 @@ describe('my-profile publication toggle', () => {
   // пропозицій, тож застереження стоїть поруч із кнопкою, а не тостом після.
   it('offers liked-only publication with the caveat next to the button', () => {
     const card = source.slice(source.indexOf('data-testid="publish-card"'), source.indexOf('</SubmitWrap>'));
-    expect(card).toContain('canOfferLikedAudience ? (');
+    expect(card).toContain('canOfferLikedAudience && !isAdminEditor ? (');
     // Кнопка не вмикає режим сама — спершу модалка з підтвердженням.
     expect(card).toContain('onClick={requestLikedAudiencePublication}');
     expect(card).toContain('isPublished ? likedTexts.restrictButton : likedTexts.publishButton');

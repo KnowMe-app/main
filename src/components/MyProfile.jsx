@@ -2670,7 +2670,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   }, [adminPrograms, isAdminEditor, language, onLegacyProgramsRemoved, userId]);
   const firstSectionKey = visibleSections[0]?.key || 'personal';
   const navSections = useMemo(() => (isAdminEditor
-    ? visibleSections.filter(section => !adminProfile.isDraft || section.custom !== 'programs')
+    ? [
+      ...visibleSections.filter(section => !adminProfile.isDraft || section.custom !== 'programs'),
+      ...(adminProfile.isDraft ? [] : [{ key: 'publish', title: 'Публікація', isVirtual: true }]),
+    ]
     : candidateGuest ? [
     // Вхід (Telegram, Google, пошта з паролем) — угорі, далі розділи анкети; фото й публікація
     // відкриваються після збереження (акаунта до нього немає).
@@ -3516,6 +3519,20 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     return false;
   };
 
+  // Публікацію з «Як бачить користувач» робить адмін, а не власниця: запис
+  // іде адмінським збереженням картки (`adminProfile.onCommit` →
+  // `handleSubmit` в `AddNewProfile`), бо `saveState` пише лише власну анкету.
+  // Помилку запису показує сам `AddNewProfile`, тож тост успіху — лише власниці.
+  // Перелік вподобаних (`setOwnLikedAudienceEntries`) веде лише власниця:
+  // адмінська публікація для всіх знімає `publishAudience`, і картка без
+  // `audience` доступу за тими записами вже не дає.
+  const savePublication = (nextState, directFields) => (isAdminEditor
+    ? Promise.resolve(adminProfile.onCommit(nextState, directFields))
+    : saveState(nextState, { directFields }));
+  const announcePublication = message => {
+    if (!isAdminEditor) toast.success(uiText(message, language));
+  };
+
   const publishProfile = async () => {
     if (!isProfileAccessConfirmed) {
       await handleAuthConfirm();
@@ -3534,10 +3551,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     setState(nextState);
 
     try {
-      await saveState(nextState, { directFields: ['publish', 'publishAudience'] });
-      if (wasLikedAudience) await closeLikedAudience();
-      localStorage.removeItem(MY_PROFILE_DRAFT_STORAGE_KEY);
-      toast.success(uiText('Анкету опубліковано', language));
+      await savePublication(nextState, ['publish', 'publishAudience']);
+      if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
+      if (!isAdminEditor) localStorage.removeItem(MY_PROFILE_DRAFT_STORAGE_KEY);
+      announcePublication('Анкету опубліковано');
     } catch (error) {
       console.error('publish error', error);
       toast.error(uiText('Не вдалося опублікувати анкету. Спробуйте ще раз', language));
@@ -3562,9 +3579,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     setState(nextState);
 
     try {
-      await saveState(nextState, { directFields: ['publish', 'publishAudience'] });
-      if (wasLikedAudience) await closeLikedAudience();
-      toast.success(uiText('Анкету знято з публікації', language));
+      await savePublication(nextState, ['publish', 'publishAudience']);
+      if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
+      announcePublication('Анкету знято з публікації');
     } catch (error) {
       console.error('hide profile error', error);
       toast.error(uiText('Не вдалося зняти анкету з публікації. Спробуйте ще раз', language));
@@ -3596,10 +3613,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     stateRef.current = nextState;
     setState(nextState);
     try {
-      await saveState(nextState, { directFields: ['publish', 'publishAudience', 'hiddenRoles'] });
-      if (wasLikedAudience) await closeLikedAudience();
-      localStorage.removeItem(MY_PROFILE_DRAFT_STORAGE_KEY);
-      toast.success(uiText('Анкету опубліковано', language));
+      await savePublication(nextState, ['publish', 'publishAudience', 'hiddenRoles']);
+      if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
+      if (!isAdminEditor) localStorage.removeItem(MY_PROFILE_DRAFT_STORAGE_KEY);
+      announcePublication('Анкету опубліковано');
     } catch (error) {
       console.error('publish role error', error);
       toast.error(uiText('Не вдалося опублікувати анкету. Спробуйте ще раз', language));
@@ -3718,8 +3735,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     stateRef.current = nextState;
     setState(nextState);
     try {
-      await saveState(nextState, { directFields: ['hiddenRoles'] });
-      toast.success(uiText('Анкету знято з публікації', language));
+      await savePublication(nextState, ['hiddenRoles']);
+      announcePublication('Анкету знято з публікації');
     } catch (error) {
       console.error('unpublish role error', error);
       if (stateRef.current === nextState) {
@@ -4271,12 +4288,14 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   const likedTexts = LIKED_AUDIENCE_TEXTS[resolveLikedAudienceKind(rolesList)];
   // Посилання — лише на особисту анкету (`listShareableProfileRoles`): картка
   // агенції — це програми, а під них знімку потрібна власна перевірка.
-  const canShareByLink = Boolean(userId) && !profileLoading
+  const canShareByLink = !isAdminEditor && Boolean(userId) && !profileLoading
     && listShareableProfileRoles({ role: rolesList }, selectedRole).length > 0;
   // Скільки способів показати анкету має ця людина: стрічка завжди, коло
   // вподобаних і посилання — не в кожної ролі. Один спосіб — і блок лишається
   // простим: кнопка без назв і пояснень.
-  const visibilityWayCount = 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0);
+  // Адмінові з «Як бачить користувач» — лише стрічка: коло вподобаних і
+  // посилання веде сама власниця.
+  const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0);
   // Скільки анкет справді в стрічці — для підсумку над рядками «Публікації».
   const publishedRoleCount = isPublished || isLikedAudience
     ? (rolesList.length ? rolesList.filter(role => !hiddenRoles.includes(role)).length : 1)
@@ -4676,6 +4695,239 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       );
     });
 
+  // Блок «Публікація» — спільний для «Мого профілю» й адмінського «Як бачить
+  // користувач»; власницькі частини (коло вподобаних, посилання, очищення,
+  // способи входу) адмінові не показуються (`isAdminEditor`).
+  const publishCard = (
+    <SubmitWrap id={sectionAnchorId('publish')} ref={node => { sectionRefs.current.publish = node; }} data-testid="publish-card">
+      <PublishHead>
+        <SectionHeading tabIndex={-1} data-section-heading>{uiText('Публікація', language)}</SectionHeading>
+        <span data-testid="publish-status">
+          {uiText(isLikedAudience
+            ? 'Анкету бачать лише ті, кого ви вподобали. Для решти її немає ні в стрічці, ні в пошуку'
+            : publishedRoleCount > 0
+              ? 'Анкету бачать у стрічці. Приховати її можна будь-коли'
+              : shareCount > 0
+                ? 'Анкети немає ні в стрічці, ні в пошуку — її бачать лише ті, кому ви надіслали посилання'
+                : visibilityWayCount > 1
+                  ? 'Анкету поки не бачить ніхто. Перегляньте її й оберіть, хто її бачитиме'
+                  : 'Анкету поки не видно в стрічці. Опублікуйте, коли будете готові', language)}
+        </span>
+      </PublishHead>
+      {/* Перегляд — перед рішенням: спершу подивитись, як анкету побачать,
+          і лише тоді обирати, кому її показати. Прев'ю — один блок з
+          перемикачем ролей, а не по повній картці на роль. */}
+      {/* Адмінові прев'ю вже відкрите вгорі сторінки. */}
+      {showCardPreview && previewCards.length && !isAdminEditor ? (
+        <MyProfileCardPreview
+          previews={previewCards}
+          language={language}
+          rates={programRates}
+          displayCurrency={programDisplayCurrency}
+          onDisplayCurrencyChange={setProgramDisplayCurrency}
+        />
+      ) : null}
+      {missingPublishFields.length ? (
+        <PublishMissing data-testid="publish-missing">
+          <span>{uiText('Щоб опублікувати, бракує полів: {count}', language, { count: missingPublishFields.length })}</span>
+          <PublishMissingList>
+            {missingPublishFields.map(fieldName => (
+              <PublishMissingChip
+                key={fieldName}
+                type="button"
+                onClick={event => scrollToField(fieldName, event)}
+              >
+                {resolveRequiredFieldLabel(fieldName)}
+              </PublishMissingChip>
+            ))}
+          </PublishMissingList>
+        </PublishMissing>
+      ) : null}
+      {/* «Варто дописати» — поруч із публікацією, а не в липкій шапці: на
+          телефоні чотири чіпи там забирали третину екрана над кожним полем,
+          і на саму анкету лишалась половина висоти. */}
+      {nextEmptyFields.length && !editingProgram ? (
+        <NextFieldsRow data-testid="profile-next-fields">
+          <span>{uiText('Варто дописати:', language)}</span>
+          {nextEmptyFields.map(name => (
+            <NextFieldChip key={name} type="button" onClick={event => scrollToField(name, event)}>
+              {resolveRequiredFieldLabel(name)}
+            </NextFieldChip>
+          ))}
+        </NextFieldsRow>
+      ) : null}
+      {visibilityWayCount > 1 ? (
+        <WaysTitle>{uiText('Хто бачитиме анкету', language)}</WaysTitle>
+      ) : null}
+      <WayCard $plain={visibilityWayCount < 2} $current={visibilityWayCount > 1 && publishedRoleCount > 0 && !isLikedAudience} data-testid="publish-way-feed">
+        {visibilityWayCount > 1 ? (
+          <>
+            <WayHead>
+              <b>{uiText('Усі в стрічці', language)}</b>
+              {publishedRoleCount > 0 && !isLikedAudience ? <WayTag $current>{uiText('Зараз так', language)}</WayTag> : null}
+            </WayHead>
+            <WayText>{uiText(likedTexts === LIKED_AUDIENCE_TEXTS.organisation
+              ? 'Анкету й програми знаходять у стрічці й пошуку всі, хто увійшов у KnowMe. Так звернень найбільше.'
+              : 'Анкету знаходять у стрічці й пошуку агенції, клініки й біологічні батьки. Так пропозицій найбільше.', language)}</WayText>
+          </>
+        ) : null}
+      {rolesList.length > 1 ? (
+        <RoleActionList>
+          {rolesList.map(role => {
+            const label = MY_PROFILE_ANKETA_LABELS[role]
+              || MY_PROFILE_ROLE_OPTIONS.find(option => option.value === role)?.label
+              || role;
+            const rolePublished = (isPublished || isLikedAudience) && !hiddenRoles.includes(role);
+            const roleNeedsFields = !rolePublished && listMissingRequiredFields(role, state).length > 0;
+            return (
+              <RoleActionRow key={role} data-testid={`publish-role-${role}`}>
+                <RoleActionMeta>
+                  <b>{uiText(label, language)}</b>
+                  {rolePublished ? (
+                    <RolePublishStatus>{uiText(isLikedAudience ? 'Лише обраним' : 'У стрічці', language)}</RolePublishStatus>
+                  ) : null}
+                </RoleActionMeta>
+                <RoleActionPair $primary={!rolePublished && !roleNeedsFields}>
+                  {rolePublished ? (
+                    <RolePairMainBtn type="button" onClick={() => unpublishRole(role)}>
+                      {uiText('Приховати', language)}
+                    </RolePairMainBtn>
+                  ) : (
+                    <RolePairMainBtn type="button" onClick={() => publishRole(role)}>
+                      {uiText(roleNeedsFields ? 'Заповнити поля' : 'Опублікувати', language)}
+                    </RolePairMainBtn>
+                  )}
+                </RoleActionPair>
+              </RoleActionRow>
+            );
+          })}
+        </RoleActionList>
+      ) : (
+        // Одна анкета — одна кнопка. З роллю дія та сама, що й у рядку ролі
+        // (`publishRole`/`unpublishRole`); анкета без ролі —
+        // `publishProfile`/`hideProfile`.
+        <PublishSingleAction data-testid={rolesList[0] ? `publish-role-${rolesList[0]}` : undefined}>
+              {rolesList[0] ? (
+                isLikedAudience ? (
+                  <SubmitBtn type="button" $muted={missingReadinessFields.length > 0} onClick={() => publishRole(rolesList[0])}>
+                    {uiText(missingReadinessFields.length ? 'Заповнити обовʼязкові поля' : 'Опублікувати для всіх', language)}
+                  </SubmitBtn>
+                ) : publishedRoleCount > 0 ? (
+                  <UnpublishBtn type="button" onClick={() => unpublishRole(rolesList[0])}>{uiText('Приховати анкету', language)}</UnpublishBtn>
+                ) : (
+                  <SubmitBtn type="button" $muted={missingReadinessFields.length > 0} onClick={() => publishRole(rolesList[0])}>
+                    {uiText(feedPublishLabel, language)}
+                  </SubmitBtn>
+                )
+              ) : isPublished ? (
+                <UnpublishBtn type="button" onClick={hideProfile}>{uiText('Зняти з публікації', language)}</UnpublishBtn>
+              ) : (
+                <SubmitBtn type="button" $muted={missingReadinessFields.length > 0} onClick={publishProfile}>
+                  {uiText(feedPublishLabel, language)}
+                </SubmitBtn>
+              )}
+        </PublishSingleAction>
+      )}
+        {isLikedAudience && rolesList.length > 1 ? (
+          <LikedAudienceBtn type="button" onClick={publishProfile}>{uiText('Опублікувати для всіх', language)}</LikedAudienceBtn>
+        ) : null}
+      </WayCard>
+      {canOfferLikedAudience && !isAdminEditor ? (
+        <WayCard $current={isLikedAudience} data-testid="publish-liked-audience">
+          <WayHead>
+            <b>{uiText('Лише ті, кого ви вподобали', language)}</b>
+            {isLikedAudience ? <WayTag $current>{uiText('Зараз так', language)}</WayTag> : null}
+          </WayHead>
+          {isLikedAudience ? (
+            <WayText>
+              {likedAudienceCount === 0
+                ? uiText(likedTexts.nobodyYet, language)
+                : likedAudienceCount > 0
+                  ? uiText('Зараз анкету бачать: {count}. Знімете вподобання — і для них вона одразу закриється.', language, { count: likedAudienceCount })
+                  : uiText(likedTexts.howTo, language)}
+            </WayText>
+          ) : (
+            <WayText>{uiText(likedTexts.offer, language)}</WayText>
+          )}
+          <WayText $muted>{uiText(likedTexts.caveat, language)}</WayText>
+          {isLikedAudience ? (
+            <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Приховати анкету', language)}</LikedAudienceBtn>
+          ) : (
+            <LikedAudienceBtn type="button" onClick={requestLikedAudiencePublication}>
+              {uiText(isPublished ? likedTexts.restrictButton : likedTexts.publishButton, language)}
+            </LikedAudienceBtn>
+          )}
+        </WayCard>
+      ) : null}
+      {/* Посилання — третій спосіб показу, і найанонімніший: анкети немає ні
+          в стрічці, ні в пошуку, а бачить її лише той, кому власниця сама
+          надішле посилання. Стояв він окремою карткою «Поділитися анкетою»
+          під «Публікацією», і читався як ще одна функція, а не як відповідь
+          на те саме питання. Лише над прочитаною анкетою (`userId` ставить
+          вдале читання): над локальною чернеткою після збою знімок оновився б
+          чужим станом. */}
+      {canShareByLink ? (
+        <WayCard $current={shareCount > 0 && publishedRoleCount === 0} ref={node => { sectionRefs.current.share = node; }} data-testid="publish-way-link">
+          <WayHead>
+            <b>{uiText('Лише за посиланням', language)}</b>
+            {shareCount > 0 && publishedRoleCount === 0
+              ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
+              : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
+          </WayHead>
+          <WayText>{uiText('Анкети немає ні в стрічці, ні в пошуку. Ви самі надсилаєте посилання тим, кому бажаєте, — акаунт у KnowMe їм не потрібен. Що видно за посиланням, вирішуєте ви, а відкликати його можна будь-коли.', language)}</WayText>
+          {publishedRoleCount > 0 && !isLikedAudience ? (
+            <WayText $muted>{uiText('Зараз анкета ще й у стрічці. Щоб її бачили лише за посиланням, приховайте її.', language)}</WayText>
+          ) : null}
+          <MyProfileShare
+            ref={shareBlockRef}
+            uid={userId}
+            getProfile={getShareProfile}
+            profile={state}
+            roles={rolesList}
+            selectedRole={selectedRole}
+            language={language}
+            embedded
+            onSharesChange={setShareCount}
+            onFillField={scrollToField}
+          />
+        </WayCard>
+      ) : null}
+      {isProfileAccessConfirmed && !isAdminEditor ? (
+        <ClearAnketaList data-testid="publish-clear-list">
+          {rolesList.length > 1 ? rolesList.map(role => (
+            <ClearAnketaBtn
+              key={role}
+              type="button"
+              data-testid={`publish-clear-role-${role}`}
+              onClick={() => { setClearRoleTarget(role); setShowInfoModal('delConfirm'); }}
+            >
+              <FiTrash2 size={16} aria-hidden="true" />
+              {uiText('Очистити дані: {role}', language, {
+                role: uiText(MY_PROFILE_ROLE_OPTIONS.find(option => option.value === role)?.label || role, language),
+              })}
+            </ClearAnketaBtn>
+          )) : (
+            <ClearAnketaBtn
+              type="button"
+              data-testid="publish-clear-profile"
+              onClick={() => { setClearRoleTarget(''); setShowInfoModal('delConfirm'); }}
+            >
+              <FiTrash2 size={16} aria-hidden="true" />
+              {uiText('Очистити анкету', language)}
+            </ClearAnketaBtn>
+          )}
+        </ClearAnketaList>
+      ) : null}
+      {/* Способи входу: Telegram, Google і пошта відкривають один акаунт.
+          Без привʼязки вхід новим способом заводив другий акаунт із
+          порожньою анкетою; спосіб, що вже відкриває інший акаунт, зливає
+          той акаунт у цей (`functions/accountMerge.js`). Після злиття
+          сторінка перечитується: долиті поля прийшли з сервера. */}
+      {isProfileAccessConfirmed && !isAdminEditor ? <TelegramLinkCard auth={auth} language={language} onMerged={handleAccountMerged} /> : null}
+      {isProfileAccessConfirmed && !isAdminEditor ? <SignInMethodsCard auth={auth} language={language} onMerged={handleAccountMerged} /> : null}
+    </SubmitWrap>
+  );
+
   if (adminProfile) {
     return (
       <Page
@@ -4696,6 +4948,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
           closedLabel="Переглянути анкету"
         />
         {profileSections}
+        {/* Чернетка — ще не анкета: публікувати нічого. */}
+        {adminProfile.isDraft ? null : publishCard}
       </Page>
     );
   }
@@ -5000,232 +5254,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
         (вигляд — у коментарях до `PublishHead` і `WayCard`). «Очистити»
         питає підтвердження тією самою модалкою (`clearRoleTarget`), що й
         пункт меню «⋮». */}
-    {candidateGuest ? (candidateRole ? candidateSaveCard : null) : <SubmitWrap id={sectionAnchorId('publish')} ref={node => { sectionRefs.current.publish = node; }} data-testid="publish-card">
-      <PublishHead>
-        <SectionHeading tabIndex={-1} data-section-heading>{uiText('Публікація', language)}</SectionHeading>
-        <span data-testid="publish-status">
-          {uiText(isLikedAudience
-            ? 'Анкету бачать лише ті, кого ви вподобали. Для решти її немає ні в стрічці, ні в пошуку'
-            : publishedRoleCount > 0
-              ? 'Анкету бачать у стрічці. Приховати її можна будь-коли'
-              : shareCount > 0
-                ? 'Анкети немає ні в стрічці, ні в пошуку — її бачать лише ті, кому ви надіслали посилання'
-                : visibilityWayCount > 1
-                  ? 'Анкету поки не бачить ніхто. Перегляньте її й оберіть, хто її бачитиме'
-                  : 'Анкету поки не видно в стрічці. Опублікуйте, коли будете готові', language)}
-        </span>
-      </PublishHead>
-      {/* Перегляд — перед рішенням: спершу подивитись, як анкету побачать,
-          і лише тоді обирати, кому її показати. Прев'ю — один блок з
-          перемикачем ролей, а не по повній картці на роль. */}
-      {showCardPreview && previewCards.length ? (
-        <MyProfileCardPreview
-          previews={previewCards}
-          language={language}
-          rates={programRates}
-          displayCurrency={programDisplayCurrency}
-          onDisplayCurrencyChange={setProgramDisplayCurrency}
-        />
-      ) : null}
-      {missingPublishFields.length ? (
-        <PublishMissing data-testid="publish-missing">
-          <span>{uiText('Щоб опублікувати, бракує полів: {count}', language, { count: missingPublishFields.length })}</span>
-          <PublishMissingList>
-            {missingPublishFields.map(fieldName => (
-              <PublishMissingChip
-                key={fieldName}
-                type="button"
-                onClick={event => scrollToField(fieldName, event)}
-              >
-                {resolveRequiredFieldLabel(fieldName)}
-              </PublishMissingChip>
-            ))}
-          </PublishMissingList>
-        </PublishMissing>
-      ) : null}
-      {/* «Варто дописати» — поруч із публікацією, а не в липкій шапці: на
-          телефоні чотири чіпи там забирали третину екрана над кожним полем,
-          і на саму анкету лишалась половина висоти. */}
-      {nextEmptyFields.length && !editingProgram ? (
-        <NextFieldsRow data-testid="profile-next-fields">
-          <span>{uiText('Варто дописати:', language)}</span>
-          {nextEmptyFields.map(name => (
-            <NextFieldChip key={name} type="button" onClick={event => scrollToField(name, event)}>
-              {resolveRequiredFieldLabel(name)}
-            </NextFieldChip>
-          ))}
-        </NextFieldsRow>
-      ) : null}
-      {visibilityWayCount > 1 ? (
-        <WaysTitle>{uiText('Хто бачитиме анкету', language)}</WaysTitle>
-      ) : null}
-      <WayCard $plain={visibilityWayCount < 2} $current={visibilityWayCount > 1 && publishedRoleCount > 0 && !isLikedAudience} data-testid="publish-way-feed">
-        {visibilityWayCount > 1 ? (
-          <>
-            <WayHead>
-              <b>{uiText('Усі в стрічці', language)}</b>
-              {publishedRoleCount > 0 && !isLikedAudience ? <WayTag $current>{uiText('Зараз так', language)}</WayTag> : null}
-            </WayHead>
-            <WayText>{uiText(likedTexts === LIKED_AUDIENCE_TEXTS.organisation
-              ? 'Анкету й програми знаходять у стрічці й пошуку всі, хто увійшов у KnowMe. Так звернень найбільше.'
-              : 'Анкету знаходять у стрічці й пошуку агенції, клініки й біологічні батьки. Так пропозицій найбільше.', language)}</WayText>
-          </>
-        ) : null}
-      {rolesList.length > 1 ? (
-        <RoleActionList>
-          {rolesList.map(role => {
-            const label = MY_PROFILE_ANKETA_LABELS[role]
-              || MY_PROFILE_ROLE_OPTIONS.find(option => option.value === role)?.label
-              || role;
-            const rolePublished = (isPublished || isLikedAudience) && !hiddenRoles.includes(role);
-            const roleNeedsFields = !rolePublished && listMissingRequiredFields(role, state).length > 0;
-            return (
-              <RoleActionRow key={role} data-testid={`publish-role-${role}`}>
-                <RoleActionMeta>
-                  <b>{uiText(label, language)}</b>
-                  {rolePublished ? (
-                    <RolePublishStatus>{uiText(isLikedAudience ? 'Лише обраним' : 'У стрічці', language)}</RolePublishStatus>
-                  ) : null}
-                </RoleActionMeta>
-                <RoleActionPair $primary={!rolePublished && !roleNeedsFields}>
-                  {rolePublished ? (
-                    <RolePairMainBtn type="button" onClick={() => unpublishRole(role)}>
-                      {uiText('Приховати', language)}
-                    </RolePairMainBtn>
-                  ) : (
-                    <RolePairMainBtn type="button" onClick={() => publishRole(role)}>
-                      {uiText(roleNeedsFields ? 'Заповнити поля' : 'Опублікувати', language)}
-                    </RolePairMainBtn>
-                  )}
-                </RoleActionPair>
-              </RoleActionRow>
-            );
-          })}
-        </RoleActionList>
-      ) : (
-        // Одна анкета — одна кнопка. З роллю дія та сама, що й у рядку ролі
-        // (`publishRole`/`unpublishRole`); анкета без ролі —
-        // `publishProfile`/`hideProfile`.
-        <PublishSingleAction data-testid={rolesList[0] ? `publish-role-${rolesList[0]}` : undefined}>
-              {rolesList[0] ? (
-                isLikedAudience ? (
-                  <SubmitBtn type="button" $muted={missingReadinessFields.length > 0} onClick={() => publishRole(rolesList[0])}>
-                    {uiText(missingReadinessFields.length ? 'Заповнити обовʼязкові поля' : 'Опублікувати для всіх', language)}
-                  </SubmitBtn>
-                ) : publishedRoleCount > 0 ? (
-                  <UnpublishBtn type="button" onClick={() => unpublishRole(rolesList[0])}>{uiText('Приховати анкету', language)}</UnpublishBtn>
-                ) : (
-                  <SubmitBtn type="button" $muted={missingReadinessFields.length > 0} onClick={() => publishRole(rolesList[0])}>
-                    {uiText(feedPublishLabel, language)}
-                  </SubmitBtn>
-                )
-              ) : isPublished ? (
-                <UnpublishBtn type="button" onClick={hideProfile}>{uiText('Зняти з публікації', language)}</UnpublishBtn>
-              ) : (
-                <SubmitBtn type="button" $muted={missingReadinessFields.length > 0} onClick={publishProfile}>
-                  {uiText(feedPublishLabel, language)}
-                </SubmitBtn>
-              )}
-        </PublishSingleAction>
-      )}
-        {isLikedAudience && rolesList.length > 1 ? (
-          <LikedAudienceBtn type="button" onClick={publishProfile}>{uiText('Опублікувати для всіх', language)}</LikedAudienceBtn>
-        ) : null}
-      </WayCard>
-      {canOfferLikedAudience ? (
-        <WayCard $current={isLikedAudience} data-testid="publish-liked-audience">
-          <WayHead>
-            <b>{uiText('Лише ті, кого ви вподобали', language)}</b>
-            {isLikedAudience ? <WayTag $current>{uiText('Зараз так', language)}</WayTag> : null}
-          </WayHead>
-          {isLikedAudience ? (
-            <WayText>
-              {likedAudienceCount === 0
-                ? uiText(likedTexts.nobodyYet, language)
-                : likedAudienceCount > 0
-                  ? uiText('Зараз анкету бачать: {count}. Знімете вподобання — і для них вона одразу закриється.', language, { count: likedAudienceCount })
-                  : uiText(likedTexts.howTo, language)}
-            </WayText>
-          ) : (
-            <WayText>{uiText(likedTexts.offer, language)}</WayText>
-          )}
-          <WayText $muted>{uiText(likedTexts.caveat, language)}</WayText>
-          {isLikedAudience ? (
-            <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Приховати анкету', language)}</LikedAudienceBtn>
-          ) : (
-            <LikedAudienceBtn type="button" onClick={requestLikedAudiencePublication}>
-              {uiText(isPublished ? likedTexts.restrictButton : likedTexts.publishButton, language)}
-            </LikedAudienceBtn>
-          )}
-        </WayCard>
-      ) : null}
-      {/* Посилання — третій спосіб показу, і найанонімніший: анкети немає ні
-          в стрічці, ні в пошуку, а бачить її лише той, кому власниця сама
-          надішле посилання. Стояв він окремою карткою «Поділитися анкетою»
-          під «Публікацією», і читався як ще одна функція, а не як відповідь
-          на те саме питання. Лише над прочитаною анкетою (`userId` ставить
-          вдале читання): над локальною чернеткою після збою знімок оновився б
-          чужим станом. */}
-      {canShareByLink ? (
-        <WayCard $current={shareCount > 0 && publishedRoleCount === 0} ref={node => { sectionRefs.current.share = node; }} data-testid="publish-way-link">
-          <WayHead>
-            <b>{uiText('Лише за посиланням', language)}</b>
-            {shareCount > 0 && publishedRoleCount === 0
-              ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
-              : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
-          </WayHead>
-          <WayText>{uiText('Анкети немає ні в стрічці, ні в пошуку. Ви самі надсилаєте посилання тим, кому бажаєте, — акаунт у KnowMe їм не потрібен. Що видно за посиланням, вирішуєте ви, а відкликати його можна будь-коли.', language)}</WayText>
-          {publishedRoleCount > 0 && !isLikedAudience ? (
-            <WayText $muted>{uiText('Зараз анкета ще й у стрічці. Щоб її бачили лише за посиланням, приховайте її.', language)}</WayText>
-          ) : null}
-          <MyProfileShare
-            ref={shareBlockRef}
-            uid={userId}
-            getProfile={getShareProfile}
-            profile={state}
-            roles={rolesList}
-            selectedRole={selectedRole}
-            language={language}
-            embedded
-            onSharesChange={setShareCount}
-            onFillField={scrollToField}
-          />
-        </WayCard>
-      ) : null}
-      {isProfileAccessConfirmed ? (
-        <ClearAnketaList data-testid="publish-clear-list">
-          {rolesList.length > 1 ? rolesList.map(role => (
-            <ClearAnketaBtn
-              key={role}
-              type="button"
-              data-testid={`publish-clear-role-${role}`}
-              onClick={() => { setClearRoleTarget(role); setShowInfoModal('delConfirm'); }}
-            >
-              <FiTrash2 size={16} aria-hidden="true" />
-              {uiText('Очистити дані: {role}', language, {
-                role: uiText(MY_PROFILE_ROLE_OPTIONS.find(option => option.value === role)?.label || role, language),
-              })}
-            </ClearAnketaBtn>
-          )) : (
-            <ClearAnketaBtn
-              type="button"
-              data-testid="publish-clear-profile"
-              onClick={() => { setClearRoleTarget(''); setShowInfoModal('delConfirm'); }}
-            >
-              <FiTrash2 size={16} aria-hidden="true" />
-              {uiText('Очистити анкету', language)}
-            </ClearAnketaBtn>
-          )}
-        </ClearAnketaList>
-      ) : null}
-      {/* Способи входу: Telegram, Google і пошта відкривають один акаунт.
-          Без привʼязки вхід новим способом заводив другий акаунт із
-          порожньою анкетою; спосіб, що вже відкриває інший акаунт, зливає
-          той акаунт у цей (`functions/accountMerge.js`). Після злиття
-          сторінка перечитується: долиті поля прийшли з сервера. */}
-      {isProfileAccessConfirmed ? <TelegramLinkCard auth={auth} language={language} onMerged={handleAccountMerged} /> : null}
-      {isProfileAccessConfirmed ? <SignInMethodsCard auth={auth} language={language} onMerged={handleAccountMerged} /> : null}
-    </SubmitWrap>}
+    {candidateGuest ? (candidateRole ? candidateSaveCard : null) : publishCard}
     {/* Відступу під панель немає: панель ховається, щойно блок «Публікація»
         входить у кадр, а він і є низ сторінки — тож закрити собою вона нічого
         не може. Відступ у 76 px стояв під «Публікацією» порожнім місцем. */}
