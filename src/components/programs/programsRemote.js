@@ -72,6 +72,17 @@ export const writeProgramsToDb = async (uid, items, at, options = {}) => {
 
 setProgramsTransport({ read: readProgramsFromDb, write: writeProgramsToDb });
 
+/**
+ * Чи картка справді в стрічці з роллю агенції — перевірка після збереження
+ * публікації: писач анкети помилку запису показує сам і далі її не кидає,
+ * тож успіх доводить лише перечитана картка.
+ */
+export const isAgencyCardInFeed = async uid => {
+  const card = (await get(ref(database, `${MATCHING_CARDS_ROOT}/${uid}`))).val();
+  const feedDate = card?.[MATCHING_CARD_FEED_FIELD];
+  return listProfileRoles(card).includes('ag') && typeof feedDate === 'string' && Boolean(feedDate);
+};
+
 export const importAgencyProgram = async (uid, input, { profile = null } = {}) => {
   if (typeof input?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(input.id)) {
     throw new Error('Вкажіть id програми латиницею, цифрами, дефісами або підкресленнями (до 40 знаків).');

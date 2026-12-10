@@ -536,6 +536,12 @@ export const normalizeProgram = (raw, id) => {
     const extras = normalizePaymentExtras(raw.payments[key]);
     // Основна виплата гарантована за означенням — позначка їй ні до чого.
     if (key === 'final') delete extras.guaranteed;
+    // КС буває першим і повторним з різною сумою («1 500 €, повторне —
+    // 1 000 €»): друга сума — `repeatAmount` у валюті першої.
+    if (key === 'cSection') {
+      const repeatAmount = Number(raw.payments.cSection.repeatAmount);
+      if (Number.isFinite(repeatAmount) && repeatAmount > 0 && repeatAmount <= 1000000000) extras.repeatAmount = repeatAmount;
+    }
     payments[key] = { ...money, ...extras };
   });
   const otherPayments = normalizeLabeledPayments(raw.otherPayments);
@@ -1129,22 +1135,77 @@ export const listProgramPayments = program => {
  * масивах — `otherPayments` (так їх пише редактор) і `bonuses` (старі
  * записи), — але для читачки це та сама річ.
  */
-export const listProgramBonuses = program => {
+export const listProgramBonuses = (program, { facts = null } = {}) => {
   if (!program) return [];
   const known = listExtraPaymentFields(program.type)
     .filter(({ key }) => program.payments?.[key])
-    .map(({ key, label }) => ({
-      key,
-      label,
-      money: program.payments[key],
-      guaranteed: isGuaranteedPayment(key, program.payments[key]),
-      ...paymentExtras(program.payments[key]),
-    }));
+    .flatMap(({ key, label }) => {
+      const entry = {
+        key,
+        label,
+        money: program.payments[key],
+        guaranteed: isGuaranteedPayment(key, program.payments[key]),
+        ...paymentExtras(program.payments[key]),
+      };
+      return key === 'cSection' ? cSectionVariants(entry, facts) : [entry];
+    });
   return [...known, ...labeledEntries(program.otherPayments, 'other'), ...labeledEntries(program.bonuses, 'bonus')];
 };
 
+export const CSECTION_REPEAT_KEY = 'cSection-repeat';
+
+/**
+ * Кесарів розтин з окремою сумою за повторний (`repeatAmount`) — два
+ * варіанти, з яких підходить один. Скільки КС у читачки, відомо з анкети
+ * (`facts.csections`): жодного — лише перший КС («Кесарів розтин»), один і
+ * більше — лише повторний. Невідомо — обидва, і відмітити можна лише один
+ * (`exclusive`): «1 500 або 1 000», а не 2 500 разом.
+ */
+const cSectionVariants = (entry, facts) => {
+  const repeatAmount = Number(entry.money?.repeatAmount);
+  if (!(repeatAmount > 0)) return [entry];
+  const first = { ...entry, money: { amount: entry.money.amount, currency: entry.money.currency } };
+  const repeat = {
+    ...entry,
+    key: CSECTION_REPEAT_KEY,
+    label: 'Повторний кесарів розтин',
+    money: { amount: repeatAmount, currency: entry.money.currency },
+  };
+  const count = facts?.csections;
+  if (count === 0) return [first];
+  if (Number.isFinite(count) && count > 0) return [repeat];
+  const group = ['cSection', CSECTION_REPEAT_KEY];
+  return [
+    { ...first, label: 'Кесарів розтин — перший', exclusive: group },
+    { ...repeat, exclusive: group },
+  ];
+};
+
 /** Додаткові виплати — ті, що стоять у картці перемикачем. */
-export const listProgramAdditionalPayments = program => listProgramBonuses(program).filter(item => !item.guaranteed);
+export const listProgramAdditionalPayments = (program, options) => listProgramBonuses(program, options).filter(item => !item.guaranteed);
+
+/**
+ * Відмічені виплати з урахуванням взаємовиключних (`exclusive`): з групи
+ * лишається та, яку відмітили останньою.
+ */
+const pickExclusiveSelection = (bonuses, selectedKeys) => {
+  const order = Array.isArray(selectedKeys) ? selectedKeys : [];
+  const selected = new Set(order);
+  bonuses.forEach(item => {
+    if (!item.exclusive || !selected.has(item.key)) return;
+    const last = [...order].reverse().find(key => item.exclusive.includes(key));
+    if (last !== item.key) selected.delete(item.key);
+  });
+  return selected;
+};
+
+/** З групи взаємовиключних у «до …» іде одна, найбільша. */
+const withoutExclusiveExtras = bonuses => bonuses.filter(item => {
+  if (!item.exclusive) return true;
+  const rivals = bonuses.filter(other => other.exclusive && item.exclusive.includes(other.key));
+  const best = rivals.reduce((top, other) => (Number(other.subtotal?.amount) > Number(top.subtotal?.amount) ? other : top), rivals[0]);
+  return best === item;
+});
 
 /**
  * Сума кількох виплат у валюті програми. Інша валюта переводиться за курсом
@@ -1194,7 +1255,7 @@ const sumMoney = (items, baseCurrency, rates, { approximate: forced = false } = 
  * Щомісячна виплата важить суму × місяці; не вказала агенція місяців —
  * береться 9, і сума стає «≈»: це наша оцінка, а не умова агенції.
  */
-export const programBreakdown = (program, { selectedBonusKeys = null, rates = null } = {}) => {
+export const programBreakdown = (program, { selectedBonusKeys = null, rates = null, facts = null } = {}) => {
   let lines = listProgramPayments(program).map(entry => ({ ...entry, subtotal: entry.money }));
   // Старий запис, де агенція ввела саму загальну суму, без складових.
   const legacyTotal = program?.payments?.[PROGRAM_TOTAL_FIELD];
@@ -1202,8 +1263,9 @@ export const programBreakdown = (program, { selectedBonusKeys = null, rates = nu
     lines = [{ key: PROGRAM_TOTAL_FIELD, label: 'Загальна сума за програму', money: legacyTotal, subtotal: legacyTotal }];
   }
   const main = lines[0] || null;
-  const selected = new Set(Array.isArray(selectedBonusKeys) ? selectedBonusKeys : []);
-  const bonuses = listProgramBonuses(program).map(entry => {
+  const listed = listProgramBonuses(program, { facts });
+  const selected = pickExclusiveSelection(listed, selectedBonusKeys);
+  const bonuses = listed.map(entry => {
     const base = { ...entry, selected: entry.guaranteed || selected.has(entry.key) };
     if (entry.key !== 'monthly') return { ...base, subtotal: entry.money };
     const months = Number(entry.money.months) || DEFAULT_MONTHLY_MONTHS;
@@ -1226,7 +1288,7 @@ export const programBreakdown = (program, { selectedBonusKeys = null, rates = nu
   const additional = bonuses.filter(item => !item.guaranteed);
   const guaranteed = sumWith(guaranteedBonuses);
   const total = sumWith(bonuses.filter(item => item.selected));
-  const max = sumWith(bonuses);
+  const max = sumWith(withoutExclusiveExtras(bonuses));
   return {
     main,
     lines,

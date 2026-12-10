@@ -54,7 +54,7 @@ import { removeField } from './smallCard/actions';
 import { FaArrowRight, FaTimes } from 'react-icons/fa';
 import { InfoModal } from './InfoModal';
 import { auth, database } from './config';
-import { importAgencyProgram } from './programs/programsRemote';
+import { importAgencyProgram, isAgencyCardInFeed } from './programs/programsRemote';
 import { AgencyProgramsPanel } from './programs/ProgramsView';
 // Перелік індексованих полів і формат ключа беремо з того самого модуля, яким
 // індексується анкета: локальна копія встигла розійтися з ним (не було
@@ -1989,7 +1989,11 @@ ${entries.join('\n')}`;
             : 'Програму збережено, але картки агенції немає — опублікуйте анкету агенції вручну.');
         } else if (publication) {
           await handleSubmit({ ...state, ...publication }, Object.keys(publication));
-          toast.success('Програму опубліковано: у стрічці лише анкета агенції, інші анкети не публікувались.');
+          if (await isAgencyCardInFeed(state.userId)) {
+            toast.success('Програму опубліковано: у стрічці лише анкета агенції, інші анкети не публікувались.');
+          } else {
+            toast.error('Програму збережено, але анкету агенції опублікувати не вдалося — спробуйте опублікувати її вручну.');
+          }
         } else {
           toast.success('Програму опубліковано на картці агенції.');
         }

@@ -307,6 +307,10 @@ await it('програма з невідомим ключем, типом чи �
   // Кількість місяців буває лише в щомісячної виплати й лише в розумних межах.
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { final: { amount: 1, currency: 'USD', months: 9 } } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { monthly: { amount: 500, currency: 'USD', months: 40 } } })));
+  // Сума повторного КС — лише в КС і лише додатне число.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ type: 'sm', payments: { cSection: { amount: 1500, currency: 'EUR', repeatAmount: 1000 } } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ type: 'sm', payments: { twins: { amount: 1500, currency: 'EUR', repeatAmount: 1000 } } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ type: 'sm', payments: { cSection: { amount: 1500, currency: 'EUR', repeatAmount: '1000' } } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ secret: 'x' })));
   // Без часу зміни версії в картці не було б із чим звірити.
   await assertFails(set(ref(db(PROFILE_OWNER), base), { items: { p3: { id: 'p3', type: 'ed' } } }));

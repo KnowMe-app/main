@@ -3,19 +3,19 @@ import { planAgencyProgramsPublication } from './programsPublication';
 describe('публікація лише програм агенції', () => {
   it('неопублікована картка СМ + агенції: публікується агенція, СМ схована', () => {
     expect(planAgencyProgramsPublication({ card: { role: 'sm, ag' } }))
-      .toEqual({ publish: true, publishAudience: null, hiddenRoles: 'sm' });
+      .toEqual({ role: ['sm', 'ag'], publish: true, publishAudience: null, hiddenRoles: 'sm' });
     expect(planAgencyProgramsPublication({ card: { role: ['ed', 'ag'] }, hiddenRoles: 'ip' }))
-      .toEqual({ publish: true, publishAudience: null, hiddenRoles: 'ed,ip' });
+      .toEqual({ role: ['ed', 'ip', 'ag'], publish: true, publishAudience: null, hiddenRoles: 'ed,ip' });
   });
 
   it('неопублікована картка лише агенції публікується без схованих ролей', () => {
     expect(planAgencyProgramsPublication({ card: { role: 'ag' } }))
-      .toEqual({ publish: true, publishAudience: null, hiddenRoles: '' });
+      .toEqual({ role: 'ag', publish: true, publishAudience: null, hiddenRoles: '' });
   });
 
   it('опублікована картка зі схованою агенцією відкриває лише агенцію', () => {
     expect(planAgencyProgramsPublication({ card: { role: 'sm', feedDate: '2026-12-01' }, hiddenRoles: 'ag,ed' }))
-      .toEqual({ hiddenRoles: 'ed' });
+      .toEqual({ role: ['sm', 'ed', 'ag'], hiddenRoles: 'ed' });
   });
 
   it('видима агенція в стрічці — нічого не пише', () => {
@@ -31,5 +31,5 @@ describe('публікація лише програм агенції', () => {
 it('без картки не публікує, а ролі анкети теж ховає', () => {
   expect(planAgencyProgramsPublication({ card: null, hiddenRoles: 'ag' })).toEqual({ blocked: 'no-card' });
   expect(planAgencyProgramsPublication({ card: { role: 'ag' }, profile: { userRole: ['ed', 'ag'], role: 'ip' } }))
-    .toEqual({ publish: true, publishAudience: null, hiddenRoles: 'ed,ip' });
+    .toEqual({ role: ['ed', 'ip', 'ag'], publish: true, publishAudience: null, hiddenRoles: 'ed,ip' });
 });

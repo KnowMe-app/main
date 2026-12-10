@@ -694,3 +694,31 @@ describe('конкурентне читання власних програм', 
     expect(pending?.items?.p1.title).toBeUndefined();
   });
 });
+
+describe('кесарів розтин: перший або повторний', () => {
+  const surrogate = {
+    id: 'cs', type: 'sm', location: 'Україна',
+    payments: { final: { amount: 19500, currency: 'EUR' }, cSection: { amount: 1500, currency: 'EUR', repeatAmount: 1000 } },
+  };
+
+  it('без даних про КС — два варіанти, відмітка одного знімає інший', () => {
+    render(<ProgramCard program={surrogate} rates={rates} language="uk" />);
+    const first = screen.getByRole('checkbox', { name: /Кесарів розтин — перший/ });
+    const repeat = screen.getByRole('checkbox', { name: /Повторний кесарів розтин/ });
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(repeat);
+    expect(repeat).toHaveAttribute('aria-checked', 'true');
+    expect(first).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('КС з анкети відомий — лише свій варіант', () => {
+    const { unmount } = render(<ProgramCard program={surrogate} facts={{ csections: 0 }} rates={rates} language="uk" />);
+    expect(screen.getAllByRole('checkbox').map(item => item.textContent)).toEqual([expect.stringMatching(/^Кесарів розтин/)]);
+    expect(screen.queryByText(/Повторний/)).not.toBeInTheDocument();
+    unmount();
+    render(<ProgramCard program={surrogate} facts={{ csections: 1 }} rates={rates} language="uk" />);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    expect(screen.getByRole('checkbox', { name: /Повторний кесарів розтин/ })).toBeInTheDocument();
+  });
+});

@@ -10,6 +10,7 @@ import {
 } from './profileFieldDerive';
 import { encodeSeekingRoles, isProgramsOwnerRoleHidden } from './donorPrograms';
 import { listProfileRoles } from './matchingPeerVisibility';
+import { normalizeProfileRole } from './profileRole';
 import {
   LIKED_AUDIENCE,
   MATCHING_CARD_AUDIENCE_FIELD,
@@ -452,7 +453,13 @@ export const buildMatchingCardProjection = (userId, data, options = {}) => {
   const derivedRole = deriveRole(data).value;
   const hiddenRoles = parseHiddenRoles(data.hiddenRoles);
   const shownRole = hiddenRoles.length && Array.isArray(derivedRole)
-    ? derivedRole.filter(item => !hiddenRoles.includes(String(item).trim().toLowerCase()))
+    // Схована роль — код (`sm`), а в анкеті вона буває й старою назвою
+    // («surrogate mother»): порівнюється нормалізована, інакше схована анкета
+    // лишалась би в картці.
+    ? derivedRole.filter(item => {
+      const raw = String(item).trim().toLowerCase();
+      return !hiddenRoles.includes(raw) && !hiddenRoles.includes(normalizeProfileRole(raw));
+    })
     : derivedRole;
   const roleValue = Array.isArray(shownRole) && shownRole.length === 0
     ? derivedRole

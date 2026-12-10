@@ -27,15 +27,19 @@ export const planAgencyProgramsPublication = ({ card, hiddenRoles, profile = nul
   // публікація навмання могла б відкрити сховане.
   if (!card || typeof card !== 'object') return { blocked: 'no-card' };
   const hidden = parseHiddenRoles(hiddenRoles);
+  // Усі ролі людини кодами — з картки, схованих і самої анкети (форма адміна
+  // дає її цілком). Сховану роль картка не несе, тож без запису `role` разом
+  // із публікацією відкрита агенція не повернулась би в картку, а стара
+  // назва ролі («surrogate mother») могла б пройти повз `hiddenRoles`.
+  const allRoles = [...new Set([...listProfileRoles(card), ...hidden, ...listProfileRoles(profile), role])];
+  const others = allRoles.filter(item => item !== role);
+  // Поточна роль у масиві — остання (`updateProfileRole`): агенція.
+  const roleValue = others.length ? [...others, role] : role;
   const feedDate = card?.[MATCHING_CARD_FEED_FIELD];
   if (typeof feedDate === 'string' && feedDate) {
     if (!hidden.includes(role)) return null;
-    return { hiddenRoles: hidden.filter(item => item !== role).join(',') };
+    return { role: roleValue, hiddenRoles: hidden.filter(item => item !== role).join(',') };
   }
   if (card?.[MATCHING_CARD_AUDIENCE_FIELD] === LIKED_AUDIENCE) return { blocked: 'liked' };
-  // Ролі — з усіх джерел: картка, сховані й сама анкета (форма адміна дає її
-  // цілком). Жодна роль, крім агенції, не лишається поза `hiddenRoles`.
-  const others = [...new Set([...listProfileRoles(card), ...hidden, ...listProfileRoles(profile)])]
-    .filter(item => item !== role);
-  return { publish: true, publishAudience: null, hiddenRoles: others.join(',') };
+  return { role: roleValue, publish: true, publishAudience: null, hiddenRoles: others.join(',') };
 };

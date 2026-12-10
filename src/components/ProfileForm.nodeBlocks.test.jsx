@@ -19,7 +19,7 @@ jest.mock('firebase/database', () => ({
 }));
 
 jest.mock('./smallCard/actions', () => ({ removeField: jest.fn() }));
-jest.mock('./programs/programsRemote', () => ({ importAgencyProgram: jest.fn() }));
+jest.mock('./programs/programsRemote', () => ({ importAgencyProgram: jest.fn(), isAgencyCardInFeed: jest.fn() }));
 
 jest.mock('react-hot-toast', () => ({
   __esModule: true,
@@ -27,7 +27,7 @@ jest.mock('react-hot-toast', () => ({
 }));
 
 const { ProfileForm } = require('./ProfileForm');
-const { importAgencyProgram } = require('./programs/programsRemote');
+const { importAgencyProgram, isAgencyCardInFeed } = require('./programs/programsRemote');
 const { default: toast } = require('react-hot-toast');
 
 // Форма скидає стан оверлеїв ефектом, залежним від самого обʼєкта правок, тож
@@ -69,6 +69,7 @@ it.each([
   const program = { id: 'test-sm', type: 'sm', location: 'Україна', requirements: { csectionMax: 'individual' } };
   const publication = { publish: true, publishAudience: null, hiddenRoles: 'sm' };
   importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false, publication });
+  isAgencyCardInFeed.mockResolvedValueOnce(true);
   fireEvent.change(input, { target: { value: JSON.stringify(wrap(program), null, 2) } });
   expect(screen.queryByTestId('programs-summary')).toBeNull();
   fireEvent.blur(input);
@@ -83,6 +84,19 @@ it.each([
   expect(screen.getByTestId('program-requirements').textContent).toContain('Можна з КР');
   fireEvent.click(screen.getByTestId('program-head'));
   expect(screen.getByTestId('program-head').getAttribute('aria-expanded')).toBe('true');
+});
+
+it('не оголошує успіх, якщо публікація не лягла', async () => {
+  const handleSubmit = jest.fn().mockResolvedValue(undefined);
+  renderForm({ handleSubmit });
+  const input = screen.getByRole('textbox', { name: 'Швидке введення контактів і технічних даних' });
+  const program = { id: 'test-sm', type: 'sm', location: 'Україна' };
+  importAgencyProgram.mockResolvedValueOnce({ program, visibleInFeed: false, publication: { publish: true, publishAudience: null, hiddenRoles: '', role: 'ag' } });
+  isAgencyCardInFeed.mockResolvedValueOnce(false);
+  fireEvent.change(input, { target: { value: JSON.stringify(program) } });
+  fireEvent.blur(input);
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('опублікувати її вручну')));
+  expect(toast.success).not.toHaveBeenCalledWith(expect.stringContaining('лише анкета агенції'));
 });
 
 it('не публікує агенцію, відкриту лише вподобаним', async () => {

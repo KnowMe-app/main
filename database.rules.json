@@ -549,6 +549,9 @@
                   "months": {
                     ".validate": "$paymentKey == 'monthly' && newData.isNumber() && newData.val() >= 1 && newData.val() <= 24"
                   },
+                  "repeatAmount": {
+                    ".validate": "$paymentKey == 'cSection' && newData.isNumber() && newData.val() > 0 && newData.val() <= 1000000000"
+                  },
                   "counting": {
                     ".validate": "$paymentKey != 'final' && $paymentKey != 'total' && $paymentKey != 'repeat' && (newData.val() == 'added' || newData.val() == 'included' || newData.val() == 'separate')"
                   },
