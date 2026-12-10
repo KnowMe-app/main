@@ -100,6 +100,28 @@ const recordFormGaps = (ledger, items, date) => {
   return { ledger: next, ready };
 };
 
+const sameText = value => String(value ?? '').toLowerCase().replace(/[^a-zа-яіїєґ0-9]/gi, '');
+const amountKey = payment => (payment?.amount ? `${payment.amount} ${payment.currency || ''}` : '');
+
+/**
+ * Можливі дублікати програми: те саме оголошення часто приходить від кількох
+ * контактів чи в кількох пропозиціях. Дубль — той самий тип і та сама головна
+ * сума (`final`), а ще збіг місця або щомісячної виплати. Та сама програма
+ * тієї самої картки (той самий `id`) — це оновлення, не дубль. Не блокує
+ * запис: власниця вирішує сама (docs/program-intake.md, «Дублікати»).
+ */
+const findProgramDuplicates = (cardId, program, existing) => (existing || [])
+  .filter(other => !(other.cardId === cardId && other.program?.id === program?.id))
+  .filter(other => other.program?.type === program?.type)
+  .filter(other => amountKey(other.program?.payments?.final) && amountKey(other.program.payments.final) === amountKey(program?.payments?.final))
+  .map(other => {
+    const matches = ['final'];
+    if (sameText(other.program.location) && sameText(other.program.location) === sameText(program.location)) matches.push('location');
+    if (amountKey(other.program.payments?.monthly) && amountKey(other.program.payments.monthly) === amountKey(program.payments?.monthly)) matches.push('monthly');
+    return { cardId: other.cardId, id: other.program.id, matches };
+  })
+  .filter(match => match.matches.length > 1);
+
 const loadApp = () => {
   const { bootstrap } = require('./proposalIntake.cjs');
   const ctx = bootstrap({ uid: ADMIN_UID, appName: 'program-import' });
@@ -131,6 +153,19 @@ const describeCard = async (app, cardId) => {
   };
 };
 
+/** Усі збережені програми всіх карток (картки з `programsAt`). */
+const loadAllPrograms = async app => {
+  const cards = (await app.read('matchingCards')) || {};
+  const ids = Object.keys(cards).filter(id => cards[id]?.programsAt);
+  const all = [];
+  for (const id of ids) {
+    // eslint-disable-next-line no-await-in-loop
+    const stored = await app.read(`multiData/programs/${id}`);
+    Object.values(stored?.items || {}).forEach(program => all.push({ cardId: id, program }));
+  }
+  return all;
+};
+
 const runFind = async ({ phone }) => {
   if (!phone) throw new Error('Usage: find --phone <digits>');
   const app = loadApp();
@@ -156,6 +191,13 @@ const runImport = async ({ plan: planPath, dry }) => {
   const problems = planProblems(plan);
   if (problems.length) throw new Error(`План не пройшов перевірку:\n${problems.join('\n')}`);
   const app = loadApp();
+  const known = await loadAllPrograms(app);
+  const planned = plan.flatMap(item => item.programs.map(program => ({ cardId: item.cardId, program: app.programs.normalizeProgram(program) })));
+  planned.forEach(({ cardId, program }) => {
+    findProgramDuplicates(cardId, program, [...known, ...planned]).forEach(match => {
+      console.log(`МОЖЛИВИЙ ДУБЛІКАТ: ${cardId}/${program.id} ≈ ${match.cardId}/${match.id} (збіг: ${match.matches.join(', ')}) — скажіть власниці`);
+    });
+  });
   for (const item of plan) {
     const normalized = item.programs.map(program => app.programs.normalizeProgram(program));
     const empty = normalized.filter(program => !app.programs.isProgramPresentable(program));
@@ -230,4 +272,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { planProblems, moveContactPhoneLast, phoneDigits, recordFormGaps };
+module.exports = { planProblems, moveContactPhoneLast, phoneDigits, recordFormGaps, findProgramDuplicates };
