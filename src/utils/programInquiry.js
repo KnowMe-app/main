@@ -1,4 +1,5 @@
 import { uiText } from './uiTranslations';
+import { CONTACT_LINK_BUILDERS } from '../components/contactMethods';
 
 /*
  * «Написати про цю програму» — лист організації, який уже називає програму.
@@ -10,9 +11,14 @@ import { uiText } from './uiTranslations';
  *
  * Готовий текст у чат кладуть не всі месенджери: WhatsApp (`wa.me/…?text=`)
  * і пошта (`mailto:?body=`) — так, Telegram і Viber — ні. Тож канал
- * обирається так: Telegram-нік (агенції найчастіше пишуть саме там), далі
+ * обирався так: Telegram-нік (агенції найчастіше пишуть саме там), далі
  * телефон через WhatsApp, далі пошта, далі будь-який інший канал. Де текст
  * у чат не ліг, він лежить у буфері обміну, і кнопка про це каже.
+ *
+ * З 10.12 першим іде Viber (так попросила власниця продукту: кандидатки
+ * й агенції найчастіше листуються саме там): окреме поле Viber, інакше
+ * телефон картки (поточний, тобто останній) — `viber://chat?number=…`.
+ * Viber готового тексту в чат не бере, тож текст копіюється.
  */
 
 const digitsOnly = value => String(value ?? '').replace(/\D/g, '');
@@ -37,9 +43,13 @@ export const buildProgramInquiryText = ({ offer = '', title = '', pay = '' }, la
 
 export const resolveProgramInquiryLink = (entries, text) => {
   const list = Array.isArray(entries) ? entries : [];
+  const viber = list.find(entry => entry.key === 'viber' && isSafeInquiryHref(entry.href));
+  if (viber) return { href: viber.href, channel: 'viber', prefilled: false };
+  const phone = list.find(entry => entry.key === 'phone' && digitsOnly(entry.value).length >= 9);
+  const viberFromPhone = phone ? CONTACT_LINK_BUILDERS.viberFromPhone(phone.value) : '';
+  if (viberFromPhone) return { href: viberFromPhone, channel: 'phone-viber', prefilled: false };
   const telegram = list.find(entry => entry.key === 'telegram' && isSafeInquiryHref(entry.href));
   if (telegram) return { href: telegram.href, channel: 'telegram', prefilled: false };
-  const phone = list.find(entry => entry.key === 'phone' && digitsOnly(entry.value).length >= 9);
   if (phone) {
     return { href: `https://wa.me/${digitsOnly(phone.value)}?text=${encodeURIComponent(text)}`, channel: 'whatsapp', prefilled: true };
   }

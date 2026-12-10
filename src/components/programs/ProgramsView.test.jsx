@@ -34,8 +34,8 @@ describe('програми в рядку стрічки', () => {
     const summary = screen.getByTestId('programs-summary');
     expect(summary).toHaveTextContent('Програми · 3');
     expect(summary).toHaveTextContent('Вам підходить 1 з 2 програм');
-    // Під назвою групи — діапазон групи.
-    expect(screen.getByTestId('program-group-facts')).toHaveTextContent('1 600–2 500 $');
+    // Зведення під назвою групи немає: суму й місце каже кожна програма.
+    expect(screen.queryByTestId('program-group-facts')).not.toBeInTheDocument();
     // Програма СМ донорці — згорнутою групою з діапазоном, а не прихована.
     const foreign = screen.getByTestId('program-group-foreign');
     expect(foreign).toHaveTextContent('Також програми для сурогатних мам: 1');
@@ -281,17 +281,22 @@ describe('картка програми — калькулятор заробі�
   it('«Написати про цю програму» — лист уже називає програму', () => {
     const onContactAction = jest.fn();
     const entries = [{ key: 'phone', value: '+380 50 123 45 67', href: 'tel:+380501234567' }];
+    const writeText = jest.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     render(<ProgramCard program={surrogate} rates={rates} language="uk" displayCurrency="USD" contact={{ entries, onContactAction }} />);
     const link = screen.getByRole('link', { name: 'Написати про цю програму' });
-    const href = link.getAttribute('href');
-    expect(href.startsWith('https://wa.me/380501234567?text=')).toBe(true);
-    expect(decodeURIComponent(href.split('text=')[1]).replace(/\s/g, ' ')).toBe('Вітаю! Мене цікавить ваша програма: Сурогатна мати · Київ · 27 800–32 800 $. Пишу з KnowMe.');
+    // Першим — Viber з телефону картки; готового тексту Viber не бере, тож
+    // текст копіюється.
+    expect(link.getAttribute('href')).toBe('viber://chat?number=%2B380501234567');
     fireEvent.click(link);
-    expect(onContactAction).toHaveBeenCalledWith('whatsapp');
+    expect(onContactAction).toHaveBeenCalledWith('phone-viber');
+    expect(writeText.mock.calls[0][0].replace(/\s/g, ' ')).toBe('Вітаю! Мене цікавить ваша програма: Сурогатна мати · Київ · 27 800–32 800 $. Пишу з KnowMe.');
+    delete navigator.clipboard;
   });
 
   it('лист розрізняє програми, що відрізняються лише вимогами', () => {
-    const entries = [{ key: 'phone', value: '+380501234567', href: 'tel:+380501234567' }];
+    // Пошта кладе текст у лист — так видно, що саме буде написано.
+    const entries = [{ key: 'email', value: 'a@b.ua', href: 'mailto:a@b.ua' }];
     const pair = {
       a: { id: 'a', type: 'ed', location: 'Київ', requirements: { ageTo: 30 }, payments: { final: { amount: 1500, currency: 'USD' } } },
       b: { id: 'b', type: 'ed', location: 'Київ', requirements: { ageTo: 35 }, payments: { final: { amount: 1500, currency: 'USD' } } },
@@ -299,7 +304,7 @@ describe('картка програми — калькулятор заробі�
     render(<ProgramsSummary card={{ programs: pair }} rates={rates} displayCurrency="USD" language="uk" contact={{ entries }} />);
     const rows = screen.getAllByTestId('program-list-item');
     openDetails(rows[1]);
-    const text = decodeURIComponent(within(rows[1]).getByRole('link', { name: 'Написати про цю програму' }).getAttribute('href').split('text=')[1]);
+    const text = decodeURIComponent(within(rows[1]).getByRole('link', { name: 'Написати про цю програму' }).getAttribute('href').split('body=')[1]);
     expect(text).toContain('Київ · до 35 років');
   });
 
@@ -329,7 +334,7 @@ describe('картка програми — калькулятор заробі�
     const groups = screen.getAllByTestId('program-group');
     expect(groups.map(group => within(group).getByTestId('program-group-title').textContent)).toEqual(['Шукаємо донора ооцитів· 2', 'Шукаємо сурогатну маму']);
     expect(within(groups[0]).getAllByTestId('program-title').map(item => item.textContent)).toEqual(['Київ', 'Тбілісі']);
-    expect(within(groups[0]).getByTestId('program-group-facts')).toHaveTextContent('1 500–2 200 $ · Київ, Тбілісі');
+    expect(within(groups[0]).queryByTestId('program-group-facts')).not.toBeInTheDocument();
   });
 });
 
@@ -584,8 +589,7 @@ describe('картка агенції й батьків', () => {
       d: { id: 'd', type: 'sm', location: 'Львів', payments: pay(28000) },
     };
     render(<CardRoleBlock card={{ userId: 'AG5', role: 'ag', programs: mixed }} programsContext={{ ...context, viewerType: '' }} language="uk" />);
-    const facts = screen.getAllByTestId('program-group-facts').map(item => item.textContent.replace(/\s/g, ' '));
-    expect(facts).toEqual(['1 500–1 700 $ · Київ, Львів', '20 000–28 000 $ · Київ, Львів']);
+    expect(screen.queryByTestId('program-group-facts')).not.toBeInTheDocument();
     expect(screen.getByTestId('programs-summary')).not.toHaveTextContent('1 500–28 000 $');
   });
 

@@ -1617,13 +1617,6 @@ export const describeProgramsUpdatedAt = (at, language, now = Date.now()) => {
   return uiText('оновлено {date}', language, { date: `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}` });
 };
 
-// Місця програм групи — до трьох, решта числом.
-const summarizePlaces = programs => {
-  const places = [...new Set(programs.map(program => formatProgramPlace(program.location || '')).filter(Boolean))];
-  if (places.length <= 3) return places.join(', ');
-  return `${places.slice(0, 3).join(', ')} +${places.length - 3}`;
-};
-
 const FIT_ORDER = Object.freeze({ match: 0, uncertain: 1, mismatch: 2, '': 0 });
 
 /**
@@ -1704,7 +1697,6 @@ export const AgencyProgramsPanel = ({
       // групи відкриті, як і були.
       foreign: Boolean(viewerType) && group.type !== viewerType,
       range: formatPayRange(group.programs.map(program => programGuaranteedMoney(program)).filter(Boolean), displayCurrency, rates),
-      places: summarizePlaces(group.programs),
     };
   });
   // Рахується серед програм типу читача: решту видно, але звіряти анкету
@@ -1778,15 +1770,9 @@ export const AgencyProgramsPanel = ({
                 </GroupCollapse>
               ) : null}
             </ProgramGroupHead>
-            {/* Одна програма в групі сама каже суму й місце в своєму рядку —
-                зведення над нею лише повторювало їх (перевірено наживо). */}
-            {group.programs.length > 1 && (group.range || group.places) ? (
-              <GroupFacts data-testid="program-group-facts">
-                {group.range ? <em>{group.range}</em> : null}
-                {group.range && group.places ? ' · ' : ''}
-                {group.places}
-              </GroupFacts>
-            ) : null}
+            {/* Зведення суми й місць під назвою групи прибрано (10.12): кожна
+                програма сама каже суму й місце в своєму рядку, тож воно лише
+                повторювало їх — і при одній, і при кількох програмах. */}
             {group.own && matchedLine ? <PanelLine $match={summary.matched > 0}>{matchedLine}</PanelLine> : null}
             <ProgramList>
               {visible.map(program => (
@@ -1863,14 +1849,6 @@ const GroupCollapse = styled.button`
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-`;
-
-const GroupFacts = styled.p`
-  margin: -2px 0 8px 15px;
-  font-size: 12.5px;
-  color: ${MUTED};
-
-  em { font-style: normal; font-weight: 700; color: ${TEXT}; font-variant-numeric: tabular-nums; }
 `;
 
 // Стара назва: рядок стрічки звав блок саме так.
