@@ -231,7 +231,7 @@ const BY_UK = {
   '{amount}/міс · скільки місяців — уточніть в агенції': '{amount}/mnd · vraag het bureau hoeveel maanden',
   '{amount}/міс × {months} {unit}': '{amount}/mnd × {months} {unit}',
   'сума програми {amount}': 'programmatotaal {amount}',
-  'Вкажіть кількість місяців — інакше рахуємо 9, і сума буде приблизною': 'Vul het aantal maanden in — anders rekenen we met 9 en is het totaal bij benadering',
+  'Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною': 'Vul het aantal maanden in — anders rekenen we met {months} en is het totaal bij benadering',
   'Головна сума й усі доплати. У картці кожна доплата стоїть з позначкою, і кандидатка може зняти ті, що її не стосуються.': 'Hoofdbedrag plus alle toeslagen. Op de kaart heeft elke toeslag een vinkje, en de kandidaat kan de toeslagen uitvinken die niet voor haar gelden.',
   'Усе, що ви доплачуєте понад головну суму: за досвід, вік, кількість клітин, повторну донацію.': 'Alles wat u bovenop het hoofdbedrag betaalt: voor ervaring, leeftijd, aantal eicellen, een herhaalde donatie.',
   'Фіксована сума за один цикл': 'Vast bedrag voor één cyclus',
