@@ -37,6 +37,12 @@ describe('«Як бачить користувач»: публікація дл�
     expect(card).toContain('showCardPreview && previewCards.length && !isAdminEditor ? (');
   });
 
+  // Одна анкета, відкрита лише вподобаним: без окремої кнопки адмін мав би
+  // лише «Опублікувати для всіх».
+  it('лишає адмінові «Приховати» для анкети, відкритої лише вподобаним', () => {
+    expect(card).toContain("{isAdminEditor && isLikedAudience && rolesList.length < 2 ? (\n          <LikedAudienceBtn type=\"button\" data-testid=\"admin-hide-liked-audience\" onClick={hideProfile}>");
+  });
+
   it('не чіпає переліку вподобаних і чернетки власниці з адмінського режиму', () => {
     expect(source).toContain('if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();');
     expect(source).toContain('if (!isAdminEditor) localStorage.removeItem(MY_PROFILE_DRAFT_STORAGE_KEY);');

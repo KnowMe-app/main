@@ -4831,6 +4831,13 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
         {isLikedAudience && rolesList.length > 1 ? (
           <LikedAudienceBtn type="button" onClick={publishProfile}>{uiText('Опублікувати для всіх', language)}</LikedAudienceBtn>
         ) : null}
+        {/* Анкету, відкриту лише вподобаним, власниця ховає з плашки кола
+            вподобаних, якої адмін не бачить. Одна анкета без цієї кнопки
+            мала б лише «Опублікувати для всіх» — сховати її можна було б,
+            тільки спершу показавши всім. Кілька ролей ховаються рядками. */}
+        {isAdminEditor && isLikedAudience && rolesList.length < 2 ? (
+          <LikedAudienceBtn type="button" data-testid="admin-hide-liked-audience" onClick={hideProfile}>{uiText('Приховати анкету', language)}</LikedAudienceBtn>
+        ) : null}
       </WayCard>
       {canOfferLikedAudience && !isAdminEditor ? (
         <WayCard $current={isLikedAudience} data-testid="publish-liked-audience">
