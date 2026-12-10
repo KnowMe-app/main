@@ -1467,6 +1467,15 @@ const PARENT_ONLY_HIDDEN_FIELDS = new Set(['surname']);
 // ховає, і публікацію воно не тримає.
 const PARENT_ONLY_SKIPPED_FIELDS = new Set(['region']);
 const PARENT_ONLY_OPTIONAL_FIELDS = new Set([...OPTIONAL_PROFILE_FIELDS, ...PARENT_ONLY_SKIPPED_FIELDS]);
+// Анкету агенції чи клініки публікацію тримають лише телефон і програми:
+// назва, контактна особа, пошта, країна, місто й «Про агенцію» — на прохання
+// власниці продукту не обовʼязкові. Агенція з одним телефоном і програмою
+// вже має що показати донорці, а шість порожніх полів тримали її поза
+// стрічкою. Поля лишаються в анкеті й рахуються в повноті.
+const ORGANISATION_ONLY_OPTIONAL_FIELDS = new Set([
+  ...OPTIONAL_PROFILE_FIELDS,
+  'name', 'agencyName', 'surname', 'email', 'country', 'city', 'moreInfo_main',
+]);
 
 // TikTok тут був і повернувся: донорки й СМ ведуть його не рідше за
 // Instagram, і саме там агенції їх і знаходять.
@@ -2227,7 +2236,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Що публікацію не тримає для цього читача (`listRequiredSectionFields`).
   const optionalProfileFields = parentOnly
     ? PARENT_ONLY_OPTIONAL_FIELDS
-    : personRole ? PERSON_OPTIONAL_PROFILE_FIELDS : OPTIONAL_PROFILE_FIELDS;
+    : personRole ? PERSON_OPTIONAL_PROFILE_FIELDS
+      : rolesList.length && rolesList.every(role => ORGANISATION_ROLES.includes(role))
+        ? ORGANISATION_ONLY_OPTIONAL_FIELDS
+        : OPTIONAL_PROFILE_FIELDS;
   // Заголовки спільних розділів говорять мовою анкети, якій ці поля належать:
   // у донорки, яка ще й агентка, «Особисті дані» — її, а не агенції.
   //
