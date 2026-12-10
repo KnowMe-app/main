@@ -640,18 +640,29 @@ const BudgetPdfDocument = ({ catalog, rates = null }) => {
 
         {noteGroups.length ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Good to know</Text>
-            {noteGroups.map(([groupKey, notes]) => (
-              <View key={groupKey} style={styles.noteCard} wrap={false}>
-                <Text style={styles.noteGroupTitle}>{sanitizePdfText(getClientNoteGroupLabel(groupKey))}</Text>
-                {notes.map((note, index) => (
-                  <View key={`${groupKey}-${index}`} style={styles.noteRow}>
-                    <Text style={styles.noteBullet}>•</Text>
-                    <Text style={styles.noteText}>{sanitizePdfText(note)}</Text>
-                  </View>
-                ))}
-              </View>
-            ))}
+            {/* The section title is glued to the first note card in one unbreakable block:
+                otherwise react-pdf can leave "Good to know" alone at the bottom of a page and
+                move every (unbreakable) card to the next one. */}
+            {noteGroups.map(([groupKey, notes], groupIndex) => {
+              const card = (
+                <View key={groupKey} style={styles.noteCard} wrap={false}>
+                  <Text style={styles.noteGroupTitle}>{sanitizePdfText(getClientNoteGroupLabel(groupKey))}</Text>
+                  {notes.map((note, index) => (
+                    <View key={`${groupKey}-${index}`} style={styles.noteRow}>
+                      <Text style={styles.noteBullet}>•</Text>
+                      <Text style={styles.noteText}>{sanitizePdfText(note)}</Text>
+                    </View>
+                  ))}
+                </View>
+              );
+              if (groupIndex > 0) return card;
+              return (
+                <View key={groupKey} wrap={false}>
+                  <Text style={styles.sectionTitle}>Good to know</Text>
+                  {card}
+                </View>
+              );
+            })}
           </View>
         ) : null}
 
