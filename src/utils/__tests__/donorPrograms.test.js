@@ -293,6 +293,8 @@ describe('чи підходить програма читачеві', () => {
     expect(check({ age: 30 })).toBeNull();
     expect(extractViewerProgramFacts({ embryoTransfer: 'upToTwo' }).embryoTransfer).toBe('upToTwo');
     expect(extractViewerProgramFacts({ embryoTransfer: 'три' }).embryoTransfer).toBe('');
+    // «Ні» в «Кесарів розтин» анкета зберігає як «-».
+    expect(extractViewerProgramFacts({ csection: '-' }).csections).toBe(0);
     expect(listProgramBonuses(sm).map(item => item.key)).toContain('twins');
     expect(listProgramBonuses(sm, { facts: { embryoTransfer: 'one' } }).map(item => item.key)).not.toContain('twins');
     expect(describeProgramRequirements(sm).map(item => item.text)).toContain('перенос 2 ембріонів');
