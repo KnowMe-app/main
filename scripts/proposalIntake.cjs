@@ -264,14 +264,38 @@ const freshNoteText = (previous, note) => {
   return meaningful ? kept.join('\n').trim() : '';
 };
 
-const appendNote = async ({ db, adminDbModule }, cardId, note) => {
-  if (!note) return 'none';
+/**
+ * Правки власної нотатки інспектора: { from, to } — дослівний рядок, що вже є в
+ * нотатці рівно один раз, і його нова редакція (порожня — рядок прибрати).
+ * Нотатка лише бота, на анкету не впливає; рядок, якого немає чи який
+ * повторюється, зупиняє всю правку цієї нотатки — без вгадування.
+ */
+const applyNoteEdits = (text, edits) => {
+  const lines = String(text ?? '').split('\n');
+  asList(edits).forEach(({ from, to } = {}) => {
+    const wanted = String(from ?? '').trim();
+    const hits = wanted ? lines.flatMap((line, index) => (line.trim() === wanted ? [index] : [])) : [];
+    if (hits.length !== 1) {
+      throw new Error(`note edit: line ${hits.length ? 'repeats' : 'not found'}: ${wanted.slice(0, 60)}`);
+    }
+    const next = String(to ?? '').trim();
+    if (next) lines[hits[0]] = next;
+    else lines.splice(hits[0], 1);
+  });
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+};
+
+const appendNote = async ({ db, adminDbModule }, cardId, note, edits) => {
+  if (!note && !asList(edits).length) return 'none';
   const noteRef = adminDbModule.ref(db, `multiData/comments/${INSPECTOR_UID}/${cardId}`);
   const current = (await adminDbModule.get(noteRef)).val();
-  const previous = typeof current?.text === 'string' ? current.text.trim() : '';
-  const fresh = freshNoteText(previous, note);
-  if (!fresh) return 'present';
-  await adminDbModule.set(noteRef, { text: previous ? `${previous}\n\n${fresh}` : fresh, updatedAt: Date.now() });
+  const stored = typeof current?.text === 'string' ? current.text.trim() : '';
+  const previous = applyNoteEdits(stored, edits);
+  const fresh = note ? freshNoteText(previous, note) : '';
+  if (!fresh && previous === stored) return 'present';
+  const text = [previous, fresh].filter(Boolean).join('\n\n');
+  await adminDbModule.set(noteRef, { text, updatedAt: Date.now() });
+  if (previous !== stored) return fresh ? 'edited+appended' : 'edited';
   return previous ? 'appended' : 'created';
 };
 
@@ -409,7 +433,7 @@ const main = async () => {
       // інакше повторний запуск створить дублікат.
       try {
         // eslint-disable-next-line no-await-in-loop
-        result.note = await appendNote(ctx, result.cardId, item.note);
+        result.note = await appendNote(ctx, result.cardId, item.note, item.noteEdits);
       } catch (error) {
         result.noteError = `${error.code || ''} ${error.message}`.trim();
         console.log(item.key, 'note failed:', result.noteError);
@@ -440,4 +464,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, freshNoteText, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

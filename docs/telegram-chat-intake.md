@@ -286,7 +286,7 @@ Do not rebuild this by hand in a new chat.
   `cycleStatus`, access fields, `photos`), `myComment` (goes to `note`) and
   unknown keys stop the whole run before any write, also with `--dry`
   (`planFieldProblems`).
-- Plan item: `{ key, cardId?, changes, note? }`. With `cardId` — a proposal to
+- Plan item: `{ key, cardId?, changes, note?, noteEdits? }`. With `cardId` — a proposal to
   the card; without — a new draft (the log remembers its id, so a rerun
   extends the same draft).
 - Reruns and later batches only **add** values that are neither on the card
@@ -321,6 +321,12 @@ Do not rebuild this by hand in a new chat.
 - `note` is appended to the inspector's note on the card without lines it
   already holds (same message link and field, or the same `- …` line); a
   note with nothing new is not written (`present`).
+- `noteEdits: [{ from, to }]` edits the inspector's own note on that card
+  before `note` is appended: `from` is an existing line verbatim (exactly
+  once in the note), `to` its new wording or `""` to drop it. A line that is
+  missing or repeated fails the whole note edit (`noteError`, nothing in the
+  note changes, the card id stays). Only the bot's note changes, never the
+  profile. Not run with `--dry`; the log shows `edited` / `edited+appended`.
 - Plan and log contain personal data: keep them outside the repository.
 - Local QA of the result: `npm run start:unified`, login via
   `scripts/qa-login.mjs`.
@@ -433,6 +439,17 @@ repository (personal data).
   `- telegramId: N (у telegram як idN).` only when the note lacks it;
   only-joined contacts also get `- У партії лише вступ до чату ДД.ММ.РРРР,
   повідомлень немає.`; no note when nothing is new.
+- Keep earlier notes lean (`noteEdits`, see Runner), only for targets of the
+  batch and only from their `notes` block (a line ending in `…` was cut by
+  `--width`: copy `from` only from uncut lines, or reread that target with a
+  larger `--width`): when a field or a direct quote now
+  settles a fact unambiguously, drop the earlier guess or «перевірити» line
+  about it (or reword it without the judgement); merge `- …` lines that say
+  the same; drop a `- …` line that only repeats a value now on the card.
+  Never edit or drop source lines (`ДД.ММ.РРРР | link | поле | «…»`),
+  `telegramId` lines, `[чернетка-аналіз …]` headers or the dated history of
+  changing facts; a contradiction stays with «перевірити». When in doubt,
+  leave the line.
 
 Claude Code session on `knowme-app/main`, attach the YAML: "Import
 telegram_intake.yaml per docs/telegram-chat-intake.md".
