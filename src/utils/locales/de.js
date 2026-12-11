@@ -1211,6 +1211,18 @@ const BY_UK = {
   'незаміжня': 'unverheiratet',
   'заміжня': 'verheiratet',
   'без КР': 'kein Kaiserschnitt',
+  'Перенос ембріонів': 'Embryotransfer',
+  'Скільки ембріонів готові перенести': 'Wie viele Embryonen Sie übertragen lassen möchten',
+  'Лише 1': 'Nur 1',
+  '1 або 2': '1 oder 2',
+  'Обговорю': 'Nach Absprache',
+  '1 ембріон': '1 Embryo',
+  '1–2 ембріони': '1–2 Embryonen',
+  '2 ембріони': '2 Embryonen',
+  'перенос 1 ембріона': 'Transfer von 1 Embryo',
+  'перенос 1–2 ембріонів': 'Transfer von 1–2 Embryonen',
+  'перенос 2 ембріонів': 'Transfer von 2 Embryonen',
+  'Вкажіть в анкеті, скільки ембріонів готові перенести': 'Geben Sie im Profil an, wie viele Embryonen Sie übertragen lassen möchten',
   'можна з 1 КР': '1 Kaiserschnitt ist in Ordnung',
   'можна з 2 КР': '2 Kaiserschnitte erlaubt',
   'лише Rh+': 'nur Rh+',
@@ -1843,6 +1855,7 @@ const DERIVED_VALUES = {
 
 /** Значення довідника без поля — для чіпів форми й фільтрів. */
 const OPTION_VALUES = {
+  'Only 1': 'Nur 1', '1 or 2': '1 oder 2', 'Open to discuss': 'Nach Absprache',
   '-': 'Nein', No: 'Nein', Yes: 'Ja',
   Brown: 'Braun', Gray: 'Grau', Hazel: 'Haselnussbraun', Blue: 'Blau', Green: 'Grün', 'Brown-Green': 'Braungrün',
   'Gray-Green': 'Graugrün', 'Gray-Blue': 'Graublau', 'Sky-Blue': 'Himmelblau',

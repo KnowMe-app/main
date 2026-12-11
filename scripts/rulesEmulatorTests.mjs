@@ -331,6 +331,11 @@ await it('виплата понад основну приймає позначк
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { twins: { amount: 3000, currency: 'USD', guaranteed: 'так' } } })));
   await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: 'individual' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: '3' } })));
+  // Перенос ембріонів (лише СМ): 1, 1–2 або 2; «any» не зберігається.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: 'upToTwo' } })));
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: '2' } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: '3' } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: 2 } })));
   // Перерва після пологів і після КР — місяці від 1 до 36.
   await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterBirthMonths: 9, afterCsectionMonths: 24 } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterBirthMonths: 0 } })));

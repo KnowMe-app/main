@@ -353,6 +353,8 @@ export const PROFILE_DETAIL_FIELDS = Object.freeze([
   'interestInSurrogacy',
   'pastSurrogacyExperience',
   'surrogacyExperience',
+  // Скільки ембріонів СМ готова перенести — для підбору програм СМ.
+  'embryoTransfer',
   'opuCountry',
   'opuDate',
   'opuEggsNumber',

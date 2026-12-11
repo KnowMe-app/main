@@ -67,7 +67,7 @@ describe('дати в анкеті донорки й СМ', () => {
   // графіка найближчої програми, а не медичний факт анкети.
   it('перший день циклу — у кінці розділу готовності до програми', () => {
     expect(source).toContain("{ key: 'program', title: '🤝 Готовність до програми', fields: ['programPlace', 'reward', 'surrogacyProgramInterest', 'lastCycle'] },");
-    expect(source).toContain("'ownKids', 'lastDelivery', 'csection'] },");
+    expect(source).toContain("'ownKids', 'lastDelivery', 'csection', 'embryoTransfer'] },");
   });
 });
 

@@ -233,9 +233,14 @@ const programsWord = (count, language) => {
   return uiText('програм', language);
 };
 
+// Шириною з колонку програм (760px): на десктопі на всю ширину перемикач
+// двох слів розтягувався до 1200px і не стояв над списком.
 const Tabs = styled.div`
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  max-width: 760px;
+  box-sizing: border-box;
   gap: 4px;
   padding: 4px;
   margin-bottom: 12px;

@@ -226,6 +226,14 @@ export const surrogacyProgramInterestOptions = [
   { placeholder: 'Considering', ukrainian: 'Розглядаю' },
 ];
 
+// Скільки ембріонів СМ готова перенести за раз: звіряється з вимогою
+// програми «Перенос ембріонів» і вирішує, чи рахувати доплату за двійню.
+export const embryoTransferOptions = [
+  { value: 'one', label: 'Лише 1', placeholder: 'Only 1' },
+  { value: 'upToTwo', label: '1 або 2', placeholder: '1 or 2' },
+  { value: 'discuss', label: 'Обговорю', placeholder: 'Open to discuss' },
+];
+
 export const csectionOptions = [
   { placeholder: '-', ukrainian: 'Ні' },
   { placeholder: '1', ukrainian: '1' },
@@ -274,6 +282,7 @@ export const pickerFields = [
   { name: 'surgeries', label: 'Перенесені операції', ukrainian: 'Перенесені операції', placeholder: 'апендицит у 2021', svg: 'no', width: '33%', options: yesNoOptions },
   { name: 'chronicDiseases', label: 'Хронічні захворювання', ukrainian: 'Хронічні захворювання', placeholder: 'відсутні', svg: 'no', width: '33%', options: yesNoOptions },
   { name: 'surrogacyExperience', label: 'Досвід у сурогатному материнстві', ukrainian: 'Досвід у сурогатному материнстві', placeholder: 'Так / Ні', svg: 'no', width: '33%', options: yesNoOptions },
+  { name: 'embryoTransfer', label: 'Скільки ембріонів готові перенести', ukrainian: 'Скільки ембріонів готові перенести', placeholder: '1 / 1–2', svg: 'no', width: '33%', options: embryoTransferOptions },
 
   // фізичні
   { name: 'maritalStatus', label: 'Чи перебуваєте в офіційному шлюбі', ukrainian: 'Чи перебуваєте в офіційному шлюбі', placeholder: 'Так / Ні / Інше', svg: 'no', width: '33%', options: yesNoOptions },
