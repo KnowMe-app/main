@@ -719,6 +719,34 @@ await it('перенос позначок одним записом: реакц�
     [`multiData/getInTouch/${PROFILE_OWNER}/${HIDDEN_CARD}`]: '2099-99-99',
   })));
 
+// Сховані програми (вкладка «Програми» на /matching): окремо від дизлайку
+// картки — `programDislikes/{власниця}/{картка}/{програма}` = коли сховано.
+await it('власниця ховає програму', () =>
+  assertSucceeds(set(ref(db(PROFILE_OWNER), `multiData/programDislikes/${PROFILE_OWNER}/${CARD}/p1abc`), 1765400000000)));
+
+await it('власниця читає сховані програми', () =>
+  assertSucceeds(get(ref(db(PROFILE_OWNER), `multiData/programDislikes/${PROFILE_OWNER}`))));
+
+await it('власниця повертає сховану програму', () =>
+  assertSucceeds(set(ref(db(PROFILE_OWNER), `multiData/programDislikes/${PROFILE_OWNER}/${CARD}/p1abc`), null)));
+
+await it('схована програма — лише час, не текст і не true', () =>
+  assertFails(set(ref(db(PROFILE_OWNER), `multiData/programDislikes/${PROFILE_OWNER}/${CARD}/p1abc`), 'так')));
+
+await it('схована програма — не рядок на місці картки', () =>
+  assertFails(set(ref(db(PROFILE_OWNER), `multiData/programDislikes/${PROFILE_OWNER}/${CARD}`), true)));
+
+await it('чужа людина НЕ читає сховані програми власниці', () =>
+  assertFails(get(ref(db(OUTSIDER), `multiData/programDislikes/${PROFILE_OWNER}`))));
+
+await it('чужа людина НЕ ховає програму за власницю', () =>
+  assertFails(set(ref(db(OUTSIDER), `multiData/programDislikes/${PROFILE_OWNER}/${CARD}/p1abc`), 1765400000000)));
+
+await it('інспектор читає сховані програми, але не пише', async () => {
+  await assertSucceeds(get(ref(db('vtDxkDMjCwYuTDqTUnZsO29bpQr1'), `multiData/programDislikes/${PROFILE_OWNER}`)));
+  await assertFails(set(ref(db('vtDxkDMjCwYuTDqTUnZsO29bpQr1'), `multiData/programDislikes/${PROFILE_OWNER}/${CARD}/p2`), 1765400000000));
+});
+
 await it('матчинговий переглядач НЕ ставить реакцію за власницю', () =>
   assertFails(set(ref(db(MATCHING_VIEWER), `multiData/dislikes/${PROFILE_OWNER}/${CARD}`), true)));
 

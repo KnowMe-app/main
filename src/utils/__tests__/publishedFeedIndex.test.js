@@ -41,6 +41,18 @@ describe('перелік опублікованих', () => {
     expect(parsePublishedFeedIndex(RAW).entries.size).toBe(4);
   });
 
+  it('версія програм картки (`p`) — у записі, лише додатна', () => {
+    const index = parsePublishedFeedIndex({
+      _built: 1,
+      a: { d: '2026-11-13', r: 'ag', p: 1765400000000 },
+      b: { d: '2026-11-13', r: 'ag', p: 0 },
+      c: { d: '2026-11-13', r: 'ag' },
+    });
+    expect(index.entries.get('a').programsAt).toBe(1765400000000);
+    expect(index.entries.get('b')).not.toHaveProperty('programsAt');
+    expect(index.entries.get('c')).not.toHaveProperty('programsAt');
+  });
+
   it('роль картки — ті самі бакети, що в searchKey', () => {
     expect(roleBucketsOf(['ag'])).toEqual(['ag']);
     expect(roleBucketsOf(['ed', 'ag'])).toEqual(['ed', 'ag']);

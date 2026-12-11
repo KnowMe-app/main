@@ -43,6 +43,23 @@ test('перелік: публікація пише, приховування з
   ]);
 });
 
+test('перелік: версія програм — у записі, і її зміна переписує запис', async () => {
+  const written = [];
+  const setValue = async (path, value) => { written.push([path, value]); };
+  const live = { name: 'A', feedDate: '2026-11-13', role: 'ag', programsAt: 1765400000000 };
+  assert.deepEqual(buildFeedIndexEntry(live), { d: '2026-11-13', r: 'ag', n: 'a', p: 1765400000000 });
+  // Нуль, рядок не-число чи відʼємне — програм немає, поля немає.
+  assert.deepEqual(buildFeedIndexEntry({ ...live, programsAt: 0 }), { d: '2026-11-13', r: 'ag', n: 'a' });
+  assert.deepEqual(buildFeedIndexEntry({ ...live, programsAt: 'x' }), { d: '2026-11-13', r: 'ag', n: 'a' });
+  assert.equal(await syncFeedIndexEntry('c1', { before: live, after: { ...live, programsAt: 1765500000000 }, setValue }), true);
+  assert.equal(await syncFeedIndexEntry('c1', { before: live, after: { ...live, programsAt: undefined }, setValue }), true);
+  assert.equal(await syncFeedIndexEntry('c1', { before: live, after: { ...live, city: 'Київ' }, setValue }), false);
+  assert.deepEqual(written, [
+    ['matchingFeedIndex/c1', { d: '2026-11-13', r: 'ag', n: 'a', p: 1765500000000 }],
+    ['matchingFeedIndex/c1', { d: '2026-11-13', r: 'ag', n: 'a' }],
+  ]);
+});
+
 test('перелік цілком: опубліковані й позначка повного заповнення', () => {
   const index = buildFeedIndexFromCards({
     a: { feedDate: '2026-11-01', role: 'ed' },

@@ -57,7 +57,10 @@ export const parsePublishedFeedIndex = raw => {
     const names = typeof value.n === 'string'
       ? value.n.split('|').map(name => name.trim()).filter(Boolean)
       : [];
-    entries.set(id, { date: value.d, roles, names });
+    // `p` — версія програм картки (`functions/feedIndex.js`): вкладка
+    // «Програми» знає з неї, чиї програми читати.
+    const programsAt = Number(value.p);
+    entries.set(id, { date: value.d, roles, names, ...(Number.isFinite(programsAt) && programsAt > 0 ? { programsAt } : {}) });
   });
   return { entries, builtAt: Number(raw[BUILT_KEY]) || 0 };
 };

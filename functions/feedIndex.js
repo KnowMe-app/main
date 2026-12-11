@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Перелік опублікованих карток: `matchingFeedIndex/{картка}` = `{ d, r, n }` —
- * дата в стрічці (`feedDate`), ролі картки й імена для пошуку (див. нижче). Лише картки з датою: схованих
+ * Перелік опублікованих карток: `matchingFeedIndex/{картка}` = `{ d, r, n, p }` —
+ * дата в стрічці (`feedDate`), ролі картки, імена для пошуку й версія програм (див. нижче). Лише картки з датою: схованих
  * (`feedDate: false`, зокрема «лише для вподобаних») і неопублікованих тут
  * немає.
  *
@@ -69,17 +69,32 @@ const buildSearchNames = card => {
   return [...new Set(names)].join('|');
 };
 
+/*
+ * `p` — версія програм картки (`programsAt`, 11.12): вкладка «Програми» на
+ * `/matching` збирає програми всіх агенцій одним списком і з переліку знає,
+ * чиї програми читати, не читаючи сотні карток агенцій без програм. Картка
+ * без програм (чи зі схованою анкетою власника — тоді `programsAt` знімає
+ * `syncMatchingCardIndex`) поля не має. Розкриває не більше, ніж картка:
+ * `programsAt` опублікованої картки читає кожен, хто увійшов.
+ */
+const readProgramsAt = card => {
+  const at = Number(card.programsAt);
+  return Number.isFinite(at) && at > 0 ? at : 0;
+};
+
 /** Запис переліку для картки або `null`, коли картки в стрічці немає. */
 const buildFeedIndexEntry = card => {
   if (!card || typeof card !== 'object' || !isDateFeed(card.feedDate)) return null;
   const entry = { d: card.feedDate, r: normalizeRoles(card.role).join(',') };
   const names = buildSearchNames(card);
   if (names) entry.n = names;
+  const programsAt = readProgramsAt(card);
+  if (programsAt) entry.p = programsAt;
   return entry;
 };
 
 const isSameEntry = (a, b) => (a === null && b === null)
-  || (Boolean(a) && Boolean(b) && a.d === b.d && a.r === b.r && (a.n || '') === (b.n || ''));
+  || (Boolean(a) && Boolean(b) && a.d === b.d && a.r === b.r && (a.n || '') === (b.n || '') && (a.p || 0) === (b.p || 0));
 
 const buildFeedIndexPath = cardId => {
   const id = typeof cardId === 'string' ? cardId.trim() : '';
@@ -89,7 +104,7 @@ const buildFeedIndexPath = cardId => {
 
 /**
  * Обробник тригера: пише чи знімає запис переліку, коли змінилась дата в
- * стрічці чи роль. Решта правок картки переліку не чіпає — запису немає.
+ * стрічці, роль, імʼя чи версія програм. Решта правок картки переліку не чіпає — запису немає.
  */
 const syncFeedIndexEntry = async (cardId, { before, after, setValue }) => {
   const path = buildFeedIndexPath(cardId);

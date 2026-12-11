@@ -1,0 +1,92 @@
+import '@testing-library/jest-dom';
+import React from 'react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { listPrograms } from '../../utils/donorPrograms';
+import { ProgramsFeed, MatchingFeedTabs } from './ProgramsFeed';
+
+const rates = { usd: 41, eur: 48, rateDate: '2026-12-10' };
+const owner = (id, name, list, programsAt = 1765400000000) => ({
+  id,
+  programsAt,
+  card: { userId: id, name, role: 'ag' },
+  programs: listPrograms(Object.fromEntries(list.map(item => [item.id, item]))),
+});
+const sm = (id, amount, requirements = {}) => ({ id, type: 'sm', location: 'Київ', requirements, payments: { final: { amount, currency: 'USD' } } });
+
+const owners = [
+  owner('agA', 'Агенція A', [sm('p1', 26000), sm('p2', 30000, { ageTo: 30 })]),
+  owner('agB', 'Агенція B', [sm('p3', 24000)]),
+  owner('agC', 'Агенція C', []),
+];
+const facts = { age: 31, births: 1, csections: 0 };
+
+const renderFeed = props => render(
+  <ProgramsFeed
+    owners={owners}
+    viewerType="sm"
+    facts={facts}
+    rates={rates}
+    displayCurrency="USD"
+    language="uk"
+    sort="fit"
+    renderOwnerRow={item => <div data-testid="owner-row">{item.card.name}</div>}
+    {...props}
+  />,
+);
+
+describe('ProgramsFeed', () => {
+  it('рейка — чотири сортування в одному рядку, типове «Підходять мені»', () => {
+    const onSortChange = jest.fn();
+    renderFeed({ onSortChange });
+    const chips = within(screen.getByRole('group', { name: 'Сортувати' })).getAllByRole('button');
+    expect(chips.map(chip => chip.textContent)).toEqual(['Підходять мені', 'Нові', 'З доплатами', 'Гарантовано']);
+    expect(chips[0]).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(chips[3]);
+    expect(onSortChange).toHaveBeenCalledWith('guaranteed');
+  });
+
+  it('групи за збігом, «Не підходять» згорнуто, агенція — під назвою програми', () => {
+    renderFeed();
+    expect(screen.getByTestId('programs-feed-summary')).toHaveTextContent('Вам підходять 2 з 3 програм');
+    const match = screen.getByTestId('program-feed-group-match');
+    expect(within(match).getAllByTestId('program-feed-owner').map(node => node.textContent)).toEqual([
+      expect.stringContaining('Агенція A'),
+      expect.stringContaining('Агенція B'),
+    ]);
+    expect(within(match).getByTestId('program-best')).toBeInTheDocument();
+    const mismatch = screen.getByTestId('program-feed-group-mismatch');
+    expect(within(mismatch).queryAllByTestId('program-list-item')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('program-feed-mismatch-toggle'));
+    expect(within(mismatch).getAllByTestId('program-list-item')).toHaveLength(1);
+  });
+
+  it('«Не цікаво» ховає програму, схована — лічильником з поверненням', () => {
+    const onHideProgram = jest.fn();
+    const onRestorePrograms = jest.fn();
+    const { rerender } = renderFeed({ onHideProgram, onRestorePrograms });
+    fireEvent.click(screen.getAllByTestId('program-feed-hide')[0]);
+    expect(onHideProgram).toHaveBeenCalledWith('agA:p1');
+    rerender(
+      <ProgramsFeed owners={owners} viewerType="sm" facts={facts} rates={rates} displayCurrency="USD" language="uk" sort="fit"
+        hiddenProgramKeys={new Set(['agA:p1'])} onHideProgram={onHideProgram} onRestorePrograms={onRestorePrograms} />,
+    );
+    fireEvent.click(screen.getByTestId('program-feed-restore'));
+    expect(onRestorePrograms).toHaveBeenCalled();
+  });
+
+  it('агенції без програм — у кінці, схована агенція зникає лише звідти', () => {
+    renderFeed({ hiddenOwnerIds: new Set(['agA']) });
+    expect(screen.getByTestId('program-feed-owners')).toHaveTextContent('Агенції без програм для вас');
+    expect(screen.getAllByTestId('owner-row').map(node => node.textContent)).toEqual(['Агенція C']);
+    // Програми схованої агенції A на місці.
+    expect(screen.getAllByTestId('program-feed-owner').some(node => node.textContent.includes('Агенція A'))).toBe(true);
+  });
+
+  it('вкладки «Програми | Агенції»', () => {
+    const onChange = jest.fn();
+    render(<MatchingFeedTabs value="programs" onChange={onChange} language="uk" />);
+    expect(screen.getByTestId('matching-feed-tab-programs')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('matching-feed-tab-agencies'));
+    expect(onChange).toHaveBeenCalledWith('agencies');
+  });
+});

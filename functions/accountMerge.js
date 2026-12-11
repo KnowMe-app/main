@@ -63,6 +63,7 @@ const OWNER_MULTIDATA_NODES = Object.freeze([
   'utilities',
   'favorites',
   'dislikes',
+  'programDislikes',
   'getInTouch',
   'writer',
   'comments',
