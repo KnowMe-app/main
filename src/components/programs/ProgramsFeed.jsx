@@ -42,7 +42,6 @@ const ProgramsColumn = styled.div`
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: 760px;
 `;
 
 // Агенції без програм — сіткою, як стрічка «Агенцій» на десктопі.
@@ -108,10 +107,15 @@ const GroupHead = styled.h3`
   span { color: ${MUTED}; font-weight: 500; }
 `;
 
+// Програми — тією ж сіткою, що й агенції без програм під ними (11.12, огляд
+// наживо на 1280 px): колонка до 760 px стояла ліворуч, а пошук і агенції
+// йшли на всю ширину — краї не збігались, праворуч було порожньо. Картка
+// ~400 px — та сама, що на телефоні й у мокапі: сума поруч із назвою.
 const List = styled.ol`
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
