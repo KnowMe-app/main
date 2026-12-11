@@ -111,35 +111,28 @@ const GroupHead = styled.h3`
 const List = styled.ol`
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 `;
 
-const Meta = styled.div`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  font-size: 13px;
-  color: ${MUTED};
-  > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  a { color: inherit; font-weight: 600; text-decoration: none; }
-`;
-
-const QuietButton = styled.button`
-  flex: 0 0 auto;
-  min-height: 32px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: ${MUTED};
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
+// Агенція під програмою — помітне посилання, а не сірий підпис: читачка
+// має бачити, що дотик відкриє картку агенції з усіма її програмами
+// (11.12, на прохання власниці продукту). Дату оновлення тут поки не
+// показуємо — програм мало, вона лише займала рядок.
+const OwnerLink = styled.a`
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 0;
+  color: var(--km-accent-text, #9A470A);
+  text-decoration: none;
   white-space: nowrap;
+  b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  span { flex: 0 0 auto; font-weight: 500; }
+  &:hover b, &:focus-visible b { text-decoration: underline; }
 `;
 
 const GroupToggle = styled.button`
@@ -217,9 +210,9 @@ const ownerName = card => String(
   || '',
 ).trim();
 
-// «оновлено 04.10» замість «оновлено 04.10.2026»: рядок агенції під
-// програмою мусить влазити в один рядок поруч із «Не цікаво». Рік лишається,
-// коли він не поточний.
+// «оновлено 04.10» замість «оновлено 04.10.2026». З 11.12 рядок агенції
+// дати не показує (програм мало, на прохання власниці продукту); функцію
+// лишено, щоб повернути дату без повторного узгодження формату.
 export const compactUpdatedAt = (at, language, now = Date.now()) => {
   const text = describeProgramsUpdatedAt(at, language, now);
   const year = new Date(now).getFullYear();
@@ -275,7 +268,6 @@ export const ProgramsFeed = ({
   };
 
   const renderItem = item => {
-    const updated = compactUpdatedAt(item.updatedAt, language);
     const name = ownerName(item.card);
     const href = ownerHref?.(item.ownerId) || '';
     return (
@@ -293,25 +285,18 @@ export const ProgramsFeed = ({
         heading={false}
         best={feed.bestKey === item.key}
         contact={item.card ? contactFor?.(item.card) || null : null}
-        meta={(
-          <Meta data-testid="program-feed-owner">
-            <span>
-              {href && name ? <a href={href}>{name}</a> : name}
-              {name && updated ? ' · ' : ''}
-              {updated}
-            </span>
-            {onHideProgram ? (
-              <QuietButton
-                type="button"
-                data-testid="program-feed-hide"
-                aria-label={uiText('Сховати цю програму', language)}
-                onClick={event => { event.stopPropagation(); onHideProgram(item.key); }}
-              >
-                ✕ {uiText('Не цікаво', language)}
-              </QuietButton>
-            ) : null}
-          </Meta>
-        )}
+        feedCard
+        onHide={onHideProgram ? () => onHideProgram(item.key) : null}
+        subtitle={name ? (
+          <span data-testid="program-feed-owner">
+            {href ? (
+              <OwnerLink href={href} data-testid="program-feed-owner-link">
+                <b>{name}</b>
+                <span>· {uiText('усі програми', language)} ›</span>
+              </OwnerLink>
+            ) : <span>{name}</span>}
+          </span>
+        ) : null}
       />
     );
   };
