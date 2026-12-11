@@ -1,12 +1,12 @@
 {
   "files": {
     "main.css": "/static/css/main.1956224e.css",
-    "main.js": "/static/js/main.571ac8f3.js",
+    "main.js": "/static/js/main.f7f9dbc4.js",
     "static/js/6153.6acd1a92.chunk.js": "/static/js/6153.6acd1a92.chunk.js",
     "static/js/5734.ab729d2b.chunk.js": "/static/js/5734.ab729d2b.chunk.js",
     "static/js/8751.ff6b3e05.chunk.js": "/static/js/8751.ff6b3e05.chunk.js",
     "static/js/6217.712420d5.chunk.js": "/static/js/6217.712420d5.chunk.js",
-    "static/js/339.69c349e1.chunk.js": "/static/js/339.69c349e1.chunk.js",
+    "static/js/339.7c538228.chunk.js": "/static/js/339.7c538228.chunk.js",
     "static/js/9189.b2bb98fa.chunk.js": "/static/js/9189.b2bb98fa.chunk.js",
     "static/js/9058.8e11a32e.chunk.js": "/static/js/9058.8e11a32e.chunk.js",
     "static/js/8576.bccfe37b.chunk.js": "/static/js/8576.bccfe37b.chunk.js",
@@ -64,12 +64,12 @@
     "index.html": "/index.html",
     "static/media/clipboard.svg": "/static/media/clipboard.f0e746ddd6f621177e34fed32194e532.svg",
     "main.1956224e.css.map": "/static/css/main.1956224e.css.map",
-    "main.571ac8f3.js.map": "/static/js/main.571ac8f3.js.map",
+    "main.f7f9dbc4.js.map": "/static/js/main.f7f9dbc4.js.map",
     "6153.6acd1a92.chunk.js.map": "/static/js/6153.6acd1a92.chunk.js.map",
     "5734.ab729d2b.chunk.js.map": "/static/js/5734.ab729d2b.chunk.js.map",
     "8751.ff6b3e05.chunk.js.map": "/static/js/8751.ff6b3e05.chunk.js.map",
     "6217.712420d5.chunk.js.map": "/static/js/6217.712420d5.chunk.js.map",
-    "339.69c349e1.chunk.js.map": "/static/js/339.69c349e1.chunk.js.map",
+    "339.7c538228.chunk.js.map": "/static/js/339.7c538228.chunk.js.map",
     "9189.b2bb98fa.chunk.js.map": "/static/js/9189.b2bb98fa.chunk.js.map",
     "9058.8e11a32e.chunk.js.map": "/static/js/9058.8e11a32e.chunk.js.map",
     "8576.bccfe37b.chunk.js.map": "/static/js/8576.bccfe37b.chunk.js.map",
@@ -125,6 +125,6 @@
   },
   "entrypoints": [
     "static/css/main.1956224e.css",
-    "static/js/main.571ac8f3.js"
+    "static/js/main.f7f9dbc4.js"
   ]
 }
