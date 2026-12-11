@@ -168,7 +168,7 @@ describe('програми в рядку стрічки', () => {
   it('невідоме в анкеті читачки — «може підходити» з переліком того, чого не вказано', () => {
     const covered = { p1: { ...programs.p1, requirements: { ageFrom: 21, ageTo: 29, rh: '+' } } };
     render(<ProgramsSummary card={{ programs: covered }} viewerType="ed" facts={donorFacts} rates={rates} displayCurrency="USD" language="uk" />);
-    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · не вказано в анкеті: резус');
+    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · у вашій анкеті не вказано: резус');
   });
 
   it('коментар організатора — у деталях', () => {
@@ -189,14 +189,14 @@ describe('програми в рядку стрічки', () => {
     expect(screen.getAllByTestId('program-list-item')).toHaveLength(3);
   });
 
-  it('шапка каже, коли програми оновлено', () => {
+  it('дата оновлення програм поки не показується, формат лишається', () => {
     const now = new Date(2026, 10, 15, 12).getTime();
     expect(describeProgramsUpdatedAt(now - 3600 * 1000, 'uk', now)).toBe('оновлено сьогодні');
     expect(describeProgramsUpdatedAt(now - 24 * 3600 * 1000, 'uk', now)).toBe('оновлено вчора');
     expect(describeProgramsUpdatedAt(now - 3 * 24 * 3600 * 1000, 'uk', now)).toBe('оновлено 3 дн. тому');
     expect(describeProgramsUpdatedAt(new Date(2026, 9, 2).getTime(), 'uk', now)).toBe('оновлено 02.10.2026');
     render(<ProgramsSummary card={{ programs, programsAt: Date.now() }} rates={rates} displayCurrency="USD" language="uk" />);
-    expect(screen.getByTestId('programs-updated')).toHaveTextContent('оновлено сьогодні');
+    expect(screen.queryByTestId('programs-updated')).not.toBeInTheDocument();
   });
 });
 
@@ -764,7 +764,7 @@ describe('перерва після пологів у картці агенці�
   it('ще рано, а віку в анкеті немає — просить вік і каже про перерву', () => {
     const facts = { births: 1, csections: 1, lastDelivery: '15.05.2025' };
     render(<CardRoleBlock card={{ userId: 'AG1', role: 'ag', programs: { 'sm-kyiv': kyiv } }} programsContext={{ viewerType: 'sm', facts, rates, displayCurrency: 'USD', onDisplayCurrencyChange: jest.fn() }} language="uk" />);
-    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · не вказано в анкеті: вік · Підійде через 6 міс. (травень 2027) · після КР');
+    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · у вашій анкеті не вказано: вік · Підійде через 6 міс. (травень 2027) · після КР');
     expect(screen.getByTestId('programs-summary')).toHaveTextContent('ще 1 може підходити');
     expect(screen.getByTestId('programs-summary')).not.toHaveTextContent('підійде пізніше');
   });
@@ -778,7 +778,7 @@ describe('перерва після пологів у картці агенці�
   it('без дати пологів просить її в анкеті', () => {
     const facts = { age: 30, births: 1, csections: 0 };
     render(<CardRoleBlock card={{ userId: 'AG1', role: 'ag', programs: { 'sm-kyiv': kyiv } }} programsContext={{ viewerType: 'sm', facts, rates, displayCurrency: 'USD', onDisplayCurrencyChange: jest.fn() }} language="uk" />);
-    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · не вказано в анкеті: дата останніх пологів');
+    expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · у вашій анкеті не вказано: дата останніх пологів');
   });
 });
 

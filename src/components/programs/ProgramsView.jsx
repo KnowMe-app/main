@@ -1454,7 +1454,7 @@ export const describeProgramFit = (result, requirements, facts, language) => {
     // Перерва після пологів не ховає того, чого анкета не каже: вік може
     // бути вже поза межею, тож «підійде» без нього обіцяло б зайве.
     const later = result.later ? ` · ${describeProgramLater(result.later, language)}` : '';
-    return `? ${uiText('Може підходити', language)}${unknown.length ? ` · ${uiText('не вказано в анкеті', language)}: ${unknown.join(', ')}` : ''}${later}`;
+    return `? ${uiText('Може підходити', language)}${unknown.length ? ` · ${uiText('у вашій анкеті не вказано', language)}: ${unknown.join(', ')}` : ''}${later}`;
   }
   if (result.later) return `◷ ${describeProgramLater(result.later, language)}`;
   return result.checks.length
@@ -1657,6 +1657,11 @@ export const ProgramPreview = ({ program, rates, language, displayCurrency, defa
 // «оновлено сьогодні / вчора / 3 дні тому / 02.10» — коли власниця востаннє
 // зберегла програми (`programsAt` картки). Свіжість — довіра: програма з
 // весни могла вже не діяти.
+// Дата оновлення в шапці програм поки вимкнена (11.12, на прохання власниці
+// продукту): програм мало, «оновлено вчора» лише додавало шуму. Увімкнути —
+// цей прапорець і рядок агенції у `ProgramsFeed`.
+export const SHOW_PROGRAMS_UPDATED_AT = false;
+
 export const describeProgramsUpdatedAt = (at, language, now = Date.now()) => {
   const time = Number(at);
   if (!Number.isFinite(time) || time <= 0) return '';
@@ -1766,7 +1771,7 @@ export const AgencyProgramsPanel = ({
       ? uiText(' · ще {count} підійде пізніше', language, { count: summary.later })
       : '')
     : '';
-  const updated = describeProgramsUpdatedAt(readCardProgramsAt(card), language);
+  const updated = SHOW_PROGRAMS_UPDATED_AT ? describeProgramsUpdatedAt(readCardProgramsAt(card), language) : '';
   const toggle = id => {
     if (openId === id) {
       setOpenId('');

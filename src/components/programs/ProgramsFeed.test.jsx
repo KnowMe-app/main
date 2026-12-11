@@ -45,6 +45,17 @@ describe('ProgramsFeed', () => {
     expect(onSortChange).toHaveBeenCalledWith('guaranteed');
   });
 
+  it('агенція під програмою — посилання «усі програми», без дати оновлення', () => {
+    renderFeed({ ownerHref: id => `/agency/${id}` });
+    const match = screen.getByTestId('program-feed-group-match');
+    const links = within(match).getAllByTestId('program-feed-owner-link');
+    expect(links[0]).toHaveAttribute('href', '/agency/agA');
+    expect(links[0]).toHaveTextContent('Агенція A· усі програми ›');
+    within(match).getAllByTestId('program-feed-owner').forEach(node => {
+      expect(node).not.toHaveTextContent('оновлено');
+    });
+  });
+
   it('групи за збігом, «Не підходять» згорнуто, агенція — під назвою програми', () => {
     renderFeed();
     expect(screen.getByTestId('programs-feed-summary')).toHaveTextContent('Вам підходять 2 з 3 програм');

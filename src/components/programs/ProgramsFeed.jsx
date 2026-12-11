@@ -126,7 +126,26 @@ const Meta = styled.div`
   font-size: 13px;
   color: ${MUTED};
   > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  a { color: inherit; font-weight: 600; text-decoration: none; }
+`;
+
+// Агенція під програмою — помітне посилання, а не сірий підпис: читачка
+// має бачити, що дотик відкриє картку агенції з усіма її програмами
+// (11.12, на прохання власниці продукту). Дату оновлення тут поки не
+// показуємо — програм мало, вона лише займала рядок.
+const OwnerLink = styled.a`
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  min-height: 32px;
+  align-self: center;
+  padding: 6px 0;
+  color: ${ACCENT};
+  text-decoration: none;
+  white-space: nowrap;
+  b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+  span { flex: 0 0 auto; font-weight: 500; }
+  &:hover b, &:focus-visible b { text-decoration: underline; }
 `;
 
 const QuietButton = styled.button`
@@ -217,9 +236,9 @@ const ownerName = card => String(
   || '',
 ).trim();
 
-// «оновлено 04.10» замість «оновлено 04.10.2026»: рядок агенції під
-// програмою мусить влазити в один рядок поруч із «Не цікаво». Рік лишається,
-// коли він не поточний.
+// «оновлено 04.10» замість «оновлено 04.10.2026». З 11.12 рядок агенції
+// дати не показує (програм мало, на прохання власниці продукту); функцію
+// лишено, щоб повернути дату без повторного узгодження формату.
 export const compactUpdatedAt = (at, language, now = Date.now()) => {
   const text = describeProgramsUpdatedAt(at, language, now);
   const year = new Date(now).getFullYear();
@@ -275,7 +294,6 @@ export const ProgramsFeed = ({
   };
 
   const renderItem = item => {
-    const updated = compactUpdatedAt(item.updatedAt, language);
     const name = ownerName(item.card);
     const href = ownerHref?.(item.ownerId) || '';
     return (
@@ -295,11 +313,12 @@ export const ProgramsFeed = ({
         contact={item.card ? contactFor?.(item.card) || null : null}
         meta={(
           <Meta data-testid="program-feed-owner">
-            <span>
-              {href && name ? <a href={href}>{name}</a> : name}
-              {name && updated ? ' · ' : ''}
-              {updated}
-            </span>
+            {href && name ? (
+              <OwnerLink href={href} data-testid="program-feed-owner-link">
+                <b>{name}</b>
+                <span>· {uiText('усі програми', language)} ›</span>
+              </OwnerLink>
+            ) : <span>{name}</span>}
             {onHideProgram ? (
               <QuietButton
                 type="button"
