@@ -56,6 +56,18 @@ describe('ProgramsFeed', () => {
     });
   });
 
+  it('картка стрічки — «Деталі програми ›» розгортає, «Згорнути ▲» згортає', () => {
+    renderFeed({ onHideProgram: jest.fn() });
+    const row = within(screen.getByTestId('program-feed-group-match')).getAllByTestId('program-list-item')[0];
+    const toggle = within(row).getByTestId('program-details-toggle');
+    expect(toggle).toHaveTextContent('Деталі програми ›');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent('Згорнути ▲');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(row).getByTestId('program-feed-hide')).toHaveTextContent('Не цікаво');
+  });
+
   it('групи за збігом, «Не підходять» згорнуто, агенція — під назвою програми', () => {
     renderFeed();
     expect(screen.getByTestId('programs-feed-summary')).toHaveTextContent('Вам підходять 2 з 3 програм');

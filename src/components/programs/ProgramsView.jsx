@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import styled from 'styled-components';
 import {
   FaBalanceScale,
@@ -124,6 +125,10 @@ const PROGRAM_BG = `color-mix(in srgb, ${TEXT} 5%, ${CARD_BG})`;
 const GOOD = 'var(--km-success, #2E9B55)';
 const BAD = '#C8483E';
 const UNSURE = '#B7791F';
+// «Може підходити» — спокійний сланцевий, а не бурштин: помаранчевим
+// лишаються дії (посилання, кнопки), «пізніше» — бурштином (11.12, на
+// прохання власниці продукту).
+const MAYBE = '#4A5568';
 
 // Згорнута програма — три-чотири рядки, тож п’ять програм уміщаються там,
 // де раніше стояли три (≈ 800 px проти ≈ 990 px на 390 px ширини).
@@ -203,6 +208,22 @@ export const presentPayRange = (breakdown, displayCurrency, rates) => {
   };
 };
 
+/**
+ * Сума рядка програми у вибраній валюті: гарантована — великим числом,
+ * максимальна з усіма доплатами — підписом «до … з доплатами». Перерахунку
+ * в оригінальну валюту під нею немає (11.12, на прохання власниці продукту).
+ */
+export const presentProgramPay = (breakdown, displayCurrency, rates) => {
+  const low = presentSum(breakdown?.guaranteed, displayCurrency, rates);
+  const grows = breakdown?.additional?.length > 0 && breakdown.max.amount > breakdown.guaranteed.amount;
+  const high = grows ? presentSum(breakdown.max, displayCurrency, rates) : null;
+  // «≈» стоїть один раз — перед великим числом: «до ≈ 24 900 $» читалось важко.
+  const max = high?.primary && high.primary !== low.primary
+    ? (/^≈ /.test(low.primary) ? high.primary.replace(/^≈ /, '') : high.primary)
+    : '';
+  return { primary: low.primary, max };
+};
+
 // --- спільні частини -------------------------------------------------------------
 
 // Підпис розділу — звичайним реченням, як решта підписів матчингу:
@@ -266,7 +287,7 @@ const Chips = styled.ul`
 `;
 
 // «Підійде пізніше» (`'later'`, перерва після пологів) — тим самим жовтим, що й «може».
-const tone = ok => (ok === true ? GOOD : ok === false ? BAD : ok === null || ok === 'later' ? UNSURE : '');
+const tone = ok => (ok === true ? GOOD : ok === false ? BAD : ok === null ? MAYBE : ok === 'later' ? UNSURE : '');
 
 // Вимога — рамка; збіг з анкетою читачки фарбує рамку й ставить значок.
 const Chip = styled.li`
@@ -324,6 +345,15 @@ const Note = styled.p`
   overflow-wrap: anywhere;
 `;
 
+const FillProfile = styled.p`
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: ${MUTED};
+  a { color: var(--km-accent-text, #9A470A); font-weight: 600; text-decoration: none; white-space: nowrap; }
+  a:hover { text-decoration: underline; }
+`;
+
 const Hint = styled.p`
   margin: 6px 0 0;
   font-size: 12px;
@@ -355,22 +385,6 @@ const CurrencyButton = styled.button`
   &:hover { color: ${({ $on }) => ($on ? '#fff' : TEXT)}; }
   &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 1px; }
 `;
-
-const REQUIREMENT_FIX_HINTS = Object.freeze({
-  age: 'Вкажіть дату народження в анкеті',
-  bmi: 'Вкажіть зріст і вагу в анкеті',
-  height: 'Вкажіть зріст в анкеті',
-  rh: 'Вкажіть групу крові в анкеті',
-  marital: 'Вкажіть сімейний стан в анкеті',
-  ownKids: 'Вкажіть кількість пологів в анкеті',
-  births: 'Вкажіть кількість пологів в анкеті',
-  csection: 'Вкажіть кількість КР в анкеті',
-  recovery: 'Вкажіть дату останніх пологів в анкеті',
-  embryos: 'Вкажіть в анкеті, скільки ембріонів готові перенести',
-});
-
-// Чого бракує перерві після пологів: дати пологів чи кількості КР.
-const recoveryHint = check => REQUIREMENT_FIX_HINTS[check?.missing === 'csection' ? 'csection' : 'recovery'];
 
 /**
  * «Підійде через 5 міс. (травень 2027)» — програма, якій заважає лише
@@ -809,7 +823,7 @@ const Verdict = styled.p`
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
-  color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : null)};
+  color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : $state === 'later' ? 'later' : null)};
 `;
 
 // «Коли платять», що слово в слово повторює назву виплати («Підписання
@@ -992,9 +1006,11 @@ export const ProgramCard = ({
   const { main, guaranteedBonuses, additional, total } = programBreakdown(program, { selectedBonusKeys: selectedBonuses, rates, facts });
   const requirements = describeProgramRequirements(program);
   const wishes = describeProgramWishes(program, language, facts);
-  const recoveryCheck = (result?.checks || []).find(check => check.key === 'recovery');
-  const unknown = requirements.filter(item => checkByKey.get(item.key) === null)
-    .map(item => (item.key === 'recovery' ? recoveryHint(recoveryCheck) : REQUIREMENT_FIX_HINTS[item.key]));
+  // Чого анкета не каже — одним рядком із переходом в анкету (11.12, на
+  // прохання власниці продукту): «Вкажіть … в анкеті» тричі поспіль
+  // повторювали те саме.
+  const unknown = describeUnknownRequirements(result?.checks || [], language);
+  const inRouter = useInRouterContext();
   const coverage = describeProgramCoverage(program);
   const relocation = program.relocation || null;
   const toggleBonus = controlled ? onToggleBonus : toggleOwnBonus;
@@ -1128,7 +1144,12 @@ export const ProgramCard = ({
             })}
             {wishes.map(item => <WishChip key={`wish-${item.key}`} item={item} />)}
           </Chips>
-          {unknown.length ? <Hint>{[...new Set(unknown)].map(hint => uiText(hint, language)).join(' · ')}</Hint> : null}
+          {unknown.length ? (
+            <FillProfile data-testid="program-fill-profile">
+              {uiText('Доповніть анкету', language)}: {unknown.join(', ')}
+              {inRouter ? <> <Link to="/my-profile">{uiText('До анкети', language)} ›</Link></> : null}
+            </FillProfile>
+          ) : null}
         </Section>
       ) : null}
 
@@ -1290,6 +1311,12 @@ const ProgramItem = styled.li`
   background: ${PROGRAM_BG};
   ${({ $off }) => ($off ? 'opacity: 0.72;' : '')}
   ${({ $best }) => ($best ? `border-color: color-mix(in srgb, ${ACCENT} 55%, transparent); border-left-color: ${ACCENT};` : '')}
+  ${({ $card, $best }) => ($card ? `
+    padding: 14px 14px 4px 13px;
+    border-radius: 16px;
+    background: ${CARD_BG};
+    ${$best ? '' : 'border-top-color: #ECE7E1; border-right-color: #ECE7E1; border-bottom-color: #ECE7E1;'}
+  ` : '')}
 `;
 
 const ProgramHead = styled.div`
@@ -1302,6 +1329,63 @@ const ProgramHead = styled.div`
   -webkit-tap-highlight-color: transparent;
 
   &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
+  ${({ $card }) => ($card ? 'gap: 2px 10px;' : '')}
+`;
+
+// Картка стрічки (мокап «видача програм», 11.12): назва 16 px, сума 19 px,
+// висновок — плашкою кольору стану, внизу — «Не цікаво» й «Деталі програми».
+const FIT_PILLS = Object.freeze({
+  match: ['#E6F4EA', '#1E6B34'],
+  uncertain: ['#EEF0F4', '#3D4656'],
+  later: ['#FFF4D6', '#7A5300'],
+  mismatch: ['#FDECEC', '#A12828'],
+});
+
+const FitPill = styled.span`
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  ${({ $state }) => (FIT_PILLS[$state] ? `background: ${FIT_PILLS[$state][0]}; color: ${FIT_PILLS[$state][1]};` : `padding: 0; color: ${MUTED}; font-weight: 400;`)}
+`;
+
+const RowSubtitle = styled.span`
+  flex-basis: 100%;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: auto;
+`;
+
+const CardFooter = styled.div`
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 2px;
+  border-top: 1px solid var(--matching-card-border, var(--km-border, #F0EBE5));
+`;
+
+const QuietButton = styled.button`
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: ${MUTED};
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+`;
+
+const DetailsToggle = styled(QuietButton)`
+  color: var(--km-accent-text, #9A470A);
+  font-size: 14px;
+  font-weight: 600;
+  &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; border-radius: 6px; }
 `;
 
 const Sum = styled.span`
@@ -1466,9 +1550,9 @@ const RowTitle = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 2px 8px;
   min-width: 0;
-  font-size: 14.5px;
+  font-size: ${({ $card }) => ($card ? '16px' : '14.5px')};
   font-weight: 600;
   line-height: 1.3;
   color: ${TEXT};
@@ -1493,8 +1577,8 @@ const RowSum = styled.div`
   align-items: flex-end;
   text-align: right;
 
-  ${Sum} { font-size: 16px; font-weight: 700; color: ${TEXT}; }
-  small { font-size: 11.5px; color: ${MUTED}; }
+  ${Sum} { font-size: ${({ $card }) => ($card ? '19px' : '16px')}; font-weight: 700; color: ${TEXT}; }
+  small { font-size: ${({ $card }) => ($card ? '12px' : '11.5px')}; color: ${MUTED}; white-space: nowrap; }
   &[data-off] { opacity: 0.6; }
 `;
 
@@ -1507,7 +1591,8 @@ const FitLine = styled.p`
   font-size: 12.5px;
   line-height: 1.4;
   font-weight: ${({ $state }) => ($state ? 600 : 400)};
-  color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : $state === 'uncertain' || $state === 'later' ? null : undefined) || MUTED};
+  ${({ $card }) => ($card ? 'margin-top: 8px;' : '')}
+  color: ${({ $state }) => tone($state === 'match' ? true : $state === 'mismatch' ? false : $state === 'uncertain' ? null : $state === 'later' ? 'later' : undefined) || MUTED};
 
   svg {
     flex: none;
@@ -1553,12 +1638,19 @@ export const describeProgramOffer = (program, { rates = null, selectedBonusKeys 
  * Розгортання й згортання — плавні (`Collapsible`), і згорнута частина
  * (вимоги, ознаки, коментар) поступається деталям так само плавно.
  */
-export const ProgramListItem = ({ program, open, onToggle, facts, rates, language, differs, displayCurrency, timeline = null, heading = true, best = false, contact = null, meta = null }) => {
+export const ProgramListItem = ({ program, open, onToggle, facts, rates, language, differs, displayCurrency, timeline = null, heading = true, best = false, contact = null, subtitle = null, onHide = null, feedCard = false }) => {
   const result = facts ? evaluateProgram(program, facts) : null;
   const fit = programFitState(result);
   const [selectedBonuses, toggleBonus] = useSelectedBonuses(program);
   const breakdown = useMemo(() => programBreakdown(program, { rates, facts }), [facts, program, rates]);
-  const shown = breakdown.guaranteed.amount > 0 ? presentPayRange(breakdown, displayCurrency, rates) : null;
+  // Сума — лише у вибраній валюті (11.12, на прохання власниці продукту):
+  // другий рядок «26 900–32 400 $» під перерахованою сумою з'являвся не в
+  // кожної програми й виглядав як інша ціна. Велике число — гарантована
+  // сума, під ним — «до … з доплатами», як у погодженому мокапі.
+  const shown = breakdown.guaranteed.amount > 0 ? presentProgramPay(breakdown, displayCurrency, rates) : null;
+  // Стрічка «Програми» (`ProgramsFeed`) — окрема картка за мокапом: агенція
+  // під назвою, внизу «✕ Не цікаво» і «Деталі програми ›».
+  const card = feedCard;
   const requirements = describeProgramRequirements(program);
   const bodyId = `program-body-${program.id}`;
   const offerLabel = programHeading(program, language);
@@ -1590,39 +1682,41 @@ export const ProgramListItem = ({ program, open, onToggle, facts, rates, languag
   // Доти тут стояли всі вимоги чипами, ознаки й три рядки коментаря, і
   // чотири програми агенції займали три екрани телефона.
   return (
-    <ProgramItem ref={itemRef} $type={program.type} $off={fit === 'mismatch'} $best={best} data-testid="program-list-item" onClick={event => event.stopPropagation()}>
+    <ProgramItem ref={itemRef} $type={program.type} $off={fit === 'mismatch'} $best={best} $card={card} data-testid="program-list-item" onClick={event => event.stopPropagation()}>
+      {/* У картці стрічки кнопка розгортання — «Деталі програми ›» унизу,
+          тож голова лише ловить дотик мишею чи пальцем: усередині неї
+          посилання на агенцію, а в role="button" воно б загубилось. */}
       <ProgramHead
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-controls={open ? bodyId : undefined}
+        $card={card}
+        role={card ? undefined : 'button'}
+        tabIndex={card ? undefined : 0}
+        aria-expanded={card ? undefined : open}
+        aria-controls={!card && open ? bodyId : undefined}
         data-testid="program-head"
         onClick={event => { event.stopPropagation(); onToggle(); }}
-        onKeyDown={event => {
+        onKeyDown={card ? undefined : event => {
           if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
           event.preventDefault();
           onToggle();
         }}
       >
-        <RowTitle data-testid="program-title">
+        <RowTitle $card={card} data-testid="program-title">
           {/* У списку агенції «кого шукають» стоїть над групою програм
               (`ProgramGroupHead`); окрема програма — прев'ю в редакторі —
               називає себе сама. */}
           {heading ? <span>{offerLabel}{title ? ` · ${title}` : ''}</span> : <span>{title || uiText(PROGRAM_TYPE_LABELS[program.type] || '', language) || offerLabel}</span>}
           {best ? <BestBadge data-testid="program-best">{uiText('Найкраща для вас', language)}</BestBadge> : null}
+          {subtitle ? <RowSubtitle onClick={event => event.stopPropagation()}>{subtitle}</RowSubtitle> : null}
         </RowTitle>
-        <RowSum data-testid="program-reward" data-off={fit === 'mismatch' ? '' : undefined}>
-          {shown?.primary ? <Sum>{shown.primary}</Sum> : <small>{uiText('Суму уточнюйте в агенції', language)}</small>}
-          {shown?.original ? <small data-testid="program-pay-label">{shown.original}</small> : null}
+        <RowSum $card={card} data-testid="program-reward-box" data-off={fit === 'mismatch' ? '' : undefined}>
+          {shown?.primary ? <Sum data-testid="program-reward">{shown.primary}</Sum> : <small data-testid="program-reward">{uiText('Суму уточнюйте в агенції', language)}</small>}
+          {shown?.max ? <small data-testid="program-pay-max">{uiText('до {sum} з доплатами', language, { sum: shown.max })}</small> : null}
         </RowSum>
-        <FitLine $state={fit} data-testid={fit ? 'program-verdict' : 'program-requirements'}>
-          {fitLine}
-          <FaChevronDown aria-hidden="true" data-open={open ? '' : undefined} />
+        <FitLine $state={fit} $card={card} data-testid={fit ? 'program-verdict' : 'program-requirements'}>
+          {card ? <FitPill $state={fit}>{fitLine}</FitPill> : fitLine}
+          {card ? null : <FaChevronDown aria-hidden="true" data-open={open ? '' : undefined} />}
         </FitLine>
       </ProgramHead>
-      {/* Вкладка «Програми» (`ProgramsFeed`): чия це програма й «Не цікаво»
-          — під заголовком, поза кнопкою розгортання. */}
-      {meta}
 
       <Collapsible open={open} id={bodyId}>
         <ProgramBody>
@@ -1640,6 +1734,29 @@ export const ProgramListItem = ({ program, open, onToggle, facts, rates, languag
           />
         </ProgramBody>
       </Collapsible>
+      {card ? (
+        <CardFooter>
+          {typeof onHide === 'function' ? (
+            <QuietButton
+              type="button"
+              data-testid="program-feed-hide"
+              aria-label={uiText('Сховати цю програму', language)}
+              onClick={event => { event.stopPropagation(); onHide(); }}
+            >
+              ✕ {uiText('Не цікаво', language)}
+            </QuietButton>
+          ) : <span />}
+          <DetailsToggle
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? bodyId : undefined}
+            data-testid="program-details-toggle"
+            onClick={event => { event.stopPropagation(); onToggle(); }}
+          >
+            {open ? `${uiText('Згорнути', language)} ▲` : `${uiText('Деталі програми', language)} ›`}
+          </DetailsToggle>
+        </CardFooter>
+      ) : null}
     </ProgramItem>
   );
 };

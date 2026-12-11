@@ -111,21 +111,10 @@ const GroupHead = styled.h3`
 const List = styled.ol`
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
-`;
-
-const Meta = styled.div`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  font-size: 13px;
-  color: ${MUTED};
-  > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 // Агенція під програмою — помітне посилання, а не сірий підпис: читачка
@@ -136,29 +125,14 @@ const OwnerLink = styled.a`
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
-  min-width: 0;
-  min-height: 32px;
-  align-self: center;
-  padding: 6px 0;
-  color: ${ACCENT};
+  max-width: 100%;
+  padding: 2px 0;
+  color: var(--km-accent-text, #9A470A);
   text-decoration: none;
   white-space: nowrap;
-  b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+  b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
   span { flex: 0 0 auto; font-weight: 500; }
   &:hover b, &:focus-visible b { text-decoration: underline; }
-`;
-
-const QuietButton = styled.button`
-  flex: 0 0 auto;
-  min-height: 32px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: ${MUTED};
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  white-space: nowrap;
 `;
 
 const GroupToggle = styled.button`
@@ -311,26 +285,18 @@ export const ProgramsFeed = ({
         heading={false}
         best={feed.bestKey === item.key}
         contact={item.card ? contactFor?.(item.card) || null : null}
-        meta={(
-          <Meta data-testid="program-feed-owner">
-            {href && name ? (
+        feedCard
+        onHide={onHideProgram ? () => onHideProgram(item.key) : null}
+        subtitle={name ? (
+          <span data-testid="program-feed-owner">
+            {href ? (
               <OwnerLink href={href} data-testid="program-feed-owner-link">
                 <b>{name}</b>
                 <span>· {uiText('усі програми', language)} ›</span>
               </OwnerLink>
             ) : <span>{name}</span>}
-            {onHideProgram ? (
-              <QuietButton
-                type="button"
-                data-testid="program-feed-hide"
-                aria-label={uiText('Сховати цю програму', language)}
-                onClick={event => { event.stopPropagation(); onHideProgram(item.key); }}
-              >
-                ✕ {uiText('Не цікаво', language)}
-              </QuietButton>
-            ) : null}
-          </Meta>
-        )}
+          </span>
+        ) : null}
       />
     );
   };

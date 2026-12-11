@@ -89,7 +89,7 @@ describe('програми в рядку стрічки', () => {
     ]);
   });
 
-  it('прихованої програми не видно, а винагорода — діапазон від основної до максимальної', () => {
+  it('прихованої програми не видно, а винагорода — основна велика, максимальна — «до … з доплатами»', () => {
     const withBonus = {
       p1: { ...programs.p1, bonuses: [{ label: 'Вагітність з першої спроби', amount: 500, currency: 'USD' }] },
       p2: { ...programs.p2, hidden: true },
@@ -98,10 +98,11 @@ describe('програми в рядку стрічки', () => {
     expect(screen.getByTestId('programs-summary')).toHaveTextContent('Вам підходить 1 з 1 програми');
     const row = screen.getByTestId('program-list-item');
     expect(screen.getByTestId('program-group-title')).toHaveTextContent(/^Шукаємо донора ооцитів$/);
-    expect(within(row).getByTestId('program-reward')).toHaveTextContent(/^2 500–3 000 \$$/);
+    expect(within(row).getByTestId('program-reward')).toHaveTextContent(/^2 500 \$$/);
+    expect(within(row).getByTestId('program-pay-max')).toHaveTextContent('до 3 000 $ з доплатами');
     // Одна програма свого типу — «найкращою» її не називаємо.
     expect(within(row).queryByTestId('program-best')).not.toBeInTheDocument();
-    expect(row).not.toHaveTextContent('доплат');
+    expect(within(row).queryByText(/\+\d+ доплат/)).not.toBeInTheDocument();
     openDetails(row);
     expect(screen.getByText('Може додатися — відмітьте, що про вас')).toBeInTheDocument();
     const firstTry = screen.getByRole('checkbox', { name: /Вагітність з першої спроби/ });
@@ -109,15 +110,16 @@ describe('програми в рядку стрічки', () => {
     expect(within(row).queryByTestId('program-selected-total')).not.toBeInTheDocument();
     fireEvent.click(firstTry);
     expect(within(row).getByTestId('program-selected-total')).toHaveTextContent('3 000 $');
-    expect(within(row).getByTestId('program-reward')).toHaveTextContent(/^2 500–3 000 \$$/);
+    expect(within(row).getByTestId('program-reward')).toHaveTextContent(/^2 500 \$$/);
   });
 
-  it('діапазон у валюті читача — з одним «≈», оригінал агенції під ним', () => {
+  it('сума у валюті читача — лише вона, без оригіналу агенції', () => {
     const withBonus = { p1: { ...programs.p1, bonuses: [{ label: 'Досвід', amount: 500, currency: 'USD' }] } };
     render(<ProgramsSummary card={{ programs: withBonus }} rates={rates} displayCurrency="UAH" language="uk" />);
     const row = screen.getByTestId('program-list-item');
-    expect(within(row).getByTestId('program-reward')).toHaveTextContent('≈ 102 500–123 000 ₴');
-    expect(within(row).getByTestId('program-pay-label')).toHaveTextContent('2 500–3 000 $');
+    expect(within(row).getByTestId('program-reward')).toHaveTextContent('≈ 102 500 ₴');
+    expect(within(row).getByTestId('program-pay-max')).toHaveTextContent('до 123 000 ₴ з доплатами');
+    expect(row).not.toHaveTextContent('2 500 $');
   });
 
   it('без власної назви й `title`: рядок називає програму місцем і відмінністю', () => {
@@ -144,12 +146,12 @@ describe('програми в рядку стрічки', () => {
     expect(screen.getByTestId('program-payments')).toHaveTextContent('10 000 $');
   });
 
-  it('обрана валюта — сума в рядку й у доплатах, оригінал поруч', () => {
+  it('обрана валюта — сума в рядку й у доплатах, без оригіналу', () => {
     const uah = { p1: { id: 'p1', type: 'sm', payments: { final: { amount: 20000, currency: 'USD' }, monthly: { amount: 500, currency: 'USD', months: 9 } } } };
     render(<ProgramsSummary card={{ programs: uah }} rates={rates} displayCurrency="UAH" onDisplayCurrencyChange={jest.fn()} language="uk" />);
     const row = screen.getByTestId('program-list-item');
     expect(row).toHaveTextContent('≈ 1 004 500 ₴');
-    expect(row).toHaveTextContent('24 500 $');
+    expect(row).not.toHaveTextContent('24 500 $');
     openDetails(row);
     expect(within(row).getByTestId('program-payments')).toHaveTextContent('≈ +184 500 ₴');
     expect(screen.getAllByText(/курсом НБУ на 30\.09\.2026/)).toHaveLength(1);
@@ -169,6 +171,9 @@ describe('програми в рядку стрічки', () => {
     const covered = { p1: { ...programs.p1, requirements: { ageFrom: 21, ageTo: 29, rh: '+' } } };
     render(<ProgramsSummary card={{ programs: covered }} viewerType="ed" facts={donorFacts} rates={rates} displayCurrency="USD" language="uk" />);
     expect(screen.getByTestId('program-verdict')).toHaveTextContent('? Може підходити · у вашій анкеті не вказано: резус');
+    openDetails(screen.getByTestId('program-list-item'));
+    // Один рядок замість «Вкажіть … в анкеті» на кожну вимогу.
+    expect(screen.getByTestId('program-fill-profile')).toHaveTextContent(/^Доповніть анкету: резус$/);
   });
 
   it('коментар організатора — у деталях', () => {
@@ -222,7 +227,7 @@ describe('картка програми — калькулятор заробі�
     render(<ProgramsSummary card={{ programs: { p2: surrogate } }} rates={rates} displayCurrency="USD" language="uk" />);
     const row = screen.getByTestId('program-list-item');
     expect(screen.getByTestId('program-group-title')).toHaveTextContent('Шукаємо сурогатну маму');
-    expect(within(row).getByTestId('program-reward')).toHaveTextContent('27 800–32 800 $');
+    expect(within(row).getByTestId('program-reward')).toHaveTextContent(/^27 800 \$$/);
     openDetails(row);
     const paid = within(row).getByTestId('program-payments');
     expect(paid).toHaveTextContent('Основна виплата');
@@ -248,7 +253,7 @@ describe('картка програми — калькулятор заробі�
     fireEvent.click(screen.getByRole('checkbox', { name: /Кесарів розтин/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Двійня/ }));
     expect(within(row).getByTestId('program-selected-total')).toHaveTextContent('32 300 $');
-    expect(within(row).getByTestId('program-reward')).toHaveTextContent('27 800–32 800 $');
+    expect(within(row).getByTestId('program-reward')).toHaveTextContent(/^27 800 \$$/);
     expect(screen.getByRole('checkbox', { name: /Кесарів розтин/ })).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByTestId('program-bonus-total')).not.toBeInTheDocument();
   });
@@ -321,7 +326,7 @@ describe('картка програми — калькулятор заробі�
     expect(within(donor).getByTestId('program-group-title')).toHaveTextContent(/^Шукаємо донора ооцитів$/);
     expect(within(donor).getByTestId('program-reward')).toHaveTextContent('2 500 $');
     expect(within(sm).getByTestId('program-group-title')).toHaveTextContent(/^Шукаємо сурогатну маму$/);
-    expect(within(sm).getByTestId('program-reward')).toHaveTextContent('27 800–32 800 $');
+    expect(within(sm).getByTestId('program-reward')).toHaveTextContent(/^27 800 \$$/);
     expect(screen.queryByTestId('program-verdict')).not.toBeInTheDocument();
   });
 
