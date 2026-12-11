@@ -941,8 +941,6 @@ const EN_BY_UK = {
   'програми': 'programmes',
   'програм': 'programmes',
   'Сховати цю програму': 'Hide this programme',
-  'Показати ті, що не підходять': "Show those that don't fit",
-  'Сховати ті, що не підходять': "Hide those that don't fit",
   'Ви сховали програм: {count} · Показати': 'You hid {count} programmes · Show',
   'Агенції без програм для вас': 'Agencies without programmes for you',
   'Програм для вас вони в KnowMe не опублікували — запитайте актуальні напряму.': "They haven't published programmes for you on KnowMe — ask them directly.",

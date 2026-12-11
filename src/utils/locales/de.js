@@ -893,8 +893,6 @@ const BY_UK = {
   "програми": "Programmen",
   "програм": "Programmen",
   "Сховати цю програму": "Dieses Programm ausblenden",
-  "Показати ті, що не підходять": "Nicht passende zeigen",
-  "Сховати ті, що не підходять": "Nicht passende ausblenden",
   "Ви сховали програм: {count} · Показати": "Sie haben {count} Programme ausgeblendet · Zeigen",
   "Агенції без програм для вас": "Agenturen ohne Programme für Sie",
   "Програм для вас вони в KnowMe не опублікували — запитайте актуальні напряму.": "Sie haben bei KnowMe keine Programme für Sie veröffentlicht – fragen Sie direkt nach.",

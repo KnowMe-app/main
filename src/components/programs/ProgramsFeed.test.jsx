@@ -2,7 +2,7 @@ import '@testing-library/jest-dom';
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { listPrograms } from '../../utils/donorPrograms';
-import { ProgramsFeed, MatchingFeedTabs } from './ProgramsFeed';
+import { ProgramsFeed, MatchingFeedTabs, compactUpdatedAt } from './ProgramsFeed';
 
 const rates = { usd: 41, eur: 48, rateDate: '2026-12-10' };
 const owner = (id, name, list, programsAt = 1765400000000) => ({
@@ -88,5 +88,12 @@ describe('ProgramsFeed', () => {
     expect(screen.getByTestId('matching-feed-tab-programs')).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByTestId('matching-feed-tab-agencies'));
     expect(onChange).toHaveBeenCalledWith('agencies');
+  });
+
+  it('дата оновлення без поточного року — рядок агенції коротший', () => {
+    const now = new Date(2026, 11, 11, 12).getTime();
+    expect(compactUpdatedAt(new Date(2026, 9, 4).getTime(), 'uk', now)).toBe('оновлено 04.10');
+    expect(compactUpdatedAt(new Date(2025, 9, 4).getTime(), 'uk', now)).toBe('оновлено 04.10.2025');
+    expect(compactUpdatedAt(now, 'uk', now)).toBe('оновлено сьогодні');
   });
 });

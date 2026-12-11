@@ -35,6 +35,24 @@ const Wrap = styled.section`
   color: ${TEXT};
 `;
 
+// Програми — однією колонкою, яку зручно читати: на десктопі рядок на всю
+// ширину відносив суму на 1 100 px від назви, а кнопку «Написати» — на 1 200.
+const ProgramsColumn = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 760px;
+`;
+
+// Агенції без програм — сіткою, як стрічка «Агенцій» на десктопі.
+const OwnersGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  align-items: start;
+`;
+
 const SortRail = styled.div`
   display: flex;
   flex-wrap: nowrap;
@@ -104,14 +122,16 @@ const Meta = styled.div`
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 2px;
   font-size: 13px;
   color: ${MUTED};
+  > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   a { color: inherit; font-weight: 600; text-decoration: none; }
 `;
 
 const QuietButton = styled.button`
-  min-height: 36px;
+  flex: 0 0 auto;
+  min-height: 32px;
   padding: 0 4px;
   border: 0;
   background: transparent;
@@ -120,6 +140,34 @@ const QuietButton = styled.button`
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
+`;
+
+const GroupToggle = styled.button`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin: 6px 0 0;
+  padding: 0 12px;
+  border: 1px dashed ${BORDER};
+  border-radius: 14px;
+  background: transparent;
+  color: ${TEXT};
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  &::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: ${({ $dot }) => $dot};
+  }
+  span { color: ${MUTED}; font-weight: 500; }
+  small { margin-left: auto; color: ${MUTED}; font-size: 13px; font-weight: 500; }
 `;
 
 const DashedButton = styled.button`
@@ -168,6 +216,15 @@ const ownerName = card => String(
   || (Array.isArray(card?.name) ? card.name[card.name.length - 1] : card?.name)
   || '',
 ).trim();
+
+// «оновлено 04.10» замість «оновлено 04.10.2026»: рядок агенції під
+// програмою мусить влазити в один рядок поруч із «Не цікаво». Рік лишається,
+// коли він не поточний.
+export const compactUpdatedAt = (at, language, now = Date.now()) => {
+  const text = describeProgramsUpdatedAt(at, language, now);
+  const year = new Date(now).getFullYear();
+  return text.replace(new RegExp(`(\\d{2}\\.\\d{2})\\.${year}\\b`), '$1');
+};
 
 const programsWord = (count, language) => {
   const mod10 = count % 10;
@@ -260,7 +317,7 @@ export const ProgramsFeed = ({
   };
 
   const renderItem = item => {
-    const updated = describeProgramsUpdatedAt(item.updatedAt, language);
+    const updated = compactUpdatedAt(item.updatedAt, language);
     const name = ownerName(item.card);
     const href = ownerHref?.(item.ownerId) || '';
     return (
@@ -311,6 +368,7 @@ export const ProgramsFeed = ({
 
   return (
     <Wrap data-testid="programs-feed">
+      <ProgramsColumn>
       <SortRail role="group" aria-label={uiText('Сортувати', language)}>
         {PROGRAM_FEED_SORTS.map(key => (
           <SortChip
@@ -341,19 +399,33 @@ export const ProgramsFeed = ({
       {feed.groups.map(group => {
         if (!group.items.length) return null;
         const collapsed = group.key === 'mismatch' && !showMismatch;
+        // «Не підходять» — сам заголовок і є перемикачем: окрема кнопка
+        // «Показати ті, що не підходять» під ним повторювала його словами.
+        let head = null;
+        if (group.key === 'mismatch') {
+          head = (
+            <GroupToggle
+              type="button"
+              $dot={GROUP_DOTS.mismatch}
+              aria-expanded={!collapsed}
+              data-testid="program-feed-mismatch-toggle"
+              onClick={() => setShowMismatch(value => !value)}
+            >
+              {uiText(GROUP_TITLES.mismatch, language)} <span>· {group.items.length}</span>
+              <small>{collapsed ? uiText('Показати', language) : uiText('Сховати', language)}</small>
+            </GroupToggle>
+          );
+        } else if (group.key !== 'all') {
+          head = (
+            <GroupHead $dot={GROUP_DOTS[group.key]}>
+              {uiText(GROUP_TITLES[group.key], language)} <span>· {group.items.length}</span>
+            </GroupHead>
+          );
+        }
         return (
           <section key={group.key} data-testid={`program-feed-group-${group.key}`}>
-            {group.key !== 'all' ? (
-              <GroupHead $dot={GROUP_DOTS[group.key]}>
-                {uiText(GROUP_TITLES[group.key], language)} <span>· {group.items.length}</span>
-              </GroupHead>
-            ) : null}
+            {head}
             {collapsed ? null : <List style={{ marginTop: 10 }}>{group.items.map(renderItem)}</List>}
-            {group.key === 'mismatch' ? (
-              <DashedButton type="button" style={{ width: '100%', marginTop: 10 }} data-testid="program-feed-mismatch-toggle" onClick={() => setShowMismatch(value => !value)}>
-                {showMismatch ? uiText('Сховати ті, що не підходять', language) : uiText('Показати ті, що не підходять', language)}
-              </DashedButton>
-            ) : null}
           </section>
         );
       })}
@@ -363,6 +435,7 @@ export const ProgramsFeed = ({
           {uiText('Ви сховали програм: {count} · Показати', language, { count: feed.hiddenPrograms })}
         </DashedButton>
       ) : null}
+      </ProgramsColumn>
 
       {feed.ownersWithoutPrograms.length ? (
         <OwnersBlock data-testid="program-feed-owners">
@@ -370,9 +443,13 @@ export const ProgramsFeed = ({
             {uiText('Агенції без програм для вас', language)}
           </GroupHead>
           <Notice>{uiText('Програм для вас вони в KnowMe не опублікували — запитайте актуальні напряму.', language)}</Notice>
-          {renderOwnerRow ? feed.ownersWithoutPrograms.map(owner => (
-            <React.Fragment key={owner.id}>{renderOwnerRow(owner)}</React.Fragment>
-          )) : null}
+          {renderOwnerRow ? (
+            <OwnersGrid>
+              {feed.ownersWithoutPrograms.map(owner => (
+                <React.Fragment key={owner.id}>{renderOwnerRow(owner)}</React.Fragment>
+              ))}
+            </OwnersGrid>
+          ) : null}
           {hasMoreOwners && onShowMoreOwners ? (
             <DashedButton type="button" data-testid="program-feed-owners-more" onClick={onShowMoreOwners}>
               {uiText('Показати ще агенції', language)}
