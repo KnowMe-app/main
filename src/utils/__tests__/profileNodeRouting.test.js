@@ -28,6 +28,11 @@ describe('роутер записів', () => {
     ]);
   });
 
+  it('побажання СМ щодо переносу ембріонів зберігається в profileDetails', () => {
+    expect(resolveFieldOwnerNode('embryoTransfer')).toBe(PROFILE_NODES.profileDetails);
+    expect(buildProfileNodePatch('test-sm', { embryoTransfer: 'one' })).toEqual({ 'profileDetails/test-sm/embryoTransfer': 'one' });
+  });
+
   it('не пише в картку стрічки сирих полів', () => {
     // Картка збирається проєкцією з похідними, а не копіюванням: правила бази
     // сирого `name` в ній і не приймуть. Її оновлює syncMatchingCardIndex.
