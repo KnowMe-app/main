@@ -64,8 +64,10 @@ const moneyInUsd = (money, rates) => {
 };
 
 /** Сума програми з усіма доплатами, у доларах — для сортування «З доплатами». */
-export const programMaxUsd = (program, rates) => {
-  const breakdown = programBreakdown(program, { rates });
+// `facts` — анкета читачки: СМ, яка переносить лише 1 ембріон, двійні не
+// чекає, тож доплата за двійню в її «З доплатами» не входить.
+export const programMaxUsd = (program, rates, facts = null) => {
+  const breakdown = programBreakdown(program, { rates, facts });
   const max = moneyInUsd(breakdown.max, rates);
   if (Number.isFinite(max)) return max;
   return programGuaranteedUsd(program, rates);
@@ -139,7 +141,7 @@ export const buildProgramFeed = ({
         result,
         fit: programFeedFitState(result),
         guaranteedUsd: programGuaranteedUsd(program, rates),
-        maxUsd: programMaxUsd(program, rates),
+        maxUsd: programMaxUsd(program, rates, facts),
         updatedAt: Number(owner.programsAt) || 0,
         ownerOrder: index,
       });

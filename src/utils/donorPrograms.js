@@ -250,7 +250,7 @@ export const PROGRAM_COVERAGE_PER = Object.freeze([
   { key: 'month', label: 'на місяць' },
 ]);
 
-export const PROGRAM_REQUIREMENT_KEYS = Object.freeze(['age', 'bmi', 'height', 'rh', 'bloodGroups', 'amh', 'regions', 'marital', 'ownKids', 'births', 'csection', 'recovery']);
+export const PROGRAM_REQUIREMENT_KEYS = Object.freeze(['age', 'bmi', 'height', 'rh', 'bloodGroups', 'amh', 'regions', 'marital', 'ownKids', 'births', 'csection', 'recovery', 'embryos']);
 
 /**
  * Перерва після пологів — скільки місяців мусить минути від останніх пологів
@@ -320,6 +320,7 @@ export const PROGRAM_REQUIREMENT_LABELS = Object.freeze({
   births: 'Кількість пологів',
   csection: 'Кесарів розтин',
   recovery: 'Перерва після пологів',
+  embryos: 'Перенос ембріонів',
   eyes: 'Колір очей',
   hair: 'Колір волосся',
   education: 'Вища освіта',
@@ -385,6 +386,26 @@ export const PROGRAM_CSECTION_OPTIONS = Object.freeze([
   { key: 'individual', label: 'Можна з КР' },
   { key: '1', label: 'Можна з 1 КР' },
   { key: '2', label: 'Можна з 2 КР' },
+]);
+
+/**
+ * Скільки ембріонів переносить агенція — вимога програми СМ (11.12, на
+ * прохання власниці продукту). Звіряється з побажанням СМ в анкеті
+ * (`embryoTransfer`, `PROFILE_EMBRYO_TRANSFER_OPTIONS`): «лише 1» не
+ * підходить програмі з переносом двох, «1 або 2» й «обговорю» — підходять.
+ */
+export const PROGRAM_EMBRYO_OPTIONS = Object.freeze([
+  { key: 'any', label: 'Не вказано' },
+  { key: '1', label: '1 ембріон' },
+  { key: 'upToTwo', label: '1–2 ембріони' },
+  { key: '2', label: '2 ембріони' },
+]);
+
+/** Побажання СМ в анкеті: скільки ембріонів готова перенести за раз. */
+export const PROFILE_EMBRYO_TRANSFER_OPTIONS = Object.freeze([
+  { key: 'one', label: 'Лише 1' },
+  { key: 'upToTwo', label: '1 або 2' },
+  { key: 'discuss', label: 'Обговорю' },
 ]);
 
 /** Послуги агенції чи клініки — чіпи в анкеті й у рядку стрічки. */
@@ -513,6 +534,9 @@ export const normalizeProgram = (raw, id) => {
     ownKids: pickOption(requirementsRaw.ownKids, PROGRAM_KIDS_OPTIONS),
     csectionMax: pickOption(requirementsRaw.csectionMax, PROGRAM_CSECTION_OPTIONS),
   };
+  // Лише коли вказано: старі програми й донорські поля не мають.
+  const embryos = type === 'sm' ? pickOption(requirementsRaw.embryos, PROGRAM_EMBRYO_OPTIONS) : 'any';
+  if (embryos !== 'any') requirements.embryos = embryos;
   const ageFrom = wholeNumber(requirementsRaw.ageFrom, { min: 16, max: 60 });
   const ageTo = wholeNumber(requirementsRaw.ageTo, { min: 16, max: 60 });
   const bmiMax = wholeNumber(requirementsRaw.bmiMax, { min: 15, max: 45 });
@@ -750,7 +774,7 @@ export const isProgramPresentable = program => {
   const payments = program.payments || {};
   const req = program.requirements || {};
   const hasRequirement = ['ageFrom', 'ageTo', 'bmiMax', 'heightFrom', 'maxBirths', 'amhFrom', 'afterBirthMonths', 'afterCsectionMonths', 'bloodGroups', 'regionsExcluded', ...PROGRAM_WISH_FIELDS].some(key => req[key] !== undefined && req[key] !== null && req[key] !== '')
-    || ['rh', 'marital', 'ownKids', 'csectionMax'].some(key => req[key] && req[key] !== 'any');
+    || ['rh', 'marital', 'ownKids', 'csectionMax', 'embryos'].some(key => req[key] && req[key] !== 'any');
   return Object.keys(payments).length > 0
     || Boolean(program.otherPayments?.length)
     || Boolean(program.bonuses?.length)
@@ -851,6 +875,11 @@ const readMarital = value => {
   return '';
 };
 
+const readEmbryoTransfer = value => {
+  const key = String(value ?? '').trim();
+  return PROFILE_EMBRYO_TRANSFER_OPTIONS.some(option => option.key === key) ? key : '';
+};
+
 /**
  * Що з анкети читача важить для вимог програми.
  *
@@ -881,6 +910,8 @@ export const extractViewerProgramFacts = (profile, helpers = {}) => {
     // Сира дата, як її пише анкета: рахує `evaluateProgram` на момент показу.
     lastDelivery: String(last(profile.lastDelivery) ?? '').trim(),
     experience: readCount(profile.surrogacyExperience ?? profile.experience ?? profile.donationExperience ?? profile.previousDonation),
+    // Скільки ембріонів СМ готова перенести (`PROFILE_EMBRYO_TRANSFER_OPTIONS`).
+    embryoTransfer: readEmbryoTransfer(last(profile.embryoTransfer)),
     // Не для вимог програми — для побажань батьків до зовнішності донорки
     // (`utils/parentWishes`): «✓ як у вас» на картці батьків.
     eyeColor: String(last(profile.eyeColor) ?? '').trim(),
@@ -918,6 +949,11 @@ export const evaluateProgram = (program, facts, { now = new Date() } = {}) => {
   if (req.maxBirths !== undefined) push('births', f.births === null || f.births === undefined ? null : f.births <= req.maxBirths);
   if (['0', '1', '2'].includes(req.csectionMax)) {
     push('csection', f.csections === null || f.csections === undefined ? null : f.csections <= Number(req.csectionMax));
+  }
+  // Перенос двох ембріонів: «лише 1» в анкеті — ні; «1 або 2» чи «обговорю
+  // з агенцією» — так; не вказано — невідомо.
+  if (req.embryos === '2' || req.embryos === 'upToTwo') {
+    push('embryos', f.embryoTransfer ? f.embryoTransfer !== 'one' : null);
   }
   const recovery = evaluateRecovery(req, f, now);
   if (recovery) checks.push(recovery);
@@ -1170,6 +1206,9 @@ export const describeProgramRequirements = program => {
   if (req.csectionMax === 'individual') items.push({ key: 'csection', text: 'Можна з КР' });
   if (req.csectionMax === '1') items.push({ key: 'csection', text: 'можна з 1 КР' });
   if (req.csectionMax === '2') items.push({ key: 'csection', text: 'можна з 2 КР' });
+  if (req.embryos === '1') items.push({ key: 'embryos', text: 'перенос 1 ембріона' });
+  if (req.embryos === 'upToTwo') items.push({ key: 'embryos', text: 'перенос 1–2 ембріонів' });
+  if (req.embryos === '2') items.push({ key: 'embryos', text: 'перенос 2 ембріонів' });
   if (req.afterBirthMonths && req.afterCsectionMonths) {
     items.push({ key: 'recovery', text: 'після пологів від {birth} міс., після КР від {csection} міс.', variables: { birth: req.afterBirthMonths, csection: req.afterCsectionMonths } });
   } else if (req.afterBirthMonths) {
@@ -1228,7 +1267,11 @@ export const listProgramBonuses = (program, { facts = null } = {}) => {
         guaranteed: isGuaranteedPayment(key, program.payments[key]),
         ...paymentExtras(program.payments[key]),
       };
-      return key === 'cSection' ? cSectionVariants(entry, facts) : [entry];
+      if (key === 'cSection') return cSectionVariants(entry, facts);
+      // СМ, яка переносить лише 1 ембріон, доплати за двійню майже напевно
+      // не отримає: її немає ні в «до …», ні серед перемикачів.
+      if (key === 'twins' && facts?.embryoTransfer === 'one') return [];
+      return [entry];
     });
   return [...known, ...labeledEntries(program.otherPayments, 'other'), ...labeledEntries(program.bonuses, 'bonus')];
 };

@@ -14,6 +14,7 @@ import {
   PROGRAM_COVERAGE_PER,
   PROGRAM_SUPPORT_COVERAGE,
   PROGRAM_CSECTION_OPTIONS,
+  PROGRAM_EMBRYO_OPTIONS,
   RECOVERY_MONTHS_LIMITS,
   PROGRAM_FAMILY_OPTIONS,
   PROGRAM_KIDS_OPTIONS,
@@ -1102,6 +1103,9 @@ const REQUIREMENT_DEFS = Object.freeze([
   // ще рано, бачить «Підійде через N міс.», а не «не підходить».
   { key: 'recovery', kind: 'recovery', fields: ['afterBirthMonths', 'afterCsectionMonths'], label: 'Перерва після пологів' },
   { key: 'marital', kind: 'select', field: 'marital', label: 'Сімейний стан', options: PROGRAM_MARITAL_OPTIONS },
+  // Скільки ембріонів переносить агенція — лише СМ; звіряється з побажанням
+  // СМ в анкеті (`embryoTransfer`): «лише 1» не підходить переносу двох.
+  { key: 'embryos', kind: 'select', field: 'embryos', label: 'Перенос ембріонів', options: PROGRAM_EMBRYO_OPTIONS, types: ['sm'] },
   // Побажання до донорки — не вимога: не відсіюють і в «підходить» не
   // рахуються, картка лише ставить «✓ як у вас» (`PROGRAM_WISH_FIELDS`). Жили
   // вони блоком «Бажано у донорки» в анкеті батьків, далеко від вимог.

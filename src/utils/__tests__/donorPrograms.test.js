@@ -281,6 +281,23 @@ describe('чи підходить програма читачеві', () => {
     expect(result.checks.find(check => check.key === 'age').ok).toBe(false);
   });
 
+  it('перенос ембріонів: лише СМ, звіряється з побажанням анкети, двійня — лише коли двох переносять', () => {
+    const sm = normalizeProgram({ type: 'sm', requirements: { embryos: '2' }, payments: { final: { amount: 20000, currency: 'USD' }, twins: { amount: 3000, currency: 'USD' } } }, 'e1');
+    expect(sm.requirements.embryos).toBe('2');
+    expect(normalizeProgram({ type: 'ed', requirements: { embryos: '2' } }, 'e2').requirements.embryos).toBeUndefined();
+    expect(normalizeProgram({ type: 'sm', requirements: { embryos: 'any' } }, 'e3').requirements.embryos).toBeUndefined();
+    const check = facts => evaluateProgram(sm, facts).checks.find(item => item.key === 'embryos')?.ok;
+    expect(check({ embryoTransfer: 'one' })).toBe(false);
+    expect(check({ embryoTransfer: 'upToTwo' })).toBe(true);
+    expect(check({ embryoTransfer: 'discuss' })).toBe(true);
+    expect(check({ age: 30 })).toBeNull();
+    expect(extractViewerProgramFacts({ embryoTransfer: 'upToTwo' }).embryoTransfer).toBe('upToTwo');
+    expect(extractViewerProgramFacts({ embryoTransfer: 'три' }).embryoTransfer).toBe('');
+    expect(listProgramBonuses(sm).map(item => item.key)).toContain('twins');
+    expect(listProgramBonuses(sm, { facts: { embryoTransfer: 'one' } }).map(item => item.key)).not.toContain('twins');
+    expect(describeProgramRequirements(sm).map(item => item.text)).toContain('перенос 2 ембріонів');
+  });
+
   it('невідоме в анкеті не ховає програму, а позначає її непевною', () => {
     const result = evaluateProgram(normalizeProgram(donorProgram), { age: 25 });
     expect(result.matches).toBe(true);

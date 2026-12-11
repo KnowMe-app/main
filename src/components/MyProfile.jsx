@@ -1327,7 +1327,7 @@ const baseSections = [
   // видно, а потрібна вона лише графіку програми. Питання, за якими агенція
   // обирає (ускладнення, досвід, пологи, кесарів), тепер ідуть одразу за
   // зростом, вагою й кров'ю.
-  { key: 'medical', title: '🏥 Медична інформація', fields: ['height', 'weight', 'blood', 'surgeries', 'chronicDiseases', 'allergy', 'healthComplications', 'surrogacyExperience', 'ownKids', 'lastDelivery', 'csection'] },
+  { key: 'medical', title: '🏥 Медична інформація', fields: ['height', 'weight', 'blood', 'surgeries', 'chronicDiseases', 'allergy', 'healthComplications', 'surrogacyExperience', 'ownKids', 'lastDelivery', 'csection', 'embryoTransfer'] },
   // Готовність до програми — окремим розділом одразу за медичним: «Де ви
   // готові проходити програму» агенція питає першим, коли підбирає програму,
   // а серед медичних питань його не було зовсім. Сюди ж — винагорода, інтерес
@@ -1527,7 +1527,7 @@ const SURROGATE_HIDDEN_FIELDS = new Set([
 // читала його як помилку анкети. «Чи розглядаєте участь у програмі СМ»
 // (`surrogacyProgramInterest`) лишається — це питання саме до донорки.
 // Записане значення з анкети не зникає.
-const DONOR_HIDDEN_FIELDS = new Set(['surrogacyExperience']);
+const DONOR_HIDDEN_FIELDS = new Set(['surrogacyExperience', 'embryoTransfer']);
 // Назва анкети в рядку «Публікації» — «Анкета донора», а не голе «Донор
 // ооцитів»: публікується анкета, а не роль.
 const MY_PROFILE_ANKETA_LABELS = {

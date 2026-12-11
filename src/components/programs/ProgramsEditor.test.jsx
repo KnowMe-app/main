@@ -227,6 +227,24 @@ describe('редактор програм', () => {
     expect(saved.customRequirements).toEqual([{ text: 'Без татуювань' }]);
   });
 
+  it('перенос ембріонів — лише в програмі СМ і зберігається', () => {
+    const { unmount: unmountEd } = render(<ProgramsEditor programs={program} onSave={jest.fn()} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    expect(screen.queryByRole('button', { name: '+ Перенос ембріонів' })).not.toBeInTheDocument();
+    unmountEd();
+    const onSave = jest.fn();
+    const surrogate = { p2: { id: 'p2', type: 'sm', location: 'Київ', payments: { final: { amount: 20000, currency: 'USD' } } } };
+    const { unmount } = render(<ProgramsEditor programs={surrogate} onSave={onSave} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Перенос ембріонів' }));
+    fireEvent.change(screen.getByLabelText('Перенос ембріонів'), { target: { value: 'upToTwo' } });
+    unmount();
+    const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p2;
+    expect(saved.requirements.embryos).toBe('upToTwo');
+  });
+
   it('перерва після пологів — два числа в місяцях, поза 1–36 каже одразу', () => {
     const onSave = jest.fn();
     const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
