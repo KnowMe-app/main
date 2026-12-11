@@ -752,6 +752,9 @@ const FEED_PHOTO_HYDRATION_LIMIT = 24;
 // A stable identity so a row without public comments doesn't re-render on it.
 // Скільки «Зберегти контакт» чекає на повну анкету заради повного прізвища.
 const SAVE_CONTACT_PROFILE_WAIT_MS = 4000;
+// Ролі власника програм: рядок агенції без програм показує саме цю анкету.
+const PROGRAM_OWNER_ROLES = ['ag', 'cl'];
+const EMPTY_PROGRAM_OWNER_CARDS = [];
 const EMPTY_PUBLIC_COMMENTS = [];
 const EMPTY_USERS = [];
 
@@ -8376,32 +8379,42 @@ const Matching = () => {
 
   // Агенція без програм у вкладці «Програми» — той самий рядок стрічки, що й
   // в «Агенціях»: контакти, «Не цікаво» агенції, обране. Програм у ній немає,
-  // тож рядок короткий.
-  const renderProgramOwnerRow = user => {
-    if (!user?.userId) return null;
-    const merged = cardContactsByUserId[user.userId] ? { ...user, ...cardContactsByUserId[user.userId] } : user;
+  // тож рядок короткий. Картка «донорка + агенція» показує саме анкету
+  // агенції (`anketaRole`), а приховані від читачки ролі знімаються з
+  // опублікованої проєкції — як у рядку стрічки. Повна анкета лягає через
+  // `withLazyPhotos`, а розгортання дочитує її з цієї ж картки: у
+  // `feedSourceRef` агенцій вкладки «Програми» може не бути.
+  const renderProgramOwnerRow = card => {
+    if (!card?.userId) return null;
+    const anketaRole = listFeedRowAnketaRoles(card, feedRowHiddenRoles)
+      .find(role => PROGRAM_OWNER_ROLES.includes(role)) || '';
+    const user = withLazyPhotos(card);
     return (
       <ProfileRow
-        user={merged}
-        publishedUser={user}
+        anketaRole={anketaRole}
+        user={user}
+        publishedUser={withoutHiddenCardRoles(card, anketaRole ? [] : feedRowHiddenRoles)}
         isAdmin={isAdmin}
-        expanded={expandedRowIds.has(user.userId)}
-        onToggleExpand={handleToggleRowExpand}
+        expanded={expandedRowIds.has(card.userId)}
+        onToggleExpand={userId => {
+          if (!expandedRowIds.has(userId)) ensureFullProfile(card);
+          handleToggleRowExpand(userId);
+        }}
         onEditProfile={handleRowEditProfile}
         onContactAction={handleRowContactAction}
         onShare={handleRowShare}
         onSaveContact={handleRowSaveContact}
         onRequestContacts={ownerId ? handleRequestRowContacts : undefined}
-        canViewContacts={canOfferProfileContacts({ card: user, viewerId: ownerId })}
+        canViewContacts={canOfferProfileContacts({ card, viewerId: ownerId })}
         priorityMetricKeys={priorityMetricKeys}
         onRequestPhotos={requestCardPhotos}
         programsContext={programsContext}
-        sharedNotes={sharedComments[user.userId] || EMPTY_PUBLIC_COMMENTS}
-        clientComment={comments[user.userId] || ''}
+        sharedNotes={sharedComments[card.userId] || EMPTY_PUBLIC_COMMENTS}
+        clientComment={comments[card.userId] || ''}
         onCommentSave={handleRowCommentSave}
-        reviewsSlot={buildRowReviewsSlot(user.userId)}
-        reviewsAction={buildRowReviewsAction(user.userId)}
-        {...buildRowReactionActions(user, '')}
+        reviewsSlot={buildRowReviewsSlot(card.userId)}
+        reviewsAction={buildRowReviewsAction(card.userId)}
+        {...buildRowReactionActions(card, anketaRole)}
       />
     );
   };
@@ -8761,6 +8774,22 @@ const Matching = () => {
     if (!rows.length) return;
     void loadCommentsFor(rows, { activeOnly: false });
   }, [feedRowsIdsKey, loadCommentsFor]);
+
+  // Нотатки агенцій вкладки «Програми»: їх може не бути в завантаженій
+  // стрічці, а порожнє поле нотатки перезаписало б збережену.
+  const programOwnerCards = programsTabActive
+    ? programsFeedSource.owners
+      .filter(owner => !owner.programs.some(program => program.type === viewerProgramType))
+      .map(owner => owner.card)
+    : EMPTY_PROGRAM_OWNER_CARDS;
+  const programOwnerIdsKey = programOwnerCards.map(card => card?.userId || '').join('|');
+  const programOwnerCardsRef = useRef(programOwnerCards);
+  programOwnerCardsRef.current = programOwnerCards;
+  useEffect(() => {
+    const cards = programOwnerCardsRef.current;
+    if (!cards.length) return;
+    void loadCommentsFor(cards, { activeOnly: false });
+  }, [loadCommentsFor, programOwnerIdsKey]);
 
   const matchingMenuActions = [
     ...(isAdmin ? [{

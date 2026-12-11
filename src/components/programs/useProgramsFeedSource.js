@@ -38,7 +38,9 @@ export const splitProgramOwnerEntries = index => {
 };
 
 export const useProgramsFeedSource = ({ enabled, hydrateCards, ownersLimit = 10, contactsById = null }) => {
-  const [state, setState] = useState({ status: 'idle', cards: {}, split: null });
+  // `attempted` — ідентифікатори, які вже просили дочитати: картки, якої
+  // нема (видалена, а індекс ще старий), не просимо знову по колу.
+  const [state, setState] = useState({ status: 'idle', cards: {}, split: null, attempted: {} });
   const programsVersion = useProgramsVersion();
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export const useProgramsFeedSource = ({ enabled, hydrateCards, ownersLimit = 10,
       if (cancelled) return;
       await ensureProgramsForCards(Object.values(cards || {}));
       if (cancelled) return;
-      setState(previous => ({ status: 'ready', split, cards: { ...previous.cards, ...(cards || {}) } }));
+      setState(previous => ({ ...previous, status: 'ready', split, cards: { ...previous.cards, ...(cards || {}) } }));
     })();
     return () => { cancelled = true; };
   }, [enabled, hydrateCards]);
@@ -70,16 +72,22 @@ export const useProgramsFeedSource = ({ enabled, hydrateCards, ownersLimit = 10,
       .filter(owner => !programIds.has(owner.id) || !state.split.hasProgramsField)
       .slice(0, ownersLimit)
       .map(owner => owner.id)
-      .filter(id => !state.cards[id]);
-  }, [ownersLimit, state.cards, state.split]);
+      .filter(id => !state.cards[id] && !state.attempted[id]);
+  }, [ownersLimit, state.attempted, state.cards, state.split]);
 
   useEffect(() => {
     if (!enabled || !pendingOwnerIds.length || typeof hydrateCards !== 'function') return undefined;
     let cancelled = false;
+    const markAttempted = cards => setState(previous => ({
+      ...previous,
+      cards: cards ? { ...previous.cards, ...cards } : previous.cards,
+      attempted: pendingOwnerIds.reduce((acc, id) => ({ ...acc, [id]: true }), { ...previous.attempted }),
+    }));
     hydrateCards(pendingOwnerIds).then(cards => {
-      if (cancelled || !cards) return;
-      setState(previous => ({ ...previous, cards: { ...previous.cards, ...cards } }));
-    }).catch(() => null);
+      if (!cancelled) markAttempted(cards);
+    }).catch(() => {
+      if (!cancelled) markAttempted(null);
+    });
     return () => { cancelled = true; };
   }, [enabled, hydrateCards, pendingOwnerIds]);
 

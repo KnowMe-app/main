@@ -82,6 +82,14 @@ describe('ProgramsFeed', () => {
     expect(screen.getAllByTestId('program-feed-owner').some(node => node.textContent.includes('Агенція A'))).toBe(true);
   });
 
+  it('усі агенції порції сховано — «Показати ще агенції» лишається', () => {
+    const onShowMoreOwners = jest.fn();
+    renderFeed({ hiddenOwnerIds: new Set(['agC']), hasMoreOwners: true, onShowMoreOwners });
+    expect(screen.queryAllByTestId('owner-row')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('program-feed-owners-more'));
+    expect(onShowMoreOwners).toHaveBeenCalled();
+  });
+
   it('вкладки «Програми | Агенції»', () => {
     const onChange = jest.fn();
     render(<MatchingFeedTabs value="programs" onChange={onChange} language="uk" />);

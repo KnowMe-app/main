@@ -437,7 +437,9 @@ export const ProgramsFeed = ({
       ) : null}
       </ProgramsColumn>
 
-      {feed.ownersWithoutPrograms.length ? (
+      {/* Блок лишається, поки є що дочитати: коли всі агенції завантаженої
+          порції приховано, «Показати ще» мусить вести до решти. */}
+      {feed.ownersWithoutPrograms.length || (hasMoreOwners && onShowMoreOwners) ? (
         <OwnersBlock data-testid="program-feed-owners">
           <GroupHead $dot="#4A7BD0">
             {uiText('Агенції без програм для вас', language)}
