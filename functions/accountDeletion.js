@@ -69,6 +69,8 @@ const PROFILE_NODE_ROOTS = Object.freeze([
 const OWNER_CARD_NODES = Object.freeze([
   'favorites',
   'dislikes',
+  // Сховані програми (`/matching` → «Програми»): `{власник}/{картка}/{програма}`.
+  'programDislikes',
   'getInTouch',
   'writer',
   'comments',

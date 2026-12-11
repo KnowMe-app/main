@@ -263,6 +263,7 @@ import {
 import {
   MATCHING_CARD_QUERY_PARAM,
   buildContactCardName,
+  buildProfileCardPath,
   buildProfileCardUrl,
   buildReaderVCard,
   downloadReaderVCard,
@@ -323,6 +324,16 @@ import {
 import { computeBmi, normalizeHeightCm } from '../utils/profileNormalization';
 import { loadOwnPrograms, useProgramsVersion } from '../utils/programsStore';
 import { ProgramCandidateChip, programFilterLabel } from './programs/ProgramCandidateFilter';
+import { MatchingFeedTabs, ProgramsFeed } from './programs/ProgramsFeed';
+import { useProgramsFeedSource } from './programs/useProgramsFeedSource';
+import {
+  PROGRAM_FEED_OWNERS_PAGE,
+  readStoredFeedTab,
+  readStoredProgramFeedSort,
+  writeStoredFeedTab,
+  writeStoredProgramFeedSort,
+} from '../utils/programFeed';
+import { clearProgramDislikes, readProgramDislikes, setProgramDisliked } from '../utils/programDislikes';
 import {
   buildProgramFilter,
   readStoredProgramFilter,
@@ -741,6 +752,9 @@ const FEED_PHOTO_HYDRATION_LIMIT = 24;
 // A stable identity so a row without public comments doesn't re-render on it.
 // Скільки «Зберегти контакт» чекає на повну анкету заради повного прізвища.
 const SAVE_CONTACT_PROFILE_WAIT_MS = 4000;
+// Ролі власника програм: рядок агенції без програм показує саме цю анкету.
+const PROGRAM_OWNER_ROLES = ['ag', 'cl'];
+const EMPTY_PROGRAM_OWNER_CARDS = [];
 const EMPTY_PUBLIC_COMMENTS = [];
 const EMPTY_USERS = [];
 
@@ -7584,6 +7598,72 @@ const Matching = () => {
     void recordContactAction(user.userId, ownerId, channel);
   }, [ownerId]);
 
+  /*
+   * Вкладка «Програми» (11.12, на прохання власниці продукту): донорка й СМ
+   * бачать програми всіх агенцій одним списком (`ProgramsFeed`), а стрічка
+   * агенцій лишається другою вкладкою. Алгоритм один на обидві ролі
+   * (`utils/programFeed`): різняться лише програми свого типу.
+   */
+  const programsTabAvailable = Boolean(viewerProgramType) && viewMode === 'default' && !searchQuery.trim();
+  const [matchingFeedTab, setMatchingFeedTab] = useState(() => readStoredFeedTab());
+  const programsTabActive = programsTabAvailable && matchingFeedTab === 'programs';
+  const selectMatchingFeedTab = React.useCallback(tab => {
+    setMatchingFeedTab(tab);
+    writeStoredFeedTab(tab);
+  }, []);
+  const [programFeedSort, setProgramFeedSort] = useState(() => readStoredProgramFeedSort());
+  const selectProgramFeedSort = React.useCallback(next => {
+    setProgramFeedSort(next);
+    writeStoredProgramFeedSort(next);
+  }, []);
+  const [programFeedOwnersLimit, setProgramFeedOwnersLimit] = useState(PROGRAM_FEED_OWNERS_PAGE);
+  const programsFeedSource = useProgramsFeedSource({
+    enabled: programsTabActive,
+    hydrateCards: hydrateMatchingFeedCards,
+    ownersLimit: programFeedOwnersLimit,
+    contactsById: cardContactsByUserId,
+  });
+  const [hiddenProgramKeys, setHiddenProgramKeys] = useState(() => new Set());
+  useEffect(() => {
+    if (!programsTabActive || !ownerId) return undefined;
+    let cancelled = false;
+    readProgramDislikes(ownerId)
+      .then(keys => { if (!cancelled) setHiddenProgramKeys(keys); })
+      .catch(error => console.warn('[Matching] сховані програми не прочитано', error?.code || error));
+    return () => { cancelled = true; };
+  }, [ownerId, programsTabActive]);
+  const hideProgram = React.useCallback(key => {
+    if (!ownerId) return;
+    setHiddenProgramKeys(previous => new Set([...previous, key]));
+    setProgramDisliked(ownerId, key, true).catch(error => {
+      setHiddenProgramKeys(previous => {
+        const next = new Set(previous);
+        next.delete(key);
+        return next;
+      });
+      toast.error(uiText('Не вдалося сховати програму: {details}', language, { details: error?.message || String(error) }));
+    });
+  }, [language, ownerId]);
+  const restoreHiddenPrograms = React.useCallback(() => {
+    if (!ownerId) return;
+    const previous = hiddenProgramKeys;
+    setHiddenProgramKeys(new Set());
+    clearProgramDislikes(ownerId, previous).catch(error => {
+      setHiddenProgramKeys(previous);
+      toast.error(uiText('Не вдалося повернути програми: {details}', language, { details: error?.message || String(error) }));
+    });
+  }, [hiddenProgramKeys, language, ownerId]);
+  // Агенція, яку сховали звичайним «Не цікаво» картки, зникає зі списку
+  // «без програм», а її програми лишаються — це різні рішення.
+  const programFeedHiddenOwnerIds = useMemo(
+    () => new Set(Object.keys(dislikeUsers || {}).filter(id => reactionCoversAnketa(dislikeUsers[id], ''))),
+    [dislikeUsers],
+  );
+  const programFeedContactFor = React.useCallback(card => {
+    const entries = getContactEntries(card).filter(entry => entry.key !== 'vk');
+    return entries.length ? { entries, onContactAction: channel => handleRowContactAction(card, channel) } : null;
+  }, [handleRowContactAction]);
+
   // «Поділитися»: посилання з id картки, а не з номером (`utils/profileCardLink`).
   // Отримувач без акаунта потрапить на вхід і повернеться на цю ж картку.
   const handleRowShare = React.useCallback(async user => {
@@ -8297,6 +8377,48 @@ const Matching = () => {
     };
   };
 
+  // Агенція без програм у вкладці «Програми» — той самий рядок стрічки, що й
+  // в «Агенціях»: контакти, «Не цікаво» агенції, обране. Програм у ній немає,
+  // тож рядок короткий. Картка «донорка + агенція» показує саме анкету
+  // агенції (`anketaRole`), а приховані від читачки ролі знімаються з
+  // опублікованої проєкції — як у рядку стрічки. Повна анкета лягає через
+  // `withLazyPhotos`, а розгортання дочитує її з цієї ж картки: у
+  // `feedSourceRef` агенцій вкладки «Програми» може не бути.
+  const renderProgramOwnerRow = card => {
+    if (!card?.userId) return null;
+    const anketaRole = listFeedRowAnketaRoles(card, feedRowHiddenRoles)
+      .find(role => PROGRAM_OWNER_ROLES.includes(role)) || '';
+    const user = withLazyPhotos(card);
+    return (
+      <ProfileRow
+        anketaRole={anketaRole}
+        user={user}
+        publishedUser={withoutHiddenCardRoles(card, anketaRole ? [] : feedRowHiddenRoles)}
+        isAdmin={isAdmin}
+        expanded={expandedRowIds.has(card.userId)}
+        onToggleExpand={userId => {
+          if (!expandedRowIds.has(userId)) ensureFullProfile(card);
+          handleToggleRowExpand(userId);
+        }}
+        onEditProfile={handleRowEditProfile}
+        onContactAction={handleRowContactAction}
+        onShare={handleRowShare}
+        onSaveContact={handleRowSaveContact}
+        onRequestContacts={ownerId ? handleRequestRowContacts : undefined}
+        canViewContacts={canOfferProfileContacts({ card, viewerId: ownerId })}
+        priorityMetricKeys={priorityMetricKeys}
+        onRequestPhotos={requestCardPhotos}
+        programsContext={programsContext}
+        sharedNotes={sharedComments[card.userId] || EMPTY_PUBLIC_COMMENTS}
+        clientComment={comments[card.userId] || ''}
+        onCommentSave={handleRowCommentSave}
+        reviewsSlot={buildRowReviewsSlot(card.userId)}
+        reviewsAction={buildRowReviewsAction(card.userId)}
+        {...buildRowReactionActions(card, anketaRole)}
+      />
+    );
+  };
+
   // Звичайна функція, а не `useCallback`: вона бере реакції по анкетах із
   // тих самих помічників, що й рядок стрічки, а ті живуть рендер.
   const buildHiddenRowExtras = (user, anketaRole = '') => ({
@@ -8653,6 +8775,22 @@ const Matching = () => {
     void loadCommentsFor(rows, { activeOnly: false });
   }, [feedRowsIdsKey, loadCommentsFor]);
 
+  // Нотатки агенцій вкладки «Програми»: їх може не бути в завантаженій
+  // стрічці, а порожнє поле нотатки перезаписало б збережену.
+  const programOwnerCards = programsTabActive
+    ? programsFeedSource.owners
+      .filter(owner => !owner.programs.some(program => program.type === viewerProgramType))
+      .map(owner => owner.card)
+    : EMPTY_PROGRAM_OWNER_CARDS;
+  const programOwnerIdsKey = programOwnerCards.map(card => card?.userId || '').join('|');
+  const programOwnerCardsRef = useRef(programOwnerCards);
+  programOwnerCardsRef.current = programOwnerCards;
+  useEffect(() => {
+    const cards = programOwnerCardsRef.current;
+    if (!cards.length) return;
+    void loadCommentsFor(cards, { activeOnly: false });
+  }, [loadCommentsFor, programOwnerIdsKey]);
+
   const matchingMenuActions = [
     ...(isAdmin ? [{
       key: 'diagnostics',
@@ -8856,8 +8994,10 @@ const Matching = () => {
               У колекціях «Не цікаві» й «Обране» — теж: їх складає сама мапа
               реакцій (`reactionTabUsers`), і фільтри до неї не доходять.
               Рейка там стояла й обіцяла звуження, якого не було: «Сімейний
-              стан: крім Заміжня» над списком, де заміжні лишались. */}
-          {!isSearching && viewMode === 'default' && (
+              стан: крім Заміжня» над списком, де заміжні лишались.
+              У вкладці «Програми» рейки теж немає: фільтри звужують картки
+              стрічки агенцій, а не програми. */}
+          {!isSearching && viewMode === 'default' && !programsTabActive && (
             <MatchingFilterRail
               filters={matchingUiFilters}
               language={language}
@@ -9095,6 +9235,35 @@ const Matching = () => {
               {/* Поки читається картка за посиланням, стрічки під плашкою не
                   видно: інакше вона мигала й за мить змінювалась однією
                   карткою. */}
+              {programsTabAvailable && sharedCard?.status !== 'loading' && (
+                <MatchingFeedTabs value={programsTabActive ? 'programs' : 'agencies'} onChange={selectMatchingFeedTab} language={language} />
+              )}
+              {programsTabActive ? (
+                <ProgramsFeed
+                  owners={programsFeedSource.owners}
+                  status={programsFeedSource.status}
+                  viewerType={programsContext.viewerType}
+                  facts={programsContext.facts}
+                  rates={programsContext.rates}
+                  displayCurrency={programsContext.displayCurrency}
+                  onDisplayCurrencyChange={programsContext.onDisplayCurrencyChange}
+                  timeline={programsContext.timeline}
+                  language={language}
+                  sort={programFeedSort}
+                  onSortChange={selectProgramFeedSort}
+                  hiddenProgramKeys={hiddenProgramKeys}
+                  onHideProgram={ownerId ? hideProgram : undefined}
+                  onRestorePrograms={ownerId ? restoreHiddenPrograms : undefined}
+                  hiddenOwnerIds={programFeedHiddenOwnerIds}
+                  contactFor={programFeedContactFor}
+                  onRequestContacts={ownerId ? handleRequestRowContacts : undefined}
+                  ownerHref={buildProfileCardPath}
+                  hasMoreOwners={programsFeedSource.hasMoreOwners}
+                  onShowMoreOwners={() => setProgramFeedOwnersLimit(limit => limit + PROGRAM_FEED_OWNERS_PAGE)}
+                  renderOwnerRow={owner => renderProgramOwnerRow(owner.card)}
+                />
+              ) : (
+              <>
               {sharedCard?.status === 'loading' && <MatchingSkeleton />}
               {feedRows.length > 0 && viewLayout === 'list' && sharedCard?.status !== 'loading' && (
                 <>
@@ -9262,6 +9431,8 @@ const Matching = () => {
                 </FeedEndNotice>
               )}
               <FeedSentinel ref={feedSentinelRef} />
+              </>
+              )}
             </FeedWrap>
           )}
 

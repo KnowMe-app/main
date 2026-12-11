@@ -1552,7 +1552,7 @@ export const describeProgramOffer = (program, { rates = null, selectedBonusKeys 
  * Розгортання й згортання — плавні (`Collapsible`), і згорнута частина
  * (вимоги, ознаки, коментар) поступається деталям так само плавно.
  */
-const ProgramListItem = ({ program, open, onToggle, facts, rates, language, differs, displayCurrency, timeline = null, heading = true, best = false, contact = null }) => {
+export const ProgramListItem = ({ program, open, onToggle, facts, rates, language, differs, displayCurrency, timeline = null, heading = true, best = false, contact = null, meta = null }) => {
   const result = facts ? evaluateProgram(program, facts) : null;
   const fit = programFitState(result);
   const [selectedBonuses, toggleBonus] = useSelectedBonuses(program);
@@ -1619,6 +1619,9 @@ const ProgramListItem = ({ program, open, onToggle, facts, rates, language, diff
           <FaChevronDown aria-hidden="true" data-open={open ? '' : undefined} />
         </FitLine>
       </ProgramHead>
+      {/* Вкладка «Програми» (`ProgramsFeed`): чия це програма й «Не цікаво»
+          — під заголовком, поза кнопкою розгортання. */}
+      {meta}
 
       <Collapsible open={open} id={bodyId}>
         <ProgramBody>
