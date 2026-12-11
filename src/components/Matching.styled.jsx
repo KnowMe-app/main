@@ -1111,6 +1111,18 @@ export const CollectionButton = styled.button`
     text-overflow: ellipsis;
   }
 
+  /* Поруч із «Програми | Агенції» колекціям на телефоні лишаються значок і
+   * число: чотири підписи в 370px не вміщались. Назва — в aria-label. */
+  ${({ $iconOnly }) => ($iconOnly ? css`
+    @media (max-width: 479px) {
+      padding: 0 10px;
+
+      > span {
+        display: none;
+      }
+    }
+  ` : '')}
+
   svg {
     flex: 0 0 auto;
     color: ${({ $active, $accent }) => ($active && $accent ? 'var(--matching-accent)' : 'currentColor')};

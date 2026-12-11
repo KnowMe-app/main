@@ -2,7 +2,7 @@ import '@testing-library/jest-dom';
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { listPrograms } from '../../utils/donorPrograms';
-import { ProgramsFeed, MatchingFeedTabs, compactUpdatedAt } from './ProgramsFeed';
+import { ProgramsFeed, compactUpdatedAt } from './ProgramsFeed';
 
 const rates = { usd: 41, eur: 48, rateDate: '2026-12-10' };
 const owner = (id, name, list, programsAt = 1765400000000) => ({
@@ -88,14 +88,6 @@ describe('ProgramsFeed', () => {
     expect(screen.queryAllByTestId('owner-row')).toHaveLength(0);
     fireEvent.click(screen.getByTestId('program-feed-owners-more'));
     expect(onShowMoreOwners).toHaveBeenCalled();
-  });
-
-  it('вкладки «Програми | Агенції»', () => {
-    const onChange = jest.fn();
-    render(<MatchingFeedTabs value="programs" onChange={onChange} language="uk" />);
-    expect(screen.getByTestId('matching-feed-tab-programs')).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByTestId('matching-feed-tab-agencies'));
-    expect(onChange).toHaveBeenCalledWith('agencies');
   });
 
   it('дата оновлення без поточного року — рядок агенції коротший', () => {

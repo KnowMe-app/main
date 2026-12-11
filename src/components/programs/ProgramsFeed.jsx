@@ -233,53 +233,6 @@ const programsWord = (count, language) => {
   return uiText('програм', language);
 };
 
-// Шириною з колонку програм (760px): на десктопі на всю ширину перемикач
-// двох слів розтягувався до 1200px і не стояв над списком.
-const Tabs = styled.div`
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  max-width: 760px;
-  box-sizing: border-box;
-  gap: 4px;
-  padding: 4px;
-  margin-bottom: 12px;
-  border-radius: 14px;
-  background: color-mix(in srgb, ${TEXT} 7%, ${CARD_BG});
-`;
-
-const Tab = styled.button`
-  min-height: 40px;
-  border: 0;
-  border-radius: 11px;
-  background: ${({ $active }) => ($active ? CARD_BG : 'transparent')};
-  box-shadow: ${({ $active }) => ($active ? '0 1px 3px rgba(0, 0, 0, 0.08)' : 'none')};
-  color: ${({ $active }) => ($active ? TEXT : MUTED)};
-  font: inherit;
-  font-size: 15px;
-  font-weight: ${({ $active }) => ($active ? 600 : 500)};
-  cursor: pointer;
-`;
-
-/** «Програми | Агенції» над стрічкою донорки й СМ. */
-export const MatchingFeedTabs = ({ value, onChange, language }) => (
-  <Tabs role="tablist" aria-label={uiText('Що показати', language)} data-testid="matching-feed-tabs">
-    {[['programs', 'Програми'], ['agencies', 'Агенції']].map(([key, label]) => (
-      <Tab
-        key={key}
-        type="button"
-        role="tab"
-        aria-selected={value === key}
-        $active={value === key}
-        data-testid={`matching-feed-tab-${key}`}
-        onClick={() => onChange?.(key)}
-      >
-        {uiText(label, language)}
-      </Tab>
-    ))}
-  </Tabs>
-);
-
 export const ProgramsFeed = ({
   owners = [],
   status = 'ready',

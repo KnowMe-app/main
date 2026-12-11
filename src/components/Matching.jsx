@@ -324,9 +324,10 @@ import {
 import { computeBmi, normalizeHeightCm } from '../utils/profileNormalization';
 import { loadOwnPrograms, useProgramsVersion } from '../utils/programsStore';
 import { ProgramCandidateChip, programFilterLabel } from './programs/ProgramCandidateFilter';
-import { MatchingFeedTabs, ProgramsFeed } from './programs/ProgramsFeed';
+import { ProgramsFeed } from './programs/ProgramsFeed';
 import { useProgramsFeedSource } from './programs/useProgramsFeedSource';
 import {
+  MATCHING_FEED_TABS,
   PROGRAM_FEED_OWNERS_PAGE,
   readStoredFeedTab,
   readStoredProgramFeedSort,
@@ -7466,8 +7467,29 @@ const Matching = () => {
   };
   const favoritesChipCount = countReactionChip('favorites', favoriteUsers);
   const dislikesChipCount = countReactionChip('dislikes', dislikeUsers);
+  // «Програми | Агенції» — у тому ж ряду, що й колекції, замість «Усі»: обидві
+  // вкладки — це загальна стрічка, лише розкладена на програми й картки
+  // агенцій. Окремим рядком під колекціями два перемикачі займали на
+  // телефоні ~100px (11.12, на прохання власниці продукту).
+  const [matchingFeedTab, setMatchingFeedTab] = useState(() => readStoredFeedTab());
+  const selectMatchingFeedTab = React.useCallback(tab => {
+    setMatchingFeedTab(tab);
+    writeStoredFeedTab(tab);
+  }, []);
+  const feedTabChipsShown = Boolean(viewerProgramType);
   const collectionChips = useMemo(() => [
-    {
+    ...(feedTabChipsShown ? MATCHING_FEED_TABS.map(tab => ({
+      key: `feed-${tab}`,
+      feedTab: tab,
+      testId: `matching-feed-tab-${tab}`,
+      label: uiText(tab === 'programs' ? 'Програми' : 'Агенції', language),
+      title: uiText(tab === 'programs' ? 'Програми' : 'Агенції', language),
+      onSelect: () => {
+        selectMatchingFeedTab(tab);
+        handleDefaultModeClick();
+      },
+    })) : []),
+    ...(feedTabChipsShown ? [] : [{
       key: 'default',
       label: uiText('Усі', language),
       title: uiText('До загального списку', language),
@@ -7477,7 +7499,7 @@ const Matching = () => {
       // бази, донорка — як «анкета одна». Біля колекцій число справжнє: це
       // розмір мапи реакцій.
       onSelect: handleDefaultModeClick,
-    },
+    }]),
     {
       key: 'dislikes',
       label: uiText('Не цікаві', language),
@@ -7500,7 +7522,9 @@ const Matching = () => {
   ], [
     dislikesChipCount,
     favoritesChipCount,
+    feedTabChipsShown,
     language,
+    selectMatchingFeedTab,
     handleDefaultModeClick,
     handleDislikeModeClick,
     handleFavoriteModeClick,
@@ -7605,12 +7629,7 @@ const Matching = () => {
    * (`utils/programFeed`): різняться лише програми свого типу.
    */
   const programsTabAvailable = Boolean(viewerProgramType) && viewMode === 'default' && !searchQuery.trim();
-  const [matchingFeedTab, setMatchingFeedTab] = useState(() => readStoredFeedTab());
   const programsTabActive = programsTabAvailable && matchingFeedTab === 'programs';
-  const selectMatchingFeedTab = React.useCallback(tab => {
-    setMatchingFeedTab(tab);
-    writeStoredFeedTab(tab);
-  }, []);
   const [programFeedSort, setProgramFeedSort] = useState(() => readStoredProgramFeedSort());
   const selectProgramFeedSort = React.useCallback(next => {
     setProgramFeedSort(next);
@@ -8967,13 +8986,17 @@ const Matching = () => {
           <ChipsRow role="group" aria-label={uiText(isSearching ? 'Результати пошуку' : 'Колекції matching', language)}>
             <CollectionSegments>
               {(isSearching ? [] : collectionChips).map(chip => {
-                const active = viewMode === chip.key;
+                const active = chip.feedTab
+                  ? viewMode === 'default' && (programsTabAvailable ? matchingFeedTab : 'agencies') === chip.feedTab
+                  : viewMode === chip.key;
                 return (
                   <CollectionButton
                     key={chip.key}
                     type="button"
                     $active={active}
                     $accent={Boolean(chip.accent)}
+                    $iconOnly={feedTabChipsShown && Boolean(chip.icon)}
+                    data-testid={chip.testId}
                     aria-pressed={active}
                     aria-label={chip.icon ? chip.title : undefined}
                     disabled={!isSearching && !ownerId}
@@ -9235,9 +9258,6 @@ const Matching = () => {
               {/* Поки читається картка за посиланням, стрічки під плашкою не
                   видно: інакше вона мигала й за мить змінювалась однією
                   карткою. */}
-              {programsTabAvailable && sharedCard?.status !== 'loading' && (
-                <MatchingFeedTabs value={programsTabActive ? 'programs' : 'agencies'} onChange={selectMatchingFeedTab} language={language} />
-              )}
               {programsTabActive ? (
                 <ProgramsFeed
                   owners={programsFeedSource.owners}

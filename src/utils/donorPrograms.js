@@ -854,7 +854,10 @@ export const resolveCardPrograms = card => {
 // --- порівняння з анкетою читача -------------------------------------------
 
 const YES = new Set(['yes', 'так', 'є', 'true']);
-const NO = new Set(['no', 'ні', 'немає', 'false', '0']);
+// «-» — так анкета зберігає «Ні» в «Кесарів розтин» (`csectionOptions`,
+// значення варіанта — його `placeholder`): без нього СМ, що відповіла «Ні»,
+// бачила «не вказано в анкеті: кесарів розтин».
+const NO = new Set(['no', 'ні', 'немає', 'false', '0', '-', '—']);
 
 const readCount = value => {
   const raw = Array.isArray(value) ? value[value.length - 1] : value;
