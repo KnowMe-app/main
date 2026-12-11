@@ -125,6 +125,11 @@ myComment:
 
 - `name/surname/fathersname` — split a full name; never invent. For an
   agency/clinic: `agencyName` = organisation name, `name` = contact person.
+  Every `agencyName` is also written into `name` (`agencyName` is not in the
+  `searchId` index, `name` is), so the organisation is found by its name.
+  `name` is then a list: the contact person's name stays as its own element
+  (before or after the organisation, whichever came first), nothing is
+  replaced or dropped, so history and search keep both.
 - `userRole` — `ed` / `sm` / `ip` / `ag` / `cl`. Several roles → YAML list,
   main role last.
 - `birth` — `DD.MM.YYYY`. Age only → `01.01.(message year − age)`;
@@ -205,7 +210,8 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
     written: look it up with `npm run intake:prep -- phone <number>` (every
     spelling, see Batch prep); exactly one card or draft → a proposal on it
     (message link + note: who shared it, where, when); none → a separate
-    draft (`agencyName`/`name`, `userRole` cl/ag, `phone`, message link,
+    draft (`agencyName` and the same value in `name`, plus the contact
+    person's name in `name` if known, `userRole` cl/ag, `phone`, message link,
     note); several → the note of the person who shared it, «перевірити».
     Contact cards and group posts with contacts are in `chat.txt` (see
     Batch prep).
@@ -385,7 +391,8 @@ repository (personal data).
   written, digits only; `380…`, `+380…`, `0…` only for a Ukrainian number,
   a foreign one stays as written / `+digits`) or of a name (`name`,
   `telegram`, with and without `УК СМ`; `agencyName` is not indexed, so an
-  organisation known only by it is not found — search its phone). Only
+  organisation is found only because its name is also in `name` — see the
+  `agencyName` extraction rule; for older cards without it, search the phone). Only
   matches in those fields count (a `searchId` key is shared by all fields).
   Prints only card/draft ids with the matched field and the action: one → proposal,
   none → new draft, several → «перевірити». No custom database scripts for
