@@ -130,3 +130,27 @@ test('нотатка: вже записане джерело (лінк + пол�
   assert.equal(freshNoteText(previous, '01.02.2025 | https://t.me/c/1/10 | birth | «мені 30»\n[чернетка-аналіз 09.12.2026, batch_002]\n- Хоче програму СМ.'), '');
   assert.equal(freshNoteText('', 'новий текст'), 'новий текст');
 });
+
+test('applyNoteEdits rewrites or drops exact lines of the inspector note and refuses ambiguity', () => {
+  const { applyNoteEdits } = require('./proposalIntake.cjs');
+  const note = [
+    '[чернетка-аналіз 01.12.2026, batch_001]',
+    '- Ймовірно, СМ — перевірити.',
+    '01.02.2025 | https://t.me/c/1/10 | userRole | «я сурмама»',
+    '',
+    '',
+    '- Дубль.',
+  ].join('\n');
+  assert.equal(applyNoteEdits(note, [
+    { from: '- Ймовірно, СМ — перевірити.', to: '' },
+    { from: '- Дубль.', to: '- Один рядок.' },
+  ]), [
+    '[чернетка-аналіз 01.12.2026, batch_001]',
+    '01.02.2025 | https://t.me/c/1/10 | userRole | «я сурмама»',
+    '',
+    '- Один рядок.',
+  ].join('\n'));
+  assert.equal(applyNoteEdits(note, undefined), note.replace(/\n{3,}/g, '\n\n'));
+  assert.throws(() => applyNoteEdits(note, [{ from: '- Немає такого.', to: '' }]), /not found/);
+  assert.throws(() => applyNoteEdits('- a\n- a', [{ from: '- a', to: '' }]), /repeats/);
+});
