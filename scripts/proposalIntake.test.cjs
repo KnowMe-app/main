@@ -154,3 +154,18 @@ test('applyNoteEdits rewrites or drops exact lines of the inspector note and ref
   assert.throws(() => applyNoteEdits(note, [{ from: '- Немає такого.', to: '' }]), /not found/);
   assert.throws(() => applyNoteEdits('- a\n- a', [{ from: '- a', to: '' }]), /repeats/);
 });
+
+test('appendNote знімає нотатку інспектора, коли правки прибрали всі рядки', async () => {
+  const { appendNote, inspectorNotePath } = require('./proposalIntake.cjs');
+  const store = { [inspectorNotePath('AA1')]: { text: '- застаріле', updatedAt: 1 } };
+  const calls = [];
+  const adminDbModule = {
+    ref: (db, key) => key,
+    get: async key => ({ val: () => store[key] ?? null }),
+    set: async (key, value) => { calls.push(['set', key, value]); store[key] = value; },
+    remove: async key => { calls.push(['remove', key]); delete store[key]; },
+  };
+  const result = await appendNote({ db: null, adminDbModule }, 'AA1', '', [{ from: '- застаріле', to: '' }]);
+  assert.equal(result, 'removed');
+  assert.deepEqual(calls, [['remove', 'multiData/inspectorNotes/AA1']]);
+});

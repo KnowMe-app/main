@@ -297,6 +297,12 @@ const appendNote = async ({ db, adminDbModule }, cardId, note, edits) => {
   const fresh = note ? freshNoteText(previous, note) : '';
   if (!fresh && previous === stored) return 'present';
   const text = [previous, fresh].filter(Boolean).join('\n\n');
+  // Правки (`noteEdits` з `to: ""`) можуть зняти всі рядки: порожнього тексту
+  // правила `multiData/inspectorNotes` не приймають, тож запис знімається.
+  if (!text) {
+    await adminDbModule.remove(noteRef);
+    return 'removed';
+  }
   await adminDbModule.set(noteRef, { text, updatedAt: Date.now() });
   if (previous !== stored) return fresh ? 'edited+appended' : 'edited';
   return previous ? 'appended' : 'created';
@@ -467,4 +473,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, inspectorNotePath, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, inspectorNotePath, appendNote, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
