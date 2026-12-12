@@ -29,6 +29,7 @@ import {
   isProgramsOwnerRoleHidden,
   resolveProgramsOwnerRole,
   hasVisibleProgramsOwnerRole,
+  MAX_PROGRAMS,
 } from '../donorPrograms';
 import {
   convertProgramAmount,
@@ -390,8 +391,9 @@ describe('фільтр і сортування за виплатою', () => {
   });
 
   it('список програм сталий і обмежений', () => {
-    const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`p${String(i).padStart(2, '0')}`, donorProgram]));
-    expect(listPrograms(many)).toHaveLength(12);
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`p${String(i).padStart(2, '0')}`, donorProgram]));
+    expect(listPrograms(many)).toHaveLength(MAX_PROGRAMS);
+    expect(MAX_PROGRAMS).toBe(24);
   });
 });
 
