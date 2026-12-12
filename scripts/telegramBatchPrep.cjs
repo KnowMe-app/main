@@ -371,7 +371,7 @@ const runFlatten = ({ export: file, out, bot }) => {
 
 const runMatch = async ({ out }) => {
   if (!out) throw new Error('Usage: match --out <dir>');
-  const { bootstrap, INSPECTOR_UID } = require('./proposalIntake.cjs');
+  const { bootstrap, INSPECTOR_UID, inspectorNotePath } = require('./proposalIntake.cjs');
   const ctx = bootstrap();
   const searchKeys = require(path.join(ROOT, 'src/utils/searchKeyUtils'));
   const read = async refPath => (await ctx.adminDbModule.get(ctx.adminDbModule.ref(ctx.db, refPath))).val();
@@ -383,7 +383,7 @@ const runMatch = async ({ out }) => {
     if (card) {
       const overlay = await read(`multiData/profileProposals/live/heads/update/${id}/${INSPECTOR_UID}`);
       const history = await read(`${ctx.updateHistoryPath}/${id}`);
-      const note = await read(`multiData/comments/${INSPECTOR_UID}/${id}`);
+      const note = await read(inspectorNotePath(id));
       targets[id] = {
         kind: 'card', card: compactCard(card), telegram: asList(card.telegram),
         links: telegramLinkCount(card.telegram, overlay?.fields?.telegram?.added),
@@ -392,7 +392,7 @@ const runMatch = async ({ out }) => {
       };
     } else {
       const draft = await ctx.service.getDraft({ operation: 'create', cardId: id, createdBy: INSPECTOR_UID }).catch(() => null);
-      const note = await read(`multiData/comments/${INSPECTOR_UID}/${id}`);
+      const note = await read(inspectorNotePath(id));
       targets[id] = draft && draft.status !== 'accepted'
         ? { kind: 'draft', data: draft.data, links: telegramLinkCount(draft.data?.telegram), note: noteDigest(note?.text) }
         : { kind: 'unreadable' };

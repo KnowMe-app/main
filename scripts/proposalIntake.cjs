@@ -29,6 +29,9 @@ const { parseArgs } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '..');
 const INSPECTOR_UID = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
+// Нотатка інспектора лежить під карткою окремо від особистих нотаток адмінів
+// (`multiData/comments`) — той самий шлях, що `src/utils/inspectorNotes.js`.
+const inspectorNotePath = cardId => `multiData/inspectorNotes/${cardId}`;
 
 // ---------- чисті функції (тести: scripts/proposalIntake.test.cjs) ----------
 
@@ -287,7 +290,7 @@ const applyNoteEdits = (text, edits) => {
 
 const appendNote = async ({ db, adminDbModule }, cardId, note, edits) => {
   if (!note && !asList(edits).length) return 'none';
-  const noteRef = adminDbModule.ref(db, `multiData/comments/${INSPECTOR_UID}/${cardId}`);
+  const noteRef = adminDbModule.ref(db, inspectorNotePath(cardId));
   const current = (await adminDbModule.get(noteRef)).val();
   const stored = typeof current?.text === 'string' ? current.text.trim() : '';
   const previous = applyNoteEdits(stored, edits);
@@ -464,4 +467,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, inspectorNotePath, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

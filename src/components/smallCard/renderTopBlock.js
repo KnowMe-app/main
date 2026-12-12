@@ -52,6 +52,8 @@ import {
   updatePublicProfileComment,
   deleteCommentByOwner,
   deletePublicProfileComment,
+  fetchInspectorNote,
+  saveInspectorNote,
 } from '../config';
 import { dropCachedPublicComments, readPublicCommentsCached } from 'utils/publicCommentsMemory';
 import { updateCard, clearCardCache } from 'utils/cardsStorage';
@@ -526,6 +528,17 @@ const commentAuthorButtonStyle = {
   color: '#f3dfab',
   cursor: 'pointer',
   padding: 0,
+};
+
+const deleteCommentPrompt = kind => {
+  if (kind === 'public') return 'Видалити публічний відгук? Його більше не побачить ніхто.';
+  if (kind === 'inspector') return 'Видалити нотатку інспектора з цієї картки?';
+  return 'Ви впевнені, що хочете видалити цей коментар?';
+};
+
+const inspectorNoteBadgeStyle = {
+  ...commentAuthorButtonStyle,
+  cursor: 'default',
 };
 
 const commentDeleteButtonStyle = {
@@ -1481,6 +1494,9 @@ export const TopBlock = ({
   const containerRef = useRef(null);
   const [needsOwnSurface, setNeedsOwnSurface] = useState(false);
   const [backendMultiComments, setBackendMultiComments] = React.useState([]);
+  // Нотатка інспектора (`multiData/inspectorNotes/{cardId}`) — окремий рядок,
+  // не чужа особиста нотатка: її бачить кожен адмін на будь-якій картці.
+  const [inspectorNote, setInspectorNote] = React.useState(null);
   // Публічні відгуки про цю людину — `comments/{profileId}`. Сусіди по списку,
   // але не сусіди по суті: нотатка належить тому, хто її написав, а відгук —
   // усій базі, і читається він одним запитом на картку, а не по власниках.
@@ -1566,6 +1582,18 @@ export const TopBlock = ({
     setPublicCommentsLoading(false);
     publicCommentsRequestRef.current += 1;
   }, [cardData?.userId]);
+
+  React.useEffect(() => {
+    setInspectorNote(null);
+    if (!isAdmin || !cardData?.userId) return undefined;
+    let isMounted = true;
+    fetchInspectorNote(cardData.userId)
+      .then(note => { if (isMounted) setInspectorNote(note); })
+      .catch(error => console.warn('[renderTopBlock] нотатку інспектора не прочитано', error));
+    return () => {
+      isMounted = false;
+    };
+  }, [isAdmin, cardData?.userId]);
 
   React.useEffect(() => {
     setBackendMultiComments([]);
@@ -1785,6 +1813,18 @@ export const TopBlock = ({
       await savePublicComment();
       return;
     }
+    if (selectedComment?.kind === 'inspector') {
+      try {
+        const saved = await saveInspectorNote(cardData.userId, editableComment);
+        setInspectorNote(saved);
+        toast.success(saved ? 'Нотатку інспектора збережено' : 'Нотатку інспектора видалено');
+        setIsCommentModalOpen(false);
+        setSelectedComment(null);
+      } catch (error) {
+        toast.error(`Не вдалося зберегти нотатку інспектора: ${error?.message || error}`);
+      }
+      return;
+    }
     const prepared = editableComment.trim();
     const targetCommentId = selectedComment?.commentId || '';
     const currentUid = auth.currentUser?.uid || '';
@@ -1862,6 +1902,16 @@ export const TopBlock = ({
         toast.success('Публічний відгук видалено');
       } catch (error) {
         toast.error(`Не вдалося видалити публічний відгук: ${error?.message || error}`);
+      }
+      return;
+    }
+    if (comment?.kind === 'inspector') {
+      try {
+        await saveInspectorNote(cardData.userId, '');
+        setInspectorNote(null);
+        toast.success('Нотатку інспектора видалено');
+      } catch (error) {
+        toast.error(`Не вдалося видалити нотатку інспектора: ${error?.message || error}`);
       }
       return;
     }
@@ -2447,6 +2497,38 @@ export const TopBlock = ({
             }
           }}
         />
+        {isAdmin && inspectorNote?.text && (
+          <div style={multiCommentRowStyle} data-inspector-note="true">
+            <span style={inspectorNoteBadgeStyle} title="Нотатка інспектора (аналіз чату)" aria-label="Нотатка інспектора">
+              🔎
+            </span>
+            <div
+              style={multiCommentStyle}
+              title="Редагувати нотатку інспектора"
+              onClick={event => {
+                event.stopPropagation();
+                setSelectedComment({ kind: 'inspector', commentId: 'inspector', text: inspectorNote.text });
+                setEditableComment(inspectorNote.text);
+                setIsCommentModalOpen(true);
+              }}
+            >
+              <span style={commentDateStyle}>{`Інспектор · ${formatCommentDate(inspectorNote.updatedAt) || '--.--.----'} · `}</span>
+              {inspectorNote.text}
+            </div>
+            <button
+              type="button"
+              style={commentDeleteButtonStyle}
+              title="Видалити нотатку інспектора"
+              aria-label="Видалити нотатку інспектора"
+              onClick={event => {
+                event.stopPropagation();
+                setCommentToDelete({ kind: 'inspector', commentId: 'inspector' });
+              }}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {otherAdminsComments.map(comment => (
           <div key={comment.commentId || `${comment.authorId}-${comment.text}`} style={multiCommentRowStyle}>
             <button
@@ -2620,7 +2702,9 @@ export const TopBlock = ({
                 поруч, а наслідок правки в них різний — нотатку бачать адміни,
                 відгук бачать усі. */}
             <strong>
-              {selectedComment?.kind === 'public' ? 'Публічний відгук — його бачать усі' : 'Коментар з multiData'}
+              {selectedComment?.kind === 'public'
+                ? 'Публічний відгук — його бачать усі'
+                : selectedComment?.kind === 'inspector' ? 'Нотатка інспектора — її бачать адміни' : 'Коментар з multiData'}
             </strong>
             <textarea
               value={editableComment}
@@ -2660,9 +2744,7 @@ export const TopBlock = ({
           >
             <strong>Підтвердження видалення</strong>
             <div style={deleteModalTextStyle}>
-              {commentToDelete?.kind === 'public'
-                ? 'Видалити публічний відгук? Його більше не побачить ніхто.'
-                : 'Ви впевнені, що хочете видалити цей коментар?'}
+              {deleteCommentPrompt(commentToDelete?.kind)}
             </div>
             <div style={inlineModalActionsStyle}>
               <button

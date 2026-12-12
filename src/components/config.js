@@ -162,6 +162,7 @@ import {
   planOwnerMarksRemoval,
   planOwnerMarksTransfer,
 } from '../utils/ownerMarksTransfer';
+import { inspectorNotePath, inspectorNoteText, planInspectorNoteTransfer } from '../utils/inspectorNotes';
 import {
   configureWriteOutbox,
   enqueueOutboxWrite,
@@ -2582,6 +2583,72 @@ export const removeOwnerMarksOfCard = async (cardId, ownerIds) => {
   });
   await applyOwnerMarksPatch(patch);
   return { cleared: Object.keys(patch).length };
+};
+
+/*
+ * Нотатка інспектора — `multiData/inspectorNotes/{cardId}` (`utils/inspectorNotes`):
+ * одна на картку, окремо від особистих нотаток адмінів. Блок картки показує її
+ * кожному адмінові окремим рядком; порівняння дублікатів переносить, видалення
+ * картки знімає. Відповідь точкового читання живе хвилину в памʼяті таба, як і
+ * в особистих нотаток (`fetchUserComment`), а будь-який запис її скидає.
+ */
+const inspectorNoteCache = new Map();
+const INSPECTOR_NOTE_TTL_MS = 60 * 1000;
+
+export const forgetInspectorNote = cardId => { inspectorNoteCache.delete(cardId); };
+
+export const fetchInspectorNote = async cardId => {
+  if (!cardId) return null;
+  const cached = inspectorNoteCache.get(cardId);
+  if (cached && Date.now() - cached.at < INSPECTOR_NOTE_TTL_MS) return cached.promise;
+  noteRealtimeDemand();
+  const promise = get(ref2(database, inspectorNotePath(cardId))).then(snap => {
+    const value = snap.exists() ? snap.val() : null;
+    const text = inspectorNoteText(value);
+    return text ? { text, updatedAt: Number(value.updatedAt) || 0 } : null;
+  });
+  inspectorNoteCache.set(cardId, { promise, at: Date.now() });
+  promise.catch(() => inspectorNoteCache.delete(cardId));
+  return promise;
+};
+
+/** Порожній текст знімає нотатку. Повертає `{ text, updatedAt }` або `null` (знято). */
+export const saveInspectorNote = async (cardId, text) => {
+  if (!cardId) throw new Error('cardId обовʼязковий');
+  const trimmed = String(text || '').trim();
+  noteRealtimeDemand();
+  forgetInspectorNote(cardId);
+  if (!trimmed) {
+    await remove(ref2(database, inspectorNotePath(cardId)));
+    return null;
+  }
+  const value = { text: trimmed, updatedAt: Date.now() };
+  await set(ref2(database, inspectorNotePath(cardId)), value);
+  return value;
+};
+
+export const transferInspectorNoteBetweenCards = async ({ sourceCardId, targetCardId } = {}) => {
+  if (!sourceCardId || !targetCardId || sourceCardId === targetCardId) return { moved: false, cleared: false };
+  noteRealtimeDemand();
+  const [source, target] = await Promise.all([sourceCardId, targetCardId].map(cardId => (
+    get(ref2(database, inspectorNotePath(cardId))).then(snap => (snap.exists() ? snap.val() : null))
+  )));
+  const { patch, moved } = planInspectorNoteTransfer({ sourceCardId, targetCardId, source, target });
+  if (!Object.keys(patch).length) return { moved: false, cleared: false };
+  // Одним записом від кореня: перенос і зняття з дубля — атомарно.
+  await update(ref2(database), patch);
+  forgetInspectorNote(sourceCardId);
+  forgetInspectorNote(targetCardId);
+  return { moved, cleared: patch[inspectorNotePath(sourceCardId)] === null };
+};
+
+export const removeInspectorNoteOfCard = async cardId => {
+  if (!cardId) return false;
+  const existing = await fetchInspectorNote(cardId);
+  forgetInspectorNote(cardId);
+  if (!existing) return false;
+  await remove(ref2(database, inspectorNotePath(cardId)));
+  return true;
 };
 
 const buildFlowRef = ownerId => ref2(database, `multiData/flow/${ownerId}`);
@@ -12006,6 +12073,9 @@ export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, {
     try {
       const { cleared } = await removeOwnerMarksOfCard(userId);
       if (cleared) console.log(`Знято позначок власників: ${cleared}`);
+      // Нотатка інспектора лежить під карткою (`multiData/inspectorNotes`) і
+      // йде разом з нею; переносити її теж треба порівнянням до видалення.
+      if (await removeInspectorNoteOfCard(userId)) console.log('Знято нотатку інспектора');
     } catch (error) {
       console.warn(`Не вдалося зняти позначки власників картки ${userId}`, error);
       toast.error(`Позначки власників картки ${userId} не знято: ${error?.message || error}`);

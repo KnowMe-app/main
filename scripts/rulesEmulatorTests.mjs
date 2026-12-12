@@ -724,6 +724,39 @@ await it('перенос позначок одним записом: реакц�
     [`multiData/getInTouch/${PROFILE_OWNER}/${HIDDEN_CARD}`]: '2099-99-99',
   })));
 
+// Нотатка інспектора — окреме сховище під карткою (`multiData/inspectorNotes`),
+// не особиста нотатка в `multiData/comments`: пише інспектор (раннер чату),
+// читають і переносять/знімають усі адміни; ніхто інший її не бачить.
+const INSPECTOR_NOTE_AUTHOR = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
+await it('інспектор пише нотатку під картку', () =>
+  assertSucceeds(set(ref(db(INSPECTOR_NOTE_AUTHOR), `multiData/inspectorNotes/${CARD}`), { text: '[чернетка-аналіз] перевірити', updatedAt: 1765400000000 })));
+
+await it('інспектор читає всі нотатки інспектора (раннер, міграція)', () =>
+  assertSucceeds(get(ref(db(INSPECTOR_NOTE_AUTHOR), 'multiData/inspectorNotes'))));
+
+await it('повний адмін читає нотатку інспектора на будь-якій картці', () =>
+  assertSucceeds(get(ref(db(SUPERADMIN), `multiData/inspectorNotes/${CARD}`))));
+
+await it('повний адмін переносить нотатку інспектора з дубля одним записом', () =>
+  assertSucceeds(update(ref(db(SUPERADMIN)), {
+    [`multiData/inspectorNotes/${HIDDEN_CARD}`]: { text: '[чернетка-аналіз] перевірити', updatedAt: 1765400000000 },
+    [`multiData/inspectorNotes/${CARD}`]: null,
+  })));
+
+await it('нотатка інспектора — лише текст і дата, без зайвих полів', async () => {
+  await assertFails(set(ref(db(INSPECTOR_NOTE_AUTHOR), `multiData/inspectorNotes/${CARD}`), { text: 'x', updatedAt: 1, ownerId: 'a' }));
+  await assertFails(set(ref(db(INSPECTOR_NOTE_AUTHOR), `multiData/inspectorNotes/${CARD}`), { text: '', updatedAt: 1 }));
+  await assertFails(set(ref(db(INSPECTOR_NOTE_AUTHOR), `multiData/inspectorNotes/${CARD}`), 'текст'));
+});
+
+await it('власниця картки й чужі НЕ читають і НЕ пишуть нотатку інспектора', async () => {
+  await assertFails(get(ref(db(PROFILE_OWNER), `multiData/inspectorNotes/${HIDDEN_CARD}`)));
+  await assertFails(get(ref(db(OUTSIDER), 'multiData/inspectorNotes')));
+  await assertFails(set(ref(db(OUTSIDER), `multiData/inspectorNotes/${CARD}`), { text: 'x', updatedAt: 1 }));
+  await assertFails(get(ref(db(DELEGATED_READER), `multiData/inspectorNotes/${HIDDEN_CARD}`)));
+  await assertFails(set(ref(db(MATCHING_VIEWER), `multiData/inspectorNotes/${CARD}`), { text: 'x', updatedAt: 1 }));
+});
+
 // Сховані програми (вкладка «Програми» на /matching): окремо від дизлайку
 // картки — `programDislikes/{власниця}/{картка}/{програма}` = коли сховано.
 await it('власниця ховає програму', () =>

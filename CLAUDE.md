@@ -41,7 +41,7 @@ npm run test:rules       # RTDB emulator
 npm run test:storage-rules
 npm run test:proposal-migration
 cd functions && npm test
-node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs scripts/proposalIntake.test.cjs scripts/telegramBatchPrep.test.cjs scripts/programImport.test.cjs
+node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/qa-team-usage.test.mjs scripts/qa-login.test.mjs scripts/proposalIntake.test.cjs scripts/telegramBatchPrep.test.cjs scripts/programImport.test.cjs scripts/inspectorNotesMigration.test.cjs
 ```
 
 - Respect SessionStart, hookify, security and CI rules. Never push directly to main or bypass CI; merge/deploy only when separately authorized and required checks pass.
