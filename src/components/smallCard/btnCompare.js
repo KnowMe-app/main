@@ -6,6 +6,7 @@ import {
   fetchPublicProfileComments,
   fetchPublicProfileCommentsStrict,
   fetchUserById,
+  fetchInspectorNote,
   fetchUserComment,
   getAllUserPhotos,
   photoComparisonKey,
@@ -13,6 +14,7 @@ import {
   resolveOwnerMarkOwnerIds,
   saveMyCardComment,
   saveComparisonField,
+  transferInspectorNoteBetweenCards,
   transferOwnerMarksBetweenCards,
   updateProfileRole,
 } from '../config';
@@ -242,6 +244,20 @@ export const btnCompare = (
     await refreshComparison();
   };
 
+  // Нотатка інспектора лежить під карткою (`multiData/inspectorNotes`), а не
+  // під власником, тож переноситься окремим рядком таблиці, а не «Позначками».
+  const moveInspectorNote = async (sourceUserId, targetUserId) => {
+    try {
+      const { moved, cleared } = await queueCardSave(targetUserId, () => (
+        transferInspectorNoteBetweenCards({ sourceCardId: sourceUserId, targetCardId: targetUserId })
+      ));
+      toast.success(`Нотатка інспектора: ${moved ? `перенесена в ${targetUserId}` : 'вже є на отримувачі'}${cleared ? `, знята з ${sourceUserId}` : ''}`, { duration: 3500 });
+    } catch (error) {
+      toast.error(`Не вдалося перенести нотатку інспектора: ${error?.message || error}`);
+    }
+    await refreshComparison();
+  };
+
   const refreshComparison = async (reloadProfiles = false) => {
     const generation = ++refreshGeneration;
     if (reloadProfiles) {
@@ -262,9 +278,9 @@ export const btnCompare = (
     const remoteId = user => (isJsonStateCard(user) ? undefined : user.userId);
     const remotePairIds = [remoteId(currentUserRaw), remoteId(nextUserRaw)].filter(Boolean);
     // Автор чернетки — теж власник позначок: картка показує адмінові його
-    // нотатку («[чернетка-аналіз …]» інспектора), а таблиця її не бачила,
-    // бо питала лише адміна й `multiDataSourceUserIds`. Тож перенести
-    // пояснення з чернетки в готову анкету було нічим.
+    // нотатку, а таблиця її не бачила, бо питала лише адміна й
+    // `multiDataSourceUserIds`. Нотатка інспектора («[чернетка-аналіз …]»)
+    // живе окремо (`multiData/inspectorNotes`) і має власний рядок нижче.
     const draftCreatorIds = [currentUserRaw, nextUserRaw].map(getDraftRecordCreator).filter(Boolean);
     const loadOwnerMarks = async () => {
       if (remotePairIds.length !== 2) return { ownerIds: [], marks: {} };
@@ -276,13 +292,24 @@ export const btnCompare = (
         return { ownerIds: [], marks: {}, failed: true };
       }
     };
-    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks] = await Promise.all([
+    const loadInspectorNotes = async () => {
+      if (remotePairIds.length !== 2) return {};
+      try {
+        const notes = await Promise.all(remotePairIds.map(cardId => fetchInspectorNote(cardId)));
+        return Object.fromEntries(remotePairIds.map((cardId, index) => [cardId, notes[index]]));
+      } catch (error) {
+        console.warn('[btnCompare] нотатки інспектора не прочитано', error);
+        return { failed: true };
+      }
+    };
+    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes] = await Promise.all([
       ownerId && remoteId(currentUserRaw) ? fetchUserComment(ownerId, currentUserRaw.userId) : null,
       ownerId && remoteId(nextUserRaw) ? fetchUserComment(ownerId, nextUserRaw.userId) : null,
       fetchPublicProfileComments([remoteId(currentUserRaw), remoteId(nextUserRaw)].filter(Boolean)),
       remoteId(currentUserRaw) ? getAllUserPhotos(currentUserRaw.userId) : [],
       remoteId(nextUserRaw) ? getAllUserPhotos(nextUserRaw.userId) : [],
       loadOwnerMarks(),
+      loadInspectorNotes(),
     ]);
     if (requestId !== latestCompareRequest || generation !== refreshGeneration) return;
 
@@ -413,6 +440,32 @@ export const btnCompare = (
         </tr>
       );
     }).filter(Boolean);
+    const inspectorNoteRow = (() => {
+      if (inspectorNotes.failed) return <tr key="inspector-note-failed"><td colSpan={3}>Нотатки інспектора не прочитано</td></tr>;
+      const onCurrent = inspectorNotes[currentUser.userId]?.text || '';
+      const onNext = inspectorNotes[nextUser.userId]?.text || '';
+      if (!onCurrent && !onNext) return null;
+      const noteCell = (text, source, target) => {
+        const canMove = canMoveOwnerMarks && Boolean(text);
+        return (
+          <td
+            style={{ width: '40%', whiteSpace: 'pre-line', wordBreak: 'break-word', cursor: canMove ? 'pointer' : 'default' }}
+            title={canMove ? `Перенести нотатку інспектора в ${target.userId} і зняти з ${source.userId}` : undefined}
+            onClick={canMove ? () => moveInspectorNote(source.userId, target.userId) : undefined}
+          >
+            {text ? `🔎 ${text}` : ''}
+            {canMove ? <div style={{ fontWeight: 700 }}>→ перенести й зняти тут</div> : null}
+          </td>
+        );
+      };
+      return (
+        <tr key="inspector-note">
+          <td style={{ width: '20%', wordBreak: 'break-word' }}>Нотатка інспектора</td>
+          {noteCell(onCurrent, currentUser, nextUser)}
+          {noteCell(onNext, nextUser, currentUser)}
+        </tr>
+      );
+    })();
     const ownerMarksFailedRow = ownerMarks.failed ? (
       <tr key="owner-marks-failed"><td colSpan={3}>Позначки власників не прочитано</td></tr>
     ) : null;
@@ -425,7 +478,7 @@ export const btnCompare = (
               {onOpenCard && !isJsonStateCard(user) ? <button type="button" onClick={() => onOpenCard(user.userId, () => refreshComparison(true))}>{user.userId}</button> : user.userId}
             </th>
           ))}</tr></thead>
-          <tbody>{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{rows}</tbody>
+          <tbody>{inspectorNoteRow}{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{rows}</tbody>
         </table>
       </div>,
     );
