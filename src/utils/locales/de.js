@@ -700,6 +700,7 @@ const BY_UK = {
   'Немає непідтверджених правок — усі зміни вже опрацьовано.': 'Keine unbestätigten Änderungen — alles ist erledigt.',
   'Кожну зміну показано біля її поля: актуальне значення розташоване вгорі, а попередні — нижче, від найновішого до оригінального. Неприйняті зміни не потраплять у профіль і залишаться в черзі.': 'Jede Änderung steht neben ihrem Feld: der aktuelle Wert oben, frühere darunter, die neuesten zuerst. Abgelehnte Änderungen erreichen das Profil nie und bleiben in der Warteschlange.',
   'Історія правок ({count})': 'Änderungsverlauf ({count})',
+  'Актуальне': 'Aktuell',
   'Історія порожня.': 'Der Verlauf ist leer.',
   'Для кожного поля показано окреме дерево: актуальне значення вгорі, оригінальне — внизу.': 'Jedes Feld hat seinen eigenen Baum: der aktuelle Wert oben, der ursprüngliche unten.',
   'замість': 'statt',

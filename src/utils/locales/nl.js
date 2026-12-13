@@ -700,6 +700,7 @@ const BY_UK = {
   'Немає непідтверджених правок — усі зміни вже опрацьовано.': 'Geen onbevestigde wijzigingen — alles is afgehandeld.',
   'Кожну зміну показано біля її поля: актуальне значення розташоване вгорі, а попередні — нижче, від найновішого до оригінального. Неприйняті зміни не потраплять у профіль і залишаться в черзі.': 'Elke wijziging staat naast haar veld: de huidige waarde bovenaan, eerdere eronder, nieuwste eerst. Afgewezen wijzigingen komen nooit in het profiel en blijven in de wachtrij.',
   'Історія правок ({count})': 'Wijzigingsgeschiedenis ({count})',
+  'Актуальне': 'Huidig',
   'Історія порожня.': 'De geschiedenis is leeg.',
   'Для кожного поля показано окреме дерево: актуальне значення вгорі, оригінальне — внизу.': 'Elk veld heeft een eigen boom: de huidige waarde bovenaan, de oorspronkelijke onderaan.',
   'замість': 'in plaats van',

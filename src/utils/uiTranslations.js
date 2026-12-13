@@ -731,6 +731,7 @@ const EN_BY_UK = {
   'Кожну зміну показано біля її поля: актуальне значення розташоване вгорі, а попередні — нижче, від найновішого до оригінального. Неприйняті зміни не потраплять у профіль і залишаться в черзі.':
     'Every change is shown next to its own field: the current value on top, earlier ones below it, newest first. Rejected changes never reach the profile and stay in the queue.',
   'Історія правок ({count})': 'Edit history ({count})',
+  'Актуальне': 'Current',
   'Історія порожня.': 'The history is empty.',
   'Для кожного поля показано окреме дерево: актуальне значення вгорі, оригінальне — внизу.':
     'Each field gets its own tree: the current value on top, the original one at the bottom.',

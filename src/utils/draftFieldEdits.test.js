@@ -4,6 +4,7 @@ import {
   buildPendingFieldEdits,
   buildRemovalChange,
   dropVersionsPresentIn,
+  pickVersionsPresentIn,
   splitOverlayChangeValue,
   withEditedValue,
 } from './draftFieldEdits';
@@ -170,6 +171,14 @@ describe('dropVersionsPresentIn', () => {
     const rows = [{ value: "Ім'я5" }, { value: "Ім'я6" }, { value: "Ім'я7" }];
 
     expect(dropVersionsPresentIn(rows, ["Ім'я6", "Ім'я7"])).toEqual([{ value: "Ім'я5" }]);
+  });
+});
+
+describe('pickVersionsPresentIn', () => {
+  it('keeps exactly the versions the field still shows', () => {
+    const rows = [{ value: "Ім'я5" }, { value: "Ім'я6" }, { value: "Ім'я7" }];
+
+    expect(pickVersionsPresentIn(rows, [" Ім'я6 ", ''])).toEqual([{ value: "Ім'я6" }]);
   });
 });
 
