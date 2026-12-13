@@ -30,8 +30,8 @@
       "lastSeen": "2026-12-12"
     },
     "spouse-consent": {
-      "title": "Згода чоловіка (потрібна / не потрібна) як вимога",
-      "status": "open",
+      "title": "Згода чоловіка (тепер вимога «Згода чоловіка»: spouseConsent; анкета СМ — spouseConsent yes/no)",
+      "status": "done",
       "count": 3,
       "cards": [
         "AA6136",
@@ -156,8 +156,8 @@
       "lastSeen": "2026-12-12"
     },
     "payments-without-amount": {
-      "title": "Виплата без названої суми (лише «додатково виплачується»)",
-      "status": "open",
+      "title": "Виплата без названої суми (тепер «Виплата без суми»: unpricedPayments)",
+      "status": "done",
       "count": 1,
       "cards": [
         "-OO6DGxFgKcoE6zZDoT9"
@@ -169,14 +169,27 @@
       "lastSeen": "2026-12-13"
     },
     "csection-scar": {
-      "title": "Товщина рубця після КР як вимога",
-      "status": "open",
+      "title": "Товщина рубця після КР — не пишемо (кожен лікар оцінює по-своєму, 13.12)",
+      "status": "rejected",
       "count": 1,
       "cards": [
         "-OO6DGxFgKcoE6zZDoT9"
       ],
       "examples": [
         "можна з КР, але шов не менше 4"
+      ],
+      "firstSeen": "2026-12-13",
+      "lastSeen": "2026-12-13"
+    },
+    "age-by-location": {
+      "title": "Різна вікова межа залежно від міста програми",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-OZ9I0QJIrgcKpRvvu82"
+      ],
+      "examples": [
+        "вік до 36 років (Ужгород до 38)"
       ],
       "firstSeen": "2026-12-13",
       "lastSeen": "2026-12-13"

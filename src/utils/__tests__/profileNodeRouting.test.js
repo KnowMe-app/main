@@ -33,6 +33,11 @@ describe('роутер записів', () => {
     expect(buildProfileNodePatch('test-sm', { embryoTransfer: 'one' })).toEqual({ 'profileDetails/test-sm/embryoTransfer': 'one' });
   });
 
+  it('згода чоловіка заміжньої СМ зберігається в profileDetails, не в картці стрічки', () => {
+    expect(resolveFieldOwnerNode('spouseConsent')).toBe(PROFILE_NODES.profileDetails);
+    expect(buildProfileNodePatch('test-sm', { spouseConsent: 'yes' })).toEqual({ 'profileDetails/test-sm/spouseConsent': 'yes' });
+  });
+
   it('не пише в картку стрічки сирих полів', () => {
     // Картка збирається проєкцією з похідними, а не копіюванням: правила бази
     // сирого `name` в ній і не приймуть. Її оновлює syncMatchingCardIndex.

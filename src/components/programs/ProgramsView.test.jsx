@@ -146,6 +146,17 @@ describe('програми в рядку стрічки', () => {
     expect(screen.getByTestId('program-payments')).toHaveTextContent('10 000 $');
   });
 
+  it('виплати без суми — окремим блоком «суму уточніть в агенції», у суму не входять', () => {
+    const program = { id: 'u', type: 'sm', payments: { final: { amount: 18000, currency: 'USD' } }, unpricedPayments: [{ label: 'Старт програми' }, { label: 'Добові до переносу' }] };
+    render(<ProgramCard program={program} rates={rates} language="uk" displayCurrency="USD" />);
+    const block = screen.getByTestId('program-unpriced-payments');
+    expect(block).toHaveTextContent('Ще оплачується — суму уточніть в агенції');
+    expect(block).toHaveTextContent('Старт програми');
+    expect(block).toHaveTextContent('Добові до переносу');
+    expect(block).toHaveTextContent('сума в агенції');
+    expect(screen.getByTestId('program-payments')).toHaveTextContent('18 000 $');
+  });
+
   it('обрана валюта — сума в рядку й у доплатах, без оригіналу', () => {
     const uah = { p1: { id: 'p1', type: 'sm', payments: { final: { amount: 20000, currency: 'USD' }, monthly: { amount: 500, currency: 'USD', months: 9 } } } };
     render(<ProgramsSummary card={{ programs: uah }} rates={rates} displayCurrency="UAH" onDisplayCurrencyChange={jest.fn()} language="uk" />);

@@ -98,7 +98,7 @@ import {
   useProgramsVersion,
 } from '../utils/programsStore';
 import { forgetProgramTerm, isSuggestedProgramTerm, loadProgramTerms, migrateLegacyProfilePrograms, readProgramsFromDb, rememberProgramTerms, writeProgramsToDb } from './programs/programsRemote';
-import { isProgramsOwnerRoleHidden, listPrograms, listProgramBonuses, programsToRecord, resolveProgramsOwnerRole } from '../utils/donorPrograms';
+import { isMarriedAnswer, isProgramsOwnerRoleHidden, listPrograms, listProgramBonuses, programsToRecord, resolveProgramsOwnerRole } from '../utils/donorPrograms';
 import { MyProfileCardPreview } from './MyProfileCardPreview';
 import { MyProfileShare } from './MyProfileShare';
 import { getCurrentValue } from './getCurrentValue';
@@ -1320,7 +1320,7 @@ const AuthActionButton = styled(SubmitBtn)`
 `;
 
 const baseSections = [
-  { key: 'personal', title: '👤 Особисті дані', fields: ['name', 'surname', 'fathersname', 'phone', 'birth', 'country', 'region', 'city', 'maritalStatus'] },
+  { key: 'personal', title: '👤 Особисті дані', fields: ['name', 'surname', 'fathersname', 'phone', 'birth', 'country', 'region', 'city', 'maritalStatus', 'spouseConsent'] },
   // «Перший день останньої менструації» — у самому кінці розділу. Стояв він
   // одразу за кров'ю, першим питанням після обовʼязкових, і не відповіла на
   // нього жодна з трьох СМ 23.10: інтимна дата без пояснення, у картці її не
@@ -1527,7 +1527,7 @@ const SURROGATE_HIDDEN_FIELDS = new Set([
 // читала його як помилку анкети. «Чи розглядаєте участь у програмі СМ»
 // (`surrogacyProgramInterest`) лишається — це питання саме до донорки.
 // Записане значення з анкети не зникає.
-const DONOR_HIDDEN_FIELDS = new Set(['surrogacyExperience', 'embryoTransfer']);
+const DONOR_HIDDEN_FIELDS = new Set(['surrogacyExperience', 'embryoTransfer', 'spouseConsent']);
 // Назва анкети в рядку «Публікації» — «Анкета донора», а не голе «Донор
 // ооцитів»: публікується анкета, а не роль.
 const MY_PROFILE_ANKETA_LABELS = {
@@ -2507,6 +2507,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
           .filter(name => !surrogateOnly || !SURROGATE_HIDDEN_FIELDS.has(name))
           .filter(name => !donorOnly || !DONOR_HIDDEN_FIELDS.has(name))
           .filter(name => !parentOnly || !PARENT_ONLY_HIDDEN_FIELDS.has(name))
+          // «Згода чоловіка» — лише СМ і лише заміжній: незаміжню чи ще без
+          // відповіді про шлюб це питання не стосується. Записане з анкети не
+          // стирається — лише перестає питатись.
+          .filter(name => name !== 'spouseConsent' || (rolesList.includes('sm') && isMarriedAnswer(state.maritalStatus) === true))
           .filter(name => !parentOnly || !PARENT_ONLY_SKIPPED_FIELDS.has(name) || keepSkippedField(name))
           // Побажання батьків стоять у «Кого шукаєте» (`extraFields`).
           .filter(name => !parentOnly || name !== 'moreInfo_main'),

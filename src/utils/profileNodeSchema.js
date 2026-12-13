@@ -355,6 +355,8 @@ export const PROFILE_DETAIL_FIELDS = Object.freeze([
   'surrogacyExperience',
   // Скільки ембріонів СМ готова перенести — для підбору програм СМ.
   'embryoTransfer',
+  // Згода чоловіка на програму (заміжня СМ) — для підбору програм СМ.
+  'spouseConsent',
   'opuCountry',
   'opuDate',
   'opuEggsNumber',

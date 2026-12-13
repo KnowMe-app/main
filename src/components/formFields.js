@@ -234,6 +234,13 @@ export const embryoTransferOptions = [
   { value: 'discuss', label: 'Обговорю', placeholder: 'Open to discuss' },
 ];
 
+// Згода чоловіка на програму — питання лише до заміжньої СМ: звіряється з
+// вимогою програми «Згода чоловіка» (`requirements.spouseConsent`).
+export const spouseConsentOptions = [
+  { value: 'yes', label: 'Згода є', placeholder: 'Has consent' },
+  { value: 'no', label: 'Згоди немає', placeholder: 'No consent' },
+];
+
 export const csectionOptions = [
   { placeholder: '-', ukrainian: 'Ні' },
   { placeholder: '1', ukrainian: '1' },
@@ -286,6 +293,7 @@ export const pickerFields = [
 
   // фізичні
   { name: 'maritalStatus', label: 'Чи перебуваєте в офіційному шлюбі', ukrainian: 'Чи перебуваєте в офіційному шлюбі', placeholder: 'Так / Ні / Інше', svg: 'no', width: '33%', options: yesNoOptions },
+  { name: 'spouseConsent', label: 'Згода чоловіка на програму', ukrainian: 'Згода чоловіка на програму', placeholder: 'Є / Немає', svg: 'no', width: '33%', options: spouseConsentOptions },
   { name: 'height', label: 'Зріст (см)', ukrainian: 'Зріст (см)', placeholder: '168', ukrainianHint: 'У сантиметрах', svg: 'no' },
   { name: 'weight', label: 'Вага (кг)', ukrainian: 'Вага (кг)', placeholder: '58', ukrainianHint: 'У кілограмах', svg: 'no' },
   { name: 'blood', label: 'Група крові та резус', ukrainian: 'Група крові та резус', placeholder: '3+', svg: 'no' },
