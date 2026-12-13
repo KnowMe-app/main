@@ -32,16 +32,18 @@
     "spouse-consent": {
       "title": "Згода чоловіка (потрібна / не потрібна) як вимога",
       "status": "open",
-      "count": 2,
+      "count": 3,
       "cards": [
         "AA6136",
-        "-OtdLFcjG8PqWW_gO61t"
+        "-OtdLFcjG8PqWW_gO61t",
+        "-OO6DGxFgKcoE6zZDoT9"
       ],
       "examples": [
-        "згода чоловіка не потрібна"
+        "згода чоловіка не потрібна",
+        "якщо в офіційному шлюбі — обовʼязкова згода чоловіка"
       ],
       "firstSeen": "2026-12-10",
-      "lastSeen": "2026-12-12"
+      "lastSeen": "2026-12-13"
     },
     "monthly-tiers": {
       "title": "Щомісячні виплати, що змінюються за місяцями вагітності",
@@ -152,6 +154,32 @@
       ],
       "firstSeen": "2026-12-12",
       "lastSeen": "2026-12-12"
+    },
+    "payments-without-amount": {
+      "title": "Виплата без названої суми (лише «додатково виплачується»)",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-OO6DGxFgKcoE6zZDoT9"
+      ],
+      "examples": [
+        "додатково виплати за старт, перенос, одяг, добові до ембріотрансферу"
+      ],
+      "firstSeen": "2026-12-13",
+      "lastSeen": "2026-12-13"
+    },
+    "csection-scar": {
+      "title": "Товщина рубця після КР як вимога",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-OO6DGxFgKcoE6zZDoT9"
+      ],
+      "examples": [
+        "можна з КР, але шов не менше 4"
+      ],
+      "firstSeen": "2026-12-13",
+      "lastSeen": "2026-12-13"
     }
   }
 }
