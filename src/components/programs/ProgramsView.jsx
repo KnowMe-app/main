@@ -846,6 +846,12 @@ const PaymentLine = styled.div`
   > b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 `;
 
+// Виплата без суми: замість суми — сіре «сума в агенції», щоб рядок не
+// читався як порожня сума чи нуль.
+const UnpricedAmount = styled.b`
+  && { font-weight: 500; color: ${MUTED}; font-size: 12.5px; }
+`;
+
 const monthlyDetail = (item, currency, rates, language) => (item.monthsEstimated
   ? uiText('{amount}/міс · скільки місяців — уточніть в агенції', language, { amount: plainMoney(item.money, currency, rates) })
   : uiText('{amount}/міс × {months} {unit}', language, { amount: plainMoney(item.money, currency, rates), months: item.months, unit: monthWord(item.months, language) }));
@@ -1031,7 +1037,10 @@ export const ProgramCard = ({
   const showPaidLines = paidLines.length > 0;
 
   const steps = Array.isArray(program.steps) ? program.steps : [];
-  const showOffer = showPaidLines || additional.length > 0 || coverage.all.length > 0;
+  // Виплати, суму яких агенція не назвала (`unpricedPayments`): у суму не
+  // входять, але кандидатка знає, що їх платять.
+  const unpriced = Array.isArray(program.unpricedPayments) ? program.unpricedPayments : [];
+  const showOffer = showPaidLines || unpriced.length > 0 || additional.length > 0 || coverage.all.length > 0;
   // «Без очікування» — частина того, як іде програма: стоїть тут першим рядком.
   const startNow = program.startNow === true;
   const showProcess = steps.length > 0 || Boolean(relocation) || startNow;
@@ -1060,6 +1069,18 @@ export const ProgramCard = ({
                   </PaymentLine>
                 );
               })}
+            </div>
+          ) : null}
+
+          {unpriced.length ? (
+            <div data-testid="program-unpriced-payments">
+              <SubTitle>{uiText('Ще оплачується — суму уточніть в агенції', language)}</SubTitle>
+              {unpriced.map((item, index) => (
+                <PaymentLine key={`unpriced-${index}`}>
+                  <span>{item.label}</span>
+                  <UnpricedAmount>{uiText('сума в агенції', language)}</UnpricedAmount>
+                </PaymentLine>
+              ))}
             </div>
           ) : null}
 
@@ -1503,7 +1524,9 @@ export const describeUnknownRequirements = (checks, language) => [...new Set((ch
   // Перерві після пологів бракує поля анкети, а не «перерви».
   .map(check => (check.key === 'recovery'
     ? (check.missing === 'csection' ? PROGRAM_REQUIREMENT_LABELS.csection : 'Дата останніх пологів')
-    : PROGRAM_REQUIREMENT_LABELS[check.key]))
+    // Згоду чоловіка анкета питає лише після «у шлюбі — так».
+    : check.key === 'spouseConsent' && check.missing === 'marital' ? PROGRAM_REQUIREMENT_LABELS.marital
+      : PROGRAM_REQUIREMENT_LABELS[check.key]))
   .filter(Boolean))]
   .map(label => {
     const text = uiText(label, language);

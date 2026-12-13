@@ -525,6 +525,9 @@
                 "embryos": {
                   ".validate": "newData.val() == '1' || newData.val() == 'upToTwo' || newData.val() == '2'"
                 },
+                "spouseConsent": {
+                  ".validate": "newData.val() == 'required' || newData.val() == 'notRequired'"
+                },
                 "bloodGroups": {
                   ".validate": "newData.isString() && newData.val().matches(/^[1-4](,[1-4]){0,2}$/)"
                 },
@@ -716,6 +719,17 @@
               "customCoverage": {
                 "$index": {
                   ".validate": "$index.matches(/^[0-7]$/) && newData.isString() && newData.val().length > 0 && newData.val().length <= 60"
+                }
+              },
+              "unpricedPayments": {
+                "$index": {
+                  ".validate": "$index.matches(/^[0-7]$/) && newData.hasChildren(['label'])",
+                  "label": {
+                    ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 60"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
                 }
               },
               "requirementMeta": {

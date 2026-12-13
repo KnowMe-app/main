@@ -3,6 +3,7 @@ import {
   isPaymentTermForProgramType,
   DEFAULT_MONTHLY_MONTHS,
   evaluateProgram,
+  isMarriedAnswer,
   isProgramPresentable,
   listProgramDifferences,
   extractViewerProgramFacts,
@@ -299,6 +300,45 @@ describe('чи підходить програма читачеві', () => {
     expect(listProgramBonuses(sm).map(item => item.key)).toContain('twins');
     expect(listProgramBonuses(sm, { facts: { embryoTransfer: 'one' } }).map(item => item.key)).not.toContain('twins');
     expect(describeProgramRequirements(sm).map(item => item.text)).toContain('перенос 2 ембріонів');
+  });
+
+  it('згода чоловіка: лише СМ, стосується лише заміжньої, «не потрібна» нікого не відсіює', () => {
+    const sm = normalizeProgram({ type: 'sm', requirements: { spouseConsent: 'required' }, payments: { final: { amount: 20000, currency: 'USD' } } }, 's1');
+    expect(sm.requirements.spouseConsent).toBe('required');
+    expect(normalizeProgram({ type: 'ed', requirements: { spouseConsent: 'required' } }, 's2').requirements.spouseConsent).toBeUndefined();
+    expect(normalizeProgram({ type: 'sm', requirements: { spouseConsent: 'any' } }, 's3').requirements.spouseConsent).toBeUndefined();
+    // Програма лише для незаміжніх: згода чоловіка їй нічого не каже.
+    expect(normalizeProgram({ type: 'sm', requirements: { marital: 'unmarried', spouseConsent: 'required' } }, 's4').requirements.spouseConsent).toBeUndefined();
+    const check = facts => evaluateProgram(sm, facts).checks.find(item => item.key === 'spouseConsent')?.ok;
+    expect(check({ marital: 'unmarried' })).toBeUndefined();
+    expect(check({ marital: 'married', spouseConsent: 'yes' })).toBe(true);
+    expect(check({ marital: 'married', spouseConsent: 'no' })).toBe(false);
+    expect(check({ marital: 'married' })).toBeNull();
+    expect(check({})).toBeNull();
+    expect(evaluateProgram(sm, {}).checks.find(item => item.key === 'spouseConsent').missing).toBe('marital');
+    const notRequired = normalizeProgram({ type: 'sm', requirements: { spouseConsent: 'notRequired' } }, 's5');
+    expect(evaluateProgram(notRequired, { marital: 'married', spouseConsent: 'no' }).matches).toBe(true);
+    expect(extractViewerProgramFacts({ maritalStatus: 'Yes', spouseConsent: 'no' })).toMatchObject({ marital: 'married', spouseConsent: 'no' });
+    expect(extractViewerProgramFacts({ spouseConsent: 'так' }).spouseConsent).toBe('');
+    expect(isMarriedAnswer('Yes')).toBe(true);
+    expect(isMarriedAnswer('No')).toBe(false);
+    expect(isMarriedAnswer('')).toBeNull();
+    expect(describeProgramRequirements(sm).map(item => item.text)).toContain('у шлюбі — згода чоловіка');
+    expect(describeProgramRequirements(notRequired).map(item => item.text)).toContain('згода чоловіка не потрібна');
+    expect(isProgramPresentable(notRequired)).toBe(true);
+  });
+
+  it('виплати без суми: лише осмислені назви, без повторів і без тих, що вже мають суму; у суму не входять', () => {
+    const program = normalizeProgram({
+      type: 'sm',
+      payments: { final: { amount: 18000, currency: 'USD' }, transfer: { amount: 300, currency: 'USD' } },
+      otherPayments: [{ label: 'Одяг', amount: 400, currency: 'USD', guaranteed: true }],
+      unpricedPayments: [{ label: 'Старт програми' }, 'Добові до переносу', { label: 'старт  програми' }, { label: '12' }, { label: 'ок' }, { label: 'Перенос ембріона' }, { label: 'одяг' }, { label: '' }],
+    }, 'u1');
+    expect(program.unpricedPayments).toEqual([{ label: 'Старт програми' }, { label: 'Добові до переносу' }]);
+    expect(programBreakdown(program).guaranteed.amount).toBe(18400 + 300);
+    expect(isProgramPresentable(normalizeProgram({ type: 'sm', unpricedPayments: [{ label: 'Добові' }] }, 'u2'))).toBe(true);
+    expect(normalizeProgram({ type: 'sm', unpricedPayments: Array.from({ length: 10 }, (_, i) => ({ label: `Виплата ${i}` })) }, 'u3').unpricedPayments).toHaveLength(8);
   });
 
   it('невідоме в анкеті не ховає програму, а позначає її непевною', () => {

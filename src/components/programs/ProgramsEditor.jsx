@@ -15,6 +15,10 @@ import {
   PROGRAM_SUPPORT_COVERAGE,
   PROGRAM_CSECTION_OPTIONS,
   PROGRAM_EMBRYO_OPTIONS,
+  PROGRAM_SPOUSE_CONSENT_OPTIONS,
+  MAX_UNPRICED_PAYMENTS,
+  UNPRICED_PAYMENT_MAX_LENGTH,
+  isMeaningfulPaymentLabel,
   RECOVERY_MONTHS_LIMITS,
   PROGRAM_FAMILY_OPTIONS,
   PROGRAM_KIDS_OPTIONS,
@@ -1106,6 +1110,9 @@ const REQUIREMENT_DEFS = Object.freeze([
   // Скільки ембріонів переносить агенція — лише СМ; звіряється з побажанням
   // СМ в анкеті (`embryoTransfer`): «лише 1» не підходить переносу двох.
   { key: 'embryos', kind: 'select', field: 'embryos', label: 'Перенос ембріонів', options: PROGRAM_EMBRYO_OPTIONS, types: ['sm'] },
+  // Згода чоловіка — лише СМ і лише для заміжньої; звіряється з відповіддю
+  // заміжньої СМ в анкеті (`spouseConsent`).
+  { key: 'spouseConsent', kind: 'select', field: 'spouseConsent', label: 'Згода чоловіка', options: PROGRAM_SPOUSE_CONSENT_OPTIONS, types: ['sm'] },
   // Побажання до донорки — не вимога: не відсіюють і в «підходить» не
   // рахуються, картка лише ставить «✓ як у вас» (`PROGRAM_WISH_FIELDS`). Жили
   // вони блоком «Бажано у донорки» в анкеті батьків, далеко від вимог.
@@ -1316,6 +1323,9 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   // правка зводить обидва в `otherPayments`: лише там правила бази
   // приймають і «коли», і «умову».
   const customBonuses = [...(program.otherPayments || []), ...(program.bonuses || [])];
+  // Виплати без суми — лише назвою (`unpricedPayments`): у суму не входять.
+  const unpricedPayments = (program.unpricedPayments || []).map(item => (typeof item === 'string' ? item : item?.label || ''));
+  const setUnpricedPayments = next => set({ unpricedPayments: next.map(label => ({ label })) });
   const setCustomBonuses = next => set({ otherPayments: next, bonuses: [] });
   const customCoverage = program.customCoverage || [];
   const setCustomCoverage = next => set({ customCoverage: next });
@@ -2087,6 +2097,34 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               + {uiText('Інша доплата', language)}
             </AddChip>
           )}
+        </Segments>
+        {unpricedPayments.map((item, index) => {
+          const inputId = `${idPrefix}-unpriced-${index}`;
+          const label = uiText('Виплата без суми {n}', language, { n: index + 1 });
+          const unclear = String(item || '').trim() !== '' && !isMeaningfulPaymentLabel(item);
+          return (
+            <ReqRow key={inputId} data-testid="unpriced-payment">
+              <ReqHead>
+                <label htmlFor={inputId}>{label}</label>
+                <RemoveButton type="button" aria-label={uiText('Прибрати: {label}', language, { label: item || label })} onClick={() => setUnpricedPayments(unpricedPayments.filter((_, i) => i !== index))}>{uiText('Прибрати', language)}</RemoveButton>
+              </ReqHead>
+              <TextInput
+                id={inputId}
+                value={item}
+                maxLength={UNPRICED_PAYMENT_MAX_LENGTH}
+                aria-invalid={unclear || undefined}
+                placeholder={uiText('Наприклад: добові до переносу', language)}
+                onChange={event => setUnpricedPayments(unpricedPayments.map((entry, i) => (i === index ? event.target.value : entry)))}
+              />
+              {unclear ? <Readout>{uiText('Назвіть виплату словами, щонайменше 3 літери', language)}</Readout> : null}
+            </ReqRow>
+          );
+        })}
+        <Segments>
+          {/* Порожній рядок стоїть один: наступний додається, коли цей заповнено. */}
+          {unpricedPayments.length < MAX_UNPRICED_PAYMENTS && !unpricedPayments.some(item => !String(item || '').trim()) ? (
+            <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setUnpricedPayments([...unpricedPayments, '']); focusSoon(`${idPrefix}-unpriced-${unpricedPayments.length}`); }}>+ {uiText('Виплата без суми', language)}</AddChip>
+          ) : null}
         </Segments>
         {legacyTotal ? (
           <Readout>

@@ -30,18 +30,20 @@
       "lastSeen": "2026-12-12"
     },
     "spouse-consent": {
-      "title": "Згода чоловіка (потрібна / не потрібна) як вимога",
-      "status": "open",
-      "count": 2,
+      "title": "Згода чоловіка (тепер вимога «Згода чоловіка»: spouseConsent; анкета СМ — spouseConsent yes/no)",
+      "status": "done",
+      "count": 3,
       "cards": [
         "AA6136",
-        "-OtdLFcjG8PqWW_gO61t"
+        "-OtdLFcjG8PqWW_gO61t",
+        "-OO6DGxFgKcoE6zZDoT9"
       ],
       "examples": [
-        "згода чоловіка не потрібна"
+        "згода чоловіка не потрібна",
+        "якщо в офіційному шлюбі — обовʼязкова згода чоловіка"
       ],
       "firstSeen": "2026-12-10",
-      "lastSeen": "2026-12-12"
+      "lastSeen": "2026-12-13"
     },
     "monthly-tiers": {
       "title": "Щомісячні виплати, що змінюються за місяцями вагітності",
@@ -152,6 +154,45 @@
       ],
       "firstSeen": "2026-12-12",
       "lastSeen": "2026-12-12"
+    },
+    "payments-without-amount": {
+      "title": "Виплата без названої суми (тепер «Виплата без суми»: unpricedPayments)",
+      "status": "done",
+      "count": 1,
+      "cards": [
+        "-OO6DGxFgKcoE6zZDoT9"
+      ],
+      "examples": [
+        "додатково виплати за старт, перенос, одяг, добові до ембріотрансферу"
+      ],
+      "firstSeen": "2026-12-13",
+      "lastSeen": "2026-12-13"
+    },
+    "csection-scar": {
+      "title": "Товщина рубця після КР — не пишемо (кожен лікар оцінює по-своєму, 13.12)",
+      "status": "rejected",
+      "count": 1,
+      "cards": [
+        "-OO6DGxFgKcoE6zZDoT9"
+      ],
+      "examples": [
+        "можна з КР, але шов не менше 4"
+      ],
+      "firstSeen": "2026-12-13",
+      "lastSeen": "2026-12-13"
+    },
+    "age-by-location": {
+      "title": "Різна вікова межа залежно від міста програми",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-OZ9I0QJIrgcKpRvvu82"
+      ],
+      "examples": [
+        "вік до 36 років (Ужгород до 38)"
+      ],
+      "firstSeen": "2026-12-13",
+      "lastSeen": "2026-12-13"
     }
   }
 }

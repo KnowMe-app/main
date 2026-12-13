@@ -38,8 +38,15 @@ describe('My Profile section configuration', () => {
   // анкети: це питання до СМ. Донорці ж «Чи розглядаєте участь у програмі СМ»
   // лишається.
   it('не питає донорку без анкети СМ про досвід сурогатного материнства', () => {
-    expect(source).toContain("const DONOR_HIDDEN_FIELDS = new Set(['surrogacyExperience', 'embryoTransfer']);");
+    expect(source).toContain("const DONOR_HIDDEN_FIELDS = new Set(['surrogacyExperience', 'embryoTransfer', 'spouseConsent']);");
     expect(source).toContain("const donorOnly = rolesList.includes('ed') && !rolesList.includes('sm');");
     expect(source).toContain('.filter(name => !donorOnly || !DONOR_HIDDEN_FIELDS.has(name))');
+  });
+
+  // «Згода чоловіка» стосується лише заміжньої СМ: поруч із «Чи перебуваєте в
+  // офіційному шлюбі» й лише коли відповідь «Так».
+  it('питає згоду чоловіка лише в заміжньої СМ', () => {
+    expect(source).toContain("'city', 'maritalStatus', 'spouseConsent'] },");
+    expect(source).toContain(".filter(name => name !== 'spouseConsent' || (rolesList.includes('sm') && isMarriedAnswer(state.maritalStatus) === true))");
   });
 });

@@ -230,6 +230,18 @@ export const PROGRAM_SUPPORT_COVERAGE = Object.freeze(['legal', 'notary', 'suppo
  * було ніде, крім коментаря.
  */
 export const MAX_CUSTOM_COVERAGE = 8;
+
+/**
+ * Виплати, суму яких агенція не назвала: «додатково виплати за старт,
+ * перенос, одяг, добові» (13.12, на прохання власниці продукту). Картка
+ * показує їх окремо від грошей — у суму програми, «до …» й сортування вони
+ * не входять, бо скільки це, невідомо. Назва мусить щось означати: щонайменше
+ * три знаки з літерою; повтор і назва виплати, що вже має суму в цій самій
+ * програмі, відкидаються (`normalizeUnpricedPayments`).
+ */
+export const MAX_UNPRICED_PAYMENTS = 8;
+export const UNPRICED_PAYMENT_MIN_LENGTH = 3;
+export const UNPRICED_PAYMENT_MAX_LENGTH = 60;
 export const CUSTOM_COVERAGE_MAX_LENGTH = 60;
 
 /**
@@ -250,7 +262,7 @@ export const PROGRAM_COVERAGE_PER = Object.freeze([
   { key: 'month', label: 'на місяць' },
 ]);
 
-export const PROGRAM_REQUIREMENT_KEYS = Object.freeze(['age', 'bmi', 'height', 'rh', 'bloodGroups', 'amh', 'regions', 'marital', 'ownKids', 'births', 'csection', 'recovery', 'embryos']);
+export const PROGRAM_REQUIREMENT_KEYS = Object.freeze(['age', 'bmi', 'height', 'rh', 'bloodGroups', 'amh', 'regions', 'marital', 'ownKids', 'births', 'csection', 'recovery', 'embryos', 'spouseConsent']);
 
 /**
  * Перерва після пологів — скільки місяців мусить минути від останніх пологів
@@ -321,6 +333,7 @@ export const PROGRAM_REQUIREMENT_LABELS = Object.freeze({
   csection: 'Кесарів розтин',
   recovery: 'Перерва після пологів',
   embryos: 'Перенос ембріонів',
+  spouseConsent: 'Згода чоловіка',
   eyes: 'Колір очей',
   hair: 'Колір волосся',
   education: 'Вища освіта',
@@ -406,6 +419,26 @@ export const PROFILE_EMBRYO_TRANSFER_OPTIONS = Object.freeze([
   { key: 'one', label: 'Лише 1' },
   { key: 'upToTwo', label: '1 або 2' },
   { key: 'discuss', label: 'Обговорю' },
+]);
+
+/**
+ * Згода чоловіка — вимога програми СМ (13.12, на прохання власниці
+ * продукту): агенції пишуть і «у шлюбі — обовʼязкова згода чоловіка», і
+ * «згода чоловіка не потрібна». Стосується лише заміжньої кандидатки, тож
+ * звіряється з анкетою СМ лише тоді, коли там «у шлюбі» (`maritalStatus`) і
+ * відповідь «Згода чоловіка» (`spouseConsent`, `PROFILE_SPOUSE_CONSENT_OPTIONS`).
+ * «Не потрібна» нікого не відсіює — це перевага програми для заміжньої.
+ */
+export const PROGRAM_SPOUSE_CONSENT_OPTIONS = Object.freeze([
+  { key: 'any', label: 'Не вказано' },
+  { key: 'required', label: 'Потрібна (якщо заміжня)' },
+  { key: 'notRequired', label: 'Не потрібна' },
+]);
+
+/** Відповідь заміжньої СМ в анкеті: чи дає чоловік згоду на програму. */
+export const PROFILE_SPOUSE_CONSENT_OPTIONS = Object.freeze([
+  { key: 'yes', label: 'Згода є' },
+  { key: 'no', label: 'Згоди немає' },
 ]);
 
 /** Послуги агенції чи клініки — чіпи в анкеті й у рядку стрічки. */
@@ -539,6 +572,11 @@ export const normalizeProgram = (raw, id) => {
   // Лише коли вказано: старі програми й донорські поля не мають.
   const embryos = type === 'sm' ? pickOption(requirementsRaw.embryos, PROGRAM_EMBRYO_OPTIONS) : 'any';
   if (embryos !== 'any') requirements.embryos = embryos;
+  // Згода чоловіка нічого не каже програмі лише для незаміжніх.
+  const spouseConsent = type === 'sm' && requirements.marital !== 'unmarried'
+    ? pickOption(requirementsRaw.spouseConsent, PROGRAM_SPOUSE_CONSENT_OPTIONS)
+    : 'any';
+  if (spouseConsent !== 'any') requirements.spouseConsent = spouseConsent;
   const ageFrom = wholeNumber(requirementsRaw.ageFrom, { min: 16, max: 60 });
   const ageTo = wholeNumber(requirementsRaw.ageTo, { min: 16, max: 60 });
   const bmiMax = wholeNumber(requirementsRaw.bmiMax, { min: 15, max: 45 });
@@ -652,6 +690,16 @@ export const normalizeProgram = (raw, id) => {
   if (highlights.length) program.highlights = [...new Set(highlights)].slice(0, MAX_PROGRAM_HIGHLIGHTS);
   if (otherPayments.length) program.otherPayments = otherPayments;
   if (bonuses.length) program.bonuses = bonuses;
+  // Назва, що вже має суму (відома виплата чи дописана з сумою), без суми
+  // вдруге не показується: «Перенос ембріона +300 $» і «Перенос ембріона —
+  // сума в агенції» поруч суперечили б одне одному.
+  const pricedLabels = [
+    ...(PROGRAM_PAYMENT_FIELDS[type] || []).filter(field => payments[field.key]).map(field => field.label),
+    ...otherPayments.map(item => item.label),
+    ...bonuses.map(item => item.label),
+  ];
+  const unpricedPayments = normalizeUnpricedPayments(raw.unpricedPayments, pricedLabels);
+  if (unpricedPayments.length) program.unpricedPayments = unpricedPayments;
   if (coverage.length) program.coverage = [...new Set(coverage)];
   // Прихована програма лишається в редакторі, але її не бачить ніхто інший:
   // агенція набирає її раз і вмикає, коли набір знову відкритий.
@@ -723,6 +771,27 @@ const normalizeCustomCoverage = raw => [...new Set((Array.isArray(raw) ? raw : O
   .filter(Boolean))]
   .slice(0, MAX_CUSTOM_COVERAGE);
 
+const unpricedKey = label => String(label || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Чи назва виплати без суми щось означає: досить довга й має літеру. */
+export const isMeaningfulPaymentLabel = label => {
+  const value = String(label || '').trim();
+  return value.length >= UNPRICED_PAYMENT_MIN_LENGTH && /\p{L}/u.test(value);
+};
+
+const normalizeUnpricedPayments = (raw, pricedLabels = []) => {
+  const seen = new Set(pricedLabels.map(unpricedKey));
+  return (Array.isArray(raw) ? raw : Object.values(raw || {}))
+    .map(item => text(typeof item === 'string' ? item : item?.label, UNPRICED_PAYMENT_MAX_LENGTH))
+    .filter(label => {
+      if (!isMeaningfulPaymentLabel(label) || seen.has(unpricedKey(label))) return false;
+      seen.add(unpricedKey(label));
+      return true;
+    })
+    .slice(0, MAX_UNPRICED_PAYMENTS)
+    .map(label => ({ label }));
+};
+
 const normalizeRelocation = raw => {
   if (!raw || typeof raw !== 'object') return null;
   const relocation = {};
@@ -776,7 +845,7 @@ export const isProgramPresentable = program => {
   const payments = program.payments || {};
   const req = program.requirements || {};
   const hasRequirement = ['ageFrom', 'ageTo', 'bmiMax', 'heightFrom', 'maxBirths', 'amhFrom', 'afterBirthMonths', 'afterCsectionMonths', 'bloodGroups', 'regionsExcluded', ...PROGRAM_WISH_FIELDS].some(key => req[key] !== undefined && req[key] !== null && req[key] !== '')
-    || ['rh', 'marital', 'ownKids', 'csectionMax', 'embryos'].some(key => req[key] && req[key] !== 'any');
+    || ['rh', 'marital', 'ownKids', 'csectionMax', 'embryos', 'spouseConsent'].some(key => req[key] && req[key] !== 'any');
   return Object.keys(payments).length > 0
     || Boolean(program.otherPayments?.length)
     || Boolean(program.bonuses?.length)
@@ -785,6 +854,7 @@ export const isProgramPresentable = program => {
     || Boolean(String(program.location || '').trim())
     || Boolean(String(program.name || '').trim())
     || Boolean(program.customCoverage?.length)
+    || Boolean(program.unpricedPayments?.length)
     || Boolean(program.customRequirements?.length)
     || Boolean(program.steps?.length)
     || hasRequirement;
@@ -880,6 +950,17 @@ const readMarital = value => {
   return '';
 };
 
+/** «У шлюбі» в анкеті (`maritalStatus`): так, ні чи не сказано (`null`). */
+export const isMarriedAnswer = value => {
+  const marital = readMarital(value);
+  return marital ? marital === 'married' : null;
+};
+
+const readSpouseConsent = value => {
+  const key = String(value ?? '').trim();
+  return PROFILE_SPOUSE_CONSENT_OPTIONS.some(option => option.key === key) ? key : '';
+};
+
 const readEmbryoTransfer = value => {
   const key = String(value ?? '').trim();
   return PROFILE_EMBRYO_TRANSFER_OPTIONS.some(option => option.key === key) ? key : '';
@@ -917,6 +998,8 @@ export const extractViewerProgramFacts = (profile, helpers = {}) => {
     experience: readCount(profile.surrogacyExperience ?? profile.experience ?? profile.donationExperience ?? profile.previousDonation),
     // Скільки ембріонів СМ готова перенести (`PROFILE_EMBRYO_TRANSFER_OPTIONS`).
     embryoTransfer: readEmbryoTransfer(last(profile.embryoTransfer)),
+    // Згода чоловіка (`PROFILE_SPOUSE_CONSENT_OPTIONS`) — важить лише заміжній.
+    spouseConsent: readSpouseConsent(last(profile.spouseConsent)),
     // Не для вимог програми — для побажань батьків до зовнішності донорки
     // (`utils/parentWishes`): «✓ як у вас» на картці батьків.
     eyeColor: String(last(profile.eyeColor) ?? '').trim(),
@@ -959,6 +1042,14 @@ export const evaluateProgram = (program, facts, { now = new Date() } = {}) => {
   // з агенцією» — так; не вказано — невідомо.
   if (req.embryos === '2' || req.embryos === 'upToTwo') {
     push('embryos', f.embryoTransfer ? f.embryoTransfer !== 'one' : null);
+  }
+  // Згода чоловіка обовʼязкова: незаміжньої не стосується; заміжня — за
+  // відповіддю в анкеті; невідомий сімейний стан чи згода — невідомо.
+  // Без сімейного стану бракує саме його (`missing`): питання про згоду
+  // анкета ставить лише після «у шлюбі — так».
+  if (req.spouseConsent === 'required' && f.marital !== 'unmarried') {
+    if (f.marital !== 'married') checks.push({ key: 'spouseConsent', ok: null, missing: 'marital' });
+    else push('spouseConsent', f.spouseConsent ? f.spouseConsent === 'yes' : null);
   }
   const recovery = evaluateRecovery(req, f, now);
   if (recovery) checks.push(recovery);
@@ -1214,6 +1305,8 @@ export const describeProgramRequirements = program => {
   if (req.embryos === '1') items.push({ key: 'embryos', text: 'перенос 1 ембріона' });
   if (req.embryos === 'upToTwo') items.push({ key: 'embryos', text: 'перенос 1–2 ембріонів' });
   if (req.embryos === '2') items.push({ key: 'embryos', text: 'перенос 2 ембріонів' });
+  if (req.spouseConsent === 'required') items.push({ key: 'spouseConsent', text: 'у шлюбі — згода чоловіка' });
+  if (req.spouseConsent === 'notRequired') items.push({ key: 'spouseConsent', text: 'згода чоловіка не потрібна' });
   if (req.afterBirthMonths && req.afterCsectionMonths) {
     items.push({ key: 'recovery', text: 'після пологів від {birth} міс., після КР від {csection} міс.', variables: { birth: req.afterBirthMonths, csection: req.afterCsectionMonths } });
   } else if (req.afterBirthMonths) {

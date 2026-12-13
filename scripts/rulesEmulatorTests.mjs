@@ -336,6 +336,16 @@ await it('виплата понад основну приймає позначк
   await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: '2' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: '3' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { embryos: 2 } })));
+  // Виплати без суми: лише назва від 3 до 60 знаків, до восьми.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ unpricedPayments: [{ label: 'Старт програми' }, { label: 'Одяг' }] })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ unpricedPayments: [{ label: 'ок' }] })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ unpricedPayments: [{ label: 'Одяг', amount: 300 }] })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ unpricedPayments: ['Одяг'] })));
+  // Згода чоловіка (лише СМ): потрібна чи не потрібна; «any» не зберігається.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { spouseConsent: 'required' } })));
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { spouseConsent: 'notRequired' } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { spouseConsent: 'yes' } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { spouseConsent: true } })));
   // Перерва після пологів і після КР — місяці від 1 до 36.
   await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterBirthMonths: 9, afterCsectionMonths: 24 } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { afterBirthMonths: 0 } })));
