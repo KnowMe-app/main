@@ -60,6 +60,10 @@ Loop until the end of the chat:
    - wanting or offering a program: egg donor (ed), surrogate (sm),
      intended parents (ip), agency (ag), clinic (cl);
    - program status, past programs, refusals;
+   - reproductive history: transfers and their results, pregnancies and
+     their course, miscarriages and other losses, deliveries, complications,
+     stimulations and egg retrievals, with every date, clinic and number
+     said;
    - profile facts: name, age, location, deliveries, C-sections, cycle,
      height, weight, blood, marital status, health, education, job,
      contacts;
@@ -330,6 +334,40 @@ Do not rebuild this by hand in a new chat.
 - Plan and log contain personal data: keep them outside the repository.
 - Local QA of the result: `npm run start:unified`, login via
   `scripts/qa-login.mjs`.
+
+### Batch session prompt
+
+One Claude Code session on `knowme-app/main` per batch; attach the export and
+send (fill in the batch name and, for a rerun, the earlier log):
+
+```
+Імпортуй партію Telegram batch_NNN.json за docs/telegram-chat-intake.md
+(прочитай Phase 2 повністю: Runner, Batch prep, Notes for this flow).
+
+1. Підготовка: npm run intake:prep -- flatten, потім match, у теку поза
+   репозиторієм. Якщо є log.seed.json — перенеси cardId у лог раннера до
+   першого запису.
+2. Читай chat.txt по людях. Для кожної: поля (Schema) лише з прямої цитати,
+   решта — рядки нотатки. Нотатки картки бери тільки через notes --ids,
+   одним викликом на всіх цілей партії.
+3. Репродуктивна історія — головне в цій партії. Кожен перенос, вагітність,
+   втрата, пологи, ускладнення, стимуляція чи пункція й старт або зупинка
+   програми самої авторки — окремий рядок-джерело з ключем transfer /
+   pregnancy / loss / delivery / complication / stimulation / opu / program
+   і атрибутами після цитати (at, program, clinic, agency, attempt, embryos,
+   day, outcome, kind, weeks, mode, weight, what, when — лише сказане).
+   Явна відсутність («без ускладнень», «викиднів не було») — рядок з none.
+   Рядки з ⚑вагітність, ⚑втрата, ⚑ускладнення переглянь усі; підсумок
+   розписуй по подіях лише за прямої кількості, інакше certainty=verify і
+   «перевірити». Дві події одного ключа в одному повідомленні — #2, #3.
+   Поточна вагітність ще й ставить очікувану lastDelivery (intake:prep due).
+4. Чужі історії, переслане й запитання — не її події. Нічого не домислюй.
+5. Запис — npm run intake:proposals; потім перевір, що кожен idN із
+   senders.json потрапив у картку чи чернетку.
+6. Звіт: report-таблиця, скільки репродуктивних подій записано за ключами,
+   що лишилось «перевірити», помилки. Особисті дані — тільки в теці партії,
+   не в репозиторій, не в коміт, не в чат дослівно.
+```
 
 ### Batch prep (`npm run intake:prep`)
 
