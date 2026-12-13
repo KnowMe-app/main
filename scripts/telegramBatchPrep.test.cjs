@@ -194,6 +194,16 @@ test('lineFlags: вагітність, діти, контакт', () => {
   assert.deepEqual(lineFlags('Погода гарна'), []);
 });
 
+test('lineFlags: втрата й ускладнення — підказки для репродуктивної історії', () => {
+  assert.deepEqual(lineFlags('Був викидень на 8 тижні'), ['⚑вагітність', '⚑втрата']);
+  assert.deepEqual(lineFlags('Два невдалих переноси в 2022'), ['⚑вагітність', '⚑втрата']);
+  assert.deepEqual(lineFlags('Эмбрион не прижился'), ['⚑втрата']);
+  assert.deepEqual(lineFlags('Завмерла вагітність у 2021'), ['⚑вагітність', '⚑втрата']);
+  assert.deepEqual(lineFlags('Друга вагітність з прееклампсією'), ['⚑вагітність', '⚑ускладнення']);
+  assert.deepEqual(lineFlags('Пологи без ускладнень'), ['⚑ускладнення']);
+  assert.deepEqual(lineFlags('Перенос вдалий, все добре'), ['⚑вагітність']);
+});
+
 test('estimateDue: 40 тиж. від терміну на дату або від переносу', () => {
   assert.equal(estimateDue({ at: '2023-10-05', weeks: 18 }), '2024-03-07');
   assert.equal(estimateDue({ at: '2023-10-05', weeks: 18, days: 3 }), '2024-03-04');
