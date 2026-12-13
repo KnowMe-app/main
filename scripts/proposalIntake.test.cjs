@@ -131,6 +131,17 @@ test('нотатка: вже записане джерело (лінк + пол�
   assert.equal(freshNoteText('', 'новий текст'), 'новий текст');
 });
 
+test('нотатка: рядок репродуктивної події з атрибутами й суфіксом #2 — окреме джерело', () => {
+  const { freshNoteText } = require('./proposalIntake.cjs');
+  const previous = '10.05.2024 | https://t.me/c/1/70 | transfer | «два невдалих переноси» | at=2022; attempt=1; outcome=negative';
+  const note = [
+    '10.05.2024 | https://t.me/c/1/70 | transfer | «два невдалих переноси» | at=2022; attempt=1; outcome=negative',
+    '10.05.2024 | https://t.me/c/1/70 | transfer#2 | «два невдалих переноси» | at=2022; attempt=2; outcome=negative',
+    '12.05.2024 | https://t.me/c/1/75 | complication | «пологи без ускладнень» | none',
+  ].join('\n');
+  assert.equal(freshNoteText(previous, note), note.split('\n').slice(1).join('\n'));
+});
+
 test('applyNoteEdits rewrites or drops exact lines of the inspector note and refuses ambiguity', () => {
   const { applyNoteEdits } = require('./proposalIntake.cjs');
   const note = [

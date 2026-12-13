@@ -428,6 +428,54 @@ repository (personal data).
     a source line, nothing is overwritten — this is the person's history and
     later the base for program statistics. The field takes the newest value
     as before; the note keeps the history.
+  - reproductive history (admin-only, like the whole note; later used to
+    weigh how worth working with a candidate is, so consistency matters more
+    than prose): every transfer, pregnancy, loss, delivery, complication,
+    stimulation / egg retrieval and program start or stop of **the sender
+    herself** is its own source line with a fixed field key and, after the
+    quote, an attribute segment:
+    `ДД.ММ.РРРР | link | transfer | «цитата» | at=2024-03; embryos=1; day=5; program=surrogacy; clinic=…; outcome=negative`.
+    Field keys: `transfer`, `pregnancy` (a status report: weeks, hCG,
+    screening, heartbeat), `loss`, `delivery`, `complication`,
+    `stimulation`, `opu`, `program` (signed, started, paused, ended, refused
+    — with the reason). Attributes, `key=value` separated by `; `, only
+    what the text says:
+    - all: `at` — date of the event, not of the message (`YYYY-MM-DD`,
+      `YYYY-MM`, `YYYY`; `~` before an estimate from a relative phrase:
+      `at=~2023-06`); `program` — `own` (her own pregnancy), `surrogacy`,
+      `donation`; `clinic`, `agency`, `country` as named; `attempt` — the
+      ordinal only when stated («третій перенос» → `attempt=3`).
+    - `transfer`: `embryos`, `day`, `frozen=yes|no`, `outcome` —
+      `pregnancy`, `negative`, `biochemical`, `ectopic`, `miscarriage`,
+      `unknown` (result not known yet or not said).
+    - `pregnancy`: `weeks`, `fetuses`, `hcg`.
+    - `loss`: `kind` — `biochemical`, `miscarriage`, `missed` (завмерла),
+      `ectopic`, `termination`, `stillbirth`; `weeks`.
+    - `delivery`: `weeks`, `mode=vaginal|csection`, `fetuses`, `weight`
+      (grams, one per child, `/` between twins), `health` as said.
+    - `complication`: `what` (short, in the source language:
+      `what=прееклампсія`), `when=pregnancy|delivery|postpartum|stimulation`;
+      an explicit absence («вагітності без ускладнень») is a line with
+      `none` as the only attribute — a stated absence is data too.
+    - `stimulation` / `opu`: `eggs`, `mature`, `embryos`, `amh`, `outcome`
+      as said (e.g. `outcome=cancelled`).
+    - `program`: `status=signed|started|paused|ended|refused`, `reason`
+      when given.
+    Rules: never infer an attribute (no `outcome` from silence, no `day=5`
+    by default, no `program=surrogacy` because she is a surrogate now);
+    a summary («два невдалих переноси в 2022») gives one line per event
+    only when the count is explicit, each with `attempt` if numbered, and the
+    quote repeated; vague → one line with `certainty=verify` plus
+    «перевірити». A later message about the same event (the result of a
+    transfer reported a week later) is a new source line with the same
+    `at`, so the history joins them. Several events of one key in one
+    message: suffix the key `#2`, `#3` (`transfer#2`) — the runner treats
+    link + key as one source, so without the suffix the second line is lost
+    on a rerun. Someone else's story, a forwarded post or a question about
+    a procedure is never her event (rule 15). A current pregnancy still also
+    sets the expected `lastDelivery` (Schema); an ended one sets none.
+    Cues in `chat.txt`: `⚑вагітність`, `⚑втрата` (loss, failed transfer),
+    `⚑ускладнення` — hints, not facts.
   The runner drops a source line whose link and field are already in the
   card's note and a `- …` line already there verbatim (`freshNoteText`), so
   reruns do not duplicate. Contact names stay in `telegram` regardless:
