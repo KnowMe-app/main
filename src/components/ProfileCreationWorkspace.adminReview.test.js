@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { ProfileCreationWorkspace } from './ProfileCreationWorkspace';
 import { fetchUserById, fetchUsersByIds } from './config';
@@ -424,6 +424,24 @@ describe('ProfileCreationWorkspace admin review', () => {
     expect(historicalInput).toHaveValue("Ім'я5");
     expect(currentInput.compareDocumentPosition(pendingInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pendingInput.compareDocumentPosition(historicalInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows who entered a current value even when every journal entry was an addition', async () => {
+    // Чернетка, у якій усі правки — додавання: кожне значення досі в полі,
+    // тож замінених версій немає, але лічильник «Історія правок» їх рахує.
+    getOverlayHistoryForCard.mockResolvedValue([
+      { entryId: 'h-add', fieldName: 'name', at: 20, action: 'edit', editorUserId: 'editor-1', change: { added: ["Ім'я6"] } },
+    ]);
+
+    await openDraftForReview();
+    fireEvent.click(screen.getByRole('button', { name: /Історія правок \(1\)/ }));
+
+    const origin = await screen.findByTestId("history-current-Ім'я6");
+    expect(origin).toHaveTextContent('Актуальне');
+    expect(within(origin).getByRole('button', { name: /Оля/ })).toBeInTheDocument();
+    // Це довідка, а не версія: відновлювати чи правити тут нічого.
+    expect(screen.queryByLabelText("Ім'я: значення з історії")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Зберегти редакцію в анкету/)).not.toBeInTheDocument();
   });
 
   it('shows option-field history below the selected option', async () => {

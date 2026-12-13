@@ -147,6 +147,15 @@ export const dropVersionsPresentIn = (versionRows = [], values = []) => {
   return versionRows.filter(row => !present.has(row.value));
 };
 
+// The journal entries whose value is still on the card. They are not
+// superseded, but the reviewer still needs to see who entered the current
+// value and when - otherwise a draft whose edits were all additions shows
+// "Історія правок (3)" above an empty timeline.
+export const pickVersionsPresentIn = (versionRows = [], values = []) => {
+  const present = new Set(values.map(value => String(value ?? '').trim()).filter(Boolean));
+  return versionRows.filter(row => present.has(row.value));
+};
+
 // Splits an editor's change into the part being settled now (one value) and
 // the part that stays pending. Accepting one of three added phone numbers must
 // not silently drop the other two.

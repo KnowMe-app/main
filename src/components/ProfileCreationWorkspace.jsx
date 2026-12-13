@@ -86,6 +86,7 @@ import {
   buildFieldVersionHistory,
   buildPendingFieldEdits,
   dropVersionsPresentIn,
+  pickVersionsPresentIn,
 } from 'utils/draftFieldEdits';
 import {
   deleteCreateProfileMutation,
@@ -397,6 +398,15 @@ const VersionRow = styled.div`
   background:${({ $kind }) => toneOf($kind).background}; overflow-wrap:anywhere;
 `;
 const VersionMeta = styled.div`grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:3px 9px; font-size:11px; color:var(--km-muted);`;
+// Походження актуального значення — не версія, яку можна відновити, а лише
+// довідка «хто й коли вписав». Тому без поля вводу й кнопок: один тихий рядок
+// із лівою рискою, щоб не змагатися з правками, які чекають рішення.
+const CurrentValueOriginRow = styled.div`
+  display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 9px; min-width:0;
+  padding:4px 0 4px 11px; border-left:2px solid var(--km-border); font-size:11px; color:var(--km-muted);
+  overflow-wrap:anywhere;
+  > b { color:var(--km-text); font-weight:500; font-size:12px; }
+`;
 const EditCard = styled.div`
   display:grid; gap:7px; padding:10px 11px; border-radius:14px; overflow-wrap:anywhere;
   border:1.5px solid ${({ $kind }) => toneOf($kind).color};
@@ -527,6 +537,20 @@ const PendingFieldEdit = ({ row, label, authorName, disabled, onSave, onDelete, 
     </EditMeta>
     {isEdited && <EditHint>{uiText('Буде збережено виправлене значення: {value}', language, { value: value.trim() || '—' })}</EditHint>}
   </EditCard>;
+};
+
+export const CurrentValueOrigin = ({ row, authorName, onOpenAuthor }) => {
+  const { language } = useAppSettings();
+  return <CurrentValueOriginRow data-testid={`history-current-${row.value}`}>
+    <span>{uiText('Актуальне', language)}:</span>
+    <b>{row.value}</b>
+    <span>·</span>
+    <span>{row.at ? formatDateTime(row.at, language) : '—'}</span>
+    <span>·</span>
+    {row.editorUserId
+      ? <AuthorLink type="button" onClick={onOpenAuthor}>{authorName}</AuthorLink>
+      : <span>{authorName}</span>}
+  </CurrentValueOriginRow>;
 };
 
 export const HistoricalFieldEdit = ({ row, label, authorName, disabled, onRestore, onDelete, onOpenAuthor }) => {
@@ -2104,17 +2128,30 @@ export const ProfileCreationWorkspace = () => {
     // additions, stacked replacements, and option history that cannot be
     // matched to exactly one current input branch.
     const pendingValues = (pendingFieldEdits[fieldName] || []).map(row => row.value);
-    const versions = showDraftHistory
-      ? dropVersionsPresentIn(fieldVersionHistory[fieldName] || [], [...currentValues, ...pendingValues])
+    // A value equal to a pending proposal is already shown by that proposal.
+    // A value still in the field is not history to restore, but its origin
+    // (who entered it, when) is shown as a plain line.
+    const journal = showDraftHistory
+      ? dropVersionsPresentIn(fieldVersionHistory[fieldName] || [], pendingValues)
       : [];
+    const versions = dropVersionsPresentIn(journal, currentValues);
+    const origins = pickVersionsPresentIn(journal, currentValues);
     const rows = [
       ...(pendingFieldEdits[fieldName] || []).map(row => ({ ...row, timelineType: 'pending' })),
       ...versions.map(row => ({ ...row, timelineType: 'history' })),
+      ...origins.map(row => ({ ...row, timelineType: 'current' })),
     ].sort((a, b) => Number(b.updatedAt || b.at || 0) - Number(a.updatedAt || a.at || 0));
     if (!rows.length) return null;
 
     return <FieldTimeline>
-      {rows.map(row => row.timelineType === 'pending'
+      {rows.map(row => row.timelineType === 'current'
+        ? <CurrentValueOrigin
+          key={`current-${row.key}`}
+          row={row}
+          authorName={describeAuthor(row.editorUserId, historyAuthors)}
+          onOpenAuthor={() => navigate(`/edit/${row.editorUserId}`)}
+        />
+        : row.timelineType === 'pending'
         ? <PendingFieldEdit
           key={`pending-${row.key}`}
           row={row}
