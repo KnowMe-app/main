@@ -223,6 +223,32 @@
       ],
       "firstSeen": "2026-12-15",
       "lastSeen": "2026-12-15"
+    },
+    "appearance-blood-combo": {
+      "title": "Вимога до групи крові залежить від зовнішності донорки",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-OONM9BftkVFlEHH27yA"
+      ],
+      "examples": [
+        "темне волосся й очі — 1+, 3+; світлі — будь-яка група"
+      ],
+      "firstSeen": "2026-12-16",
+      "lastSeen": "2026-12-16"
+    },
+    "monthly-twins": {
+      "title": "Інша щомісячна виплата при двійні",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-OONM9BftkVFlEHH27yA"
+      ],
+      "examples": [
+        "600 щомісячно, 700 щомісячно при двійні"
+      ],
+      "firstSeen": "2026-12-16",
+      "lastSeen": "2026-12-16"
     }
   }
 }
