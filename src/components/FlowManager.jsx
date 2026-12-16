@@ -1185,9 +1185,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       const group = normalizeCategoryPath(row.group);
       return group === normalized || group.startsWith(prefix);
     });
-    const totalUah = rows.reduce((sum, row) => sum + getFlowAmountNumberForTotals({
-      amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes,
-    }), 0);
+    const totalUah = rows.reduce((sum, row) => addCurrency(sum, rowAmountNumber(row)), 0);
     return { count: rows.length, totalUah };
   }
   const openCategoryDeleteConfirm = category => {
@@ -1424,7 +1422,14 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   // ── Показ ────────────────────────────────────────────────────────────
   const rateOptions = { exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes };
   const labelCurrencies = listFlowLabelCurrencies(currencyLabelMode);
-  const rowAmountNumber = row => getFlowAmountNumberForTotals({ amount: row.amount, row, ...rateOptions });
+  const isGroupRateExplicit = path => Object.prototype.hasOwnProperty.call(groupExchangeRateModes, topLevelFlowGroup(path));
+  function rowAmountNumber(row) {
+    if (isGroupRateExplicit(row.group)) {
+      const raw = resolveFlowDisplayAmount({ amount: row.amount, row, ...rateOptions });
+      if (!String(raw).trim() || !Number.isFinite(Number(raw))) return null;
+    }
+    return getFlowAmountNumberForTotals({ amount: row.amount, row, ...rateOptions });
+  }
   const formatEquivalents = values =>
     values
       .filter(({ value }) => Number.isFinite(value) && value !== 0)
@@ -1437,19 +1442,19 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     const currencies = labelCurrencies.length === 1
       ? [getFlowRowDisplayCurrency(row, labelCurrencies[0])]
       : labelCurrencies;
-    return formatEquivalents(currencies.map(currency => ({
-      currency,
-      value: calculateFlowRowCurrencyAmount({ row: { ...row, amount }, currency, ...rateOptions }),
-    })));
+    return currencies.map(currency => {
+      const value = calculateFlowRowCurrencyAmount({
+        row: { ...row, amount }, currency, ...rateOptions, strict: isGroupRateExplicit(row.group),
+      });
+      return value === null ? `— ${FLOW_CURRENCY_SIGNS[currency]}` : formatEquivalents([{ currency, value }]);
+    }).filter(Boolean).join(' · ');
   };
   const totalsEquivalentText = totals =>
     labelCurrencies.map(currency => totals?.[currency] === null
       ? `— ${FLOW_CURRENCY_SIGNS[currency]} (курс недоступний)`
       : formatEquivalents([{ currency, value: totals?.[currency] || 0 }])).filter(Boolean).join(' · ');
   const displayCategoryTotals = path => {
-    const top = topLevelFlowGroup(path);
-    return Object.prototype.hasOwnProperty.call(groupExchangeRateModes, top)
-      ? formulaSourceTotals[path] : categorySums[path];
+    return isGroupRateExplicit(path) ? formulaSourceTotals[path] : categorySums[path];
   };
   const addCurrency = (a, b) => a === null || b === null ? null : (Number(a) || 0) + (Number(b) || 0);
   const displayMoney = amount => amount === null ? '—' : formatFlowMoney(amount);
@@ -1507,7 +1512,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       : []),
     [searchActive, searchQuery, sortedFlowRows]
   );
-  const searchTotal = searchResults.reduce((sum, { row }) => sum + rowAmountNumber(row), 0);
+  const searchTotal = searchResults.reduce((sum, { row }) => addCurrency(sum, rowAmountNumber(row)), 0);
 
   const formatShortDate = (ymd, withYear = false) => {
     const [year = '', month = '', day = ''] = String(ymd || '').split('-');
@@ -1612,7 +1617,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           )}
         </RowBody>
         <RowAmount $negative={amountNumber < 0} $stacked={stackedRows}>
-          {formatFlowMoney(amountNumber)}
+          {displayMoney(amountNumber)}
           {equivalents && <small>{equivalents}</small>}
         </RowAmount>
       </EntryRow>
@@ -1700,7 +1705,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                       <React.Fragment key={month.key}>
                         <MonthHead>
                           <span>{month.label} · {month.items.length}</span>
-                          <span>{formatFlowMoney(month.total)}</span>
+                          <span>{displayMoney(month.total)}</span>
                         </MonthHead>
                         <RowList>
                           {month.items.map(item => renderRow(item))}
@@ -1812,7 +1817,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                 <span>Витрати</span>
                 <b>{displayMoney(expenseTotals.uah === null ? null : -expenseTotals.uah)} грн</b>
               </SummaryLine>
-              <SummaryTotal $divided $tone={summary.profit ? 'success' : 'danger'}>
+              <SummaryTotal $divided $tone={balanceTotals.uah === null ? undefined : summary.profit ? 'success' : 'danger'}>
                 <span>{balanceTotals.uah === null ? 'Баланс' : summary.profit ? 'Прибуток' : 'Дефіцит'}</span>
                 <b key={`balance-${summary.balance}`}>{displayMoney(balanceTotals.uah)} грн</b>
               </SummaryTotal>
@@ -2002,7 +2007,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           <Card data-testid="flow-search-results">
             <ResultsHead>
               <span>{searchResults.length ? `Знайдено: ${searchResults.length}` : 'Нічого не знайдено'}</span>
-              {searchResults.length > 0 && <span>{formatFlowMoney(searchTotal)} грн</span>}
+              {searchResults.length > 0 && <span>{displayMoney(searchTotal)} грн</span>}
             </ResultsHead>
             <RowList>
               {searchResults.slice(0, 300).map(item => renderRow(item, { inSearch: true }))}
@@ -2205,7 +2210,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             </SheetHead>
             {groupPicker.mode === 'move' && (
               <DialogText>
-                <span>{formatShortDate(groupPicker.row.date, true)} · {formatFlowMoney(rowAmountNumber(groupPicker.row))} · {groupPicker.row.description}</span>
+                <span>{formatShortDate(groupPicker.row.date, true)} · {displayMoney(rowAmountNumber(groupPicker.row))} · {groupPicker.row.description}</span>
               </DialogText>
             )}
             {groupPicker.mode === 'entry' && !isCategoryEditMode && recentShortcuts.length > 0 && (
