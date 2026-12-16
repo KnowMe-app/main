@@ -1,0 +1,79 @@
+jest.mock('components/config', () => ({ resolveFlowExchangeRatesForMode: jest.fn() }));
+const { resolveFlowExchangeRatesForMode } = require('components/config');
+const { sumFlowCategoryTotalsStrict } = require('./flowEntries');
+const { evaluateFlowFormulas } = require('./flowCompositeFormulas');
+
+describe('strict category totals for composite Flow formulas', () => {
+  const options = {
+    exchangeRateMode: 'current',
+    exchangeRates: { usd: 40, eur: 50 },
+    historicalRatesByDate: { '2026-12-01': { usd: 50, eur: 60 } },
+    groupExchangeRateModes: { Historical: 'nbu' },
+  };
+
+  beforeEach(() => resolveFlowExchangeRatesForMode.mockReturnValue(options.exchangeRates));
+
+  it('combines exact paths at their own group rates with no reconversion', () => {
+    const totalsByPath = sumFlowCategoryTotalsStrict({
+      ...options,
+      rows: [
+        { group: 'Historical/Sub', date: '2026-12-01', amount: '6000' },
+        { group: 'Current', date: '2026-12-01', amount: '2000' },
+      ],
+    });
+    const result = evaluateFlowFormulas({
+      totalsByPath,
+      formulas: [{ id: 'difference', terms: [
+        { kind: 'group', ref: 'Historical', sign: 1 },
+        { kind: 'group', ref: 'Current', sign: -1 },
+      ] }],
+    });
+    expect(result[0].totals).toEqual({ uah: 4000, usd: 70, eur: 60 });
+  });
+
+  it('does not use stale currency equivalents or zero for a missing NBU rate', () => {
+    const result = sumFlowCategoryTotalsStrict({
+      ...options,
+      rows: [
+        { group: 'Historical', date: '2026-12-01', amount: '6000' },
+        { group: 'Historical', date: '2026-12-02', amount: '1000', amountUsd: '25', amountEur: '20' },
+        { group: 'Current', date: '2026-12-02', amount: '-1000' },
+      ],
+    });
+    expect(result.Historical).toEqual({ uah: 7000, usd: null, eur: null });
+    expect(result.Current).toEqual({ uah: -1000, usd: -25, eur: -20 });
+  });
+
+  it('preserves unresolved UAH formulas as unavailable, even with other valid entries', () => {
+    const result = sumFlowCategoryTotalsStrict({
+      ...options,
+      rows: [
+        { group: 'Historical', date: '2026-12-02', amount: '=100*USD' },
+        { group: 'Historical', date: '2026-12-01', amount: '1000' },
+      ],
+    });
+    expect(result.Historical).toEqual({ uah: null, usd: null, eur: null });
+  });
+
+  it('honors row rates for the row formula, but group rates for equivalents', () => {
+    const result = sumFlowCategoryTotalsStrict({
+      ...options,
+      customUsdRate: '32',
+      rows: [
+        { group: 'Historical', date: '2026-12-01', amount: '=100*USD', customUsdRate: '30' },
+        { group: 'Current', date: '2026-12-01', amount: '=100*USD' },
+      ],
+    });
+    expect(result.Historical).toEqual({ uah: 3000, usd: 60, eur: 50 });
+    expect(result.Current).toEqual({ uah: 3200, usd: 100, eur: 64 });
+  });
+
+  it('keeps a known currency separate from an unavailable one', () => {
+    resolveFlowExchangeRatesForMode.mockReturnValue({ usd: 40, eur: null });
+    const result = sumFlowCategoryTotalsStrict({
+      ...options,
+      rows: [{ group: 'Current', amount: '800' }],
+    });
+    expect(result.Current).toEqual({ uah: 800, usd: 20, eur: null });
+  });
+});
