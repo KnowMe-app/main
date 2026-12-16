@@ -272,8 +272,10 @@ export const calculateFlowRowCurrencyAmount = ({
   historicalRatesByDate,
   customUsdRate,
   groupExchangeRateModes,
+  strict = false,
 }) => {
   const amountUah = toAmountNumber(row.amount);
+  if (strict && (!String(row.amount ?? '').trim() || !Number.isFinite(Number(row.amount)))) return null;
   const rates = getFlowRatesForRow({
     row,
     exchangeRateMode,
@@ -287,6 +289,7 @@ export const calculateFlowRowCurrencyAmount = ({
     return amountUah / rate;
   }
 
+  if (strict) return null;
   const storedAmount = toAmountNumber(currency === 'eur' ? row.amountEur : row.amountUsd);
   return storedAmount;
 };
