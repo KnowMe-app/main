@@ -216,18 +216,44 @@ export const formatGroupTitle = groupPath => {
   return subgroup ? `${group}, ${subgroup}` : group;
 };
 
+// Явний режим верхньої групи (включно з її підгрупами) замінює загальний
+// режим та загальний ручний курс. Без власного режиму поведінка незмінна.
+// Курс самого запису, якщо заданий, і далі має пріоритет для запису.
+export const resolveFlowGroupRateOptions = ({
+  groupPath,
+  groupExchangeRateModes = {},
+  exchangeRateMode,
+  customUsdRate,
+}) => {
+  const { group } = splitCategoryPath(groupPath);
+  const mode = Object.prototype.hasOwnProperty.call(groupExchangeRateModes, group)
+    ? groupExchangeRateModes[group]
+    : undefined;
+  if (FLOW_EXCHANGE_RATE_MODE_VALUES.includes(mode)) {
+    return { exchangeRateMode: mode, customUsdRate: '' };
+  }
+  return { exchangeRateMode, customUsdRate };
+};
+
 const getFlowRatesForRow = ({
   row,
   exchangeRateMode,
   exchangeRates,
-  historicalRatesByDate,
+  historicalRatesByDate = {},
   customUsdRate,
+  groupExchangeRateModes,
 }) => {
+  const effective = resolveFlowGroupRateOptions({
+    groupPath: row.group,
+    groupExchangeRateModes,
+    exchangeRateMode,
+    customUsdRate,
+  });
   const baseRates =
-    exchangeRateMode === 'nbu'
+    effective.exchangeRateMode === 'nbu'
       ? historicalRatesByDate[row.date] || null
-      : resolveFlowExchangeRatesForMode(exchangeRates, exchangeRateMode);
-  const normalizedCustomUsdRate = normalizeCustomUsdRate(row.customUsdRate) || normalizeCustomUsdRate(customUsdRate);
+      : resolveFlowExchangeRatesForMode(exchangeRates, effective.exchangeRateMode);
+  const normalizedCustomUsdRate = normalizeCustomUsdRate(row.customUsdRate) || normalizeCustomUsdRate(effective.customUsdRate);
   const normalizedCustomEurRate = normalizeCustomUsdRate(row.customEurRate);
   if (!normalizedCustomUsdRate && !normalizedCustomEurRate) return baseRates;
 
@@ -245,6 +271,7 @@ export const calculateFlowRowCurrencyAmount = ({
   exchangeRates,
   historicalRatesByDate,
   customUsdRate,
+  groupExchangeRateModes,
 }) => {
   const amountUah = toAmountNumber(row.amount);
   const rates = getFlowRatesForRow({
@@ -253,6 +280,7 @@ export const calculateFlowRowCurrencyAmount = ({
     exchangeRates,
     historicalRatesByDate,
     customUsdRate,
+    groupExchangeRateModes,
   });
   const rate = Number(rates?.[currency]);
   if (Number.isFinite(amountUah) && Number.isFinite(rate) && rate > 0) {
@@ -277,6 +305,7 @@ export const resolveFlowDisplayAmount = ({
   exchangeRates,
   historicalRatesByDate,
   customUsdRate,
+  groupExchangeRateModes,
 }) => {
   const rawAmount = normalizeFlowAmount(amount);
   if (!isFormulaFlowAmount(rawAmount)) return rawAmount;
@@ -287,6 +316,7 @@ export const resolveFlowDisplayAmount = ({
     exchangeRates,
     historicalRatesByDate,
     customUsdRate,
+    groupExchangeRateModes,
   });
 
   try {
@@ -303,13 +333,14 @@ export const getFlowAmountNumberForTotals = options => toAmountNumber(resolveFlo
 // еквівалент *цього* рядка й гривневу суму його формули, але в підсумку
 // лишав залишок: група «Мама» стояла на 0 грн і водночас на 2.48 €, бо один
 // рядок рахувався за 50.75, а решта за 50.98. Глобальний курс «1 $ = … грн»
-// стоїть за режим для всіх рядків, тож у підсумку він лишається.
+// стоїть за успадкований режим. Явний режим групи має свій підсумок.
 export const sumFlowCategoryTotals = ({
   rows = [],
   exchangeRateMode,
   exchangeRates,
   historicalRatesByDate = {},
   customUsdRate,
+  groupExchangeRateModes,
   defaultCategory = 'general',
 }) =>
   rows.reduce((acc, row) => {
@@ -317,10 +348,11 @@ export const sumFlowCategoryTotals = ({
     if (!acc[group]) {
       acc[group] = { uah: 0, usd: 0, eur: 0 };
     }
-    const rateOptions = { exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate };
-    const amountUah = getFlowAmountNumberForTotals({ amount: row.amount, row, ...rateOptions });
+    const rateOptions = { exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes };
+    const groupedRow = { ...row, group };
+    const amountUah = getFlowAmountNumberForTotals({ amount: row.amount, row: groupedRow, ...rateOptions });
     const totalsRow = {
-      ...row,
+      ...groupedRow,
       amount: formatCategorySum(amountUah),
       customUsdRate: '',
       customEurRate: '',

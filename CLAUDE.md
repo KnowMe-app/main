@@ -20,6 +20,8 @@ Navigate with `node scripts/qa-context.mjs` (24 KB per read; never treat the ind
 
 Public link metadata, /about/, search/AI discovery and illustrative artwork: contract **«Сценарій QA: публічне превʼю KnowMe»** and **«Сценарій QA: публічний опис, SEO та ШІ-пошук»**. Generic previews never contain real profile data; profile-share privacy rules still apply.
 
+Flow (`/flow`): read the detailed Flow blocks in `docs/knowme-contract.md`, including **«Сценарій QA: Flow — режим курсу окремої групи»** when working on group exchange-rate settings. The draft scenario records its implementation and live-QA status; it is not proof that the UI is available.
+
 ## Before and during work
 
 1. Check repository access and branch, read AGENTS.md, classify the task (read-only review, bug fix, visual refinement, new feature, high-risk access/data change), then read the contract sections the task map points to plus current source and tests. No product code changes for review-only requests. Before a nontrivial task inspect existing local skills; never install a third-party skill without reading it and owner approval.
