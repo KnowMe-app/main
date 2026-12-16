@@ -363,6 +363,41 @@ export const sumFlowCategoryTotals = ({
     return acc;
   }, {});
 
+// Composite calculations must distinguish unavailable FX from real zero.
+// Reuse the existing group totals and mark currencies incomplete when their
+// inputs cannot be calculated. Do not change legacy totals for other screens.
+export const sumFlowFormulaSourceTotals = ({ rows = [], ...options } = {}) => {
+  const totals = sumFlowCategoryTotals({ rows, ...options });
+  rows.forEach(row => {
+    const group = normalizeCategoryPath(row.group) || options.defaultCategory || 'general';
+    const groupedRow = { ...row, group };
+    const raw = resolveFlowDisplayAmount({ amount: row.amount, row: groupedRow, ...options });
+    const amount = String(raw).trim();
+    const target = totals[group];
+    if (!amount || !Number.isFinite(Number(amount))) {
+      target.uah = null;
+      target.usd = null;
+      target.eur = null;
+      return;
+    }
+    if (Number(amount) === 0) return;
+    const effective = resolveFlowGroupRateOptions({ groupPath: group, ...options });
+    const rates = getFlowRatesForRow({
+      ...options,
+      row: { ...groupedRow, customUsdRate: '', customEurRate: '' },
+    });
+    ['usd', 'eur'].forEach(currency => {
+      if (Number(rates?.[currency]) > 0 && Number.isFinite(Number(rates[currency]))) return;
+      const stored = currency === 'usd' ? row.amountUsd : row.amountEur;
+      // A stored current-rate equivalent is not an official historical quote.
+      if (effective.exchangeRateMode === 'nbu' || !hasStoredFlowAmount(stored)) {
+        target[currency] = null;
+      }
+    });
+  });
+  return totals;
+};
+
 const FLOW_FORMULA_TOKEN_REGEX = /[0-9.,+\-*/%()\s×xXхХ÷:−–—$]/;
 const FLOW_FORMULA_OPERATOR_END_REGEX = /[+\-*/%(×xXхХ÷:−–—]$/;
 const FLOW_AMOUNT_START_REGEX = /^(?:[+-]?\d+(?:[.,]\d+)?|=)/;
