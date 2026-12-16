@@ -74,15 +74,25 @@ export const clearFlowCalculationSettings = (storage, ownerId) => {
 const isWithin = (path, parent) => path === parent || path.startsWith(parent + '/');
 
 // Повертаємо пари індексів операндів для попередження, а не змінюємо арифметику.
-export const findFlowFormulaOverlaps = terms => {
+export const findFlowFormulaOverlaps = (terms, formulas = []) => {
+  const definitions = new Map(formulas.map(formula => [formula.id, formula]));
+  const groupSources = (term, seen = new Set()) => {
+    if (term.kind === 'group') return [term.ref];
+    if (seen.has(term.ref)) return [];
+    const definition = definitions.get(term.ref);
+    if (!definition) return [];
+    const nextSeen = new Set([...seen, term.ref]);
+    return definition.terms.flatMap(source => groupSources(source, nextSeen));
+  };
+  const sources = terms.map(term => groupSources(term));
   const overlaps = [];
   terms.forEach((left, index) => {
     terms.slice(index + 1).forEach((right, offset) => {
-      if (left.kind !== right.kind) return;
-      if (left.ref === right.ref || (left.kind === 'group'
-          && (isWithin(left.ref, right.ref) || isWithin(right.ref, left.ref)))) {
-        overlaps.push([index, index + offset + 1]);
-      }
+      const rightIndex = index + offset + 1;
+      const duplicate = left.kind === right.kind && left.ref === right.ref;
+      const intersects = sources[index].some(a =>
+        sources[rightIndex].some(b => isWithin(a, b) || isWithin(b, a)));
+      if (duplicate || intersects) overlaps.push([index, rightIndex]);
     });
   });
   return overlaps;
@@ -94,7 +104,7 @@ export const validateFlowFormulaDraft = ({ draft, formulas = [], knownGroups = [
   const definitions = [...formulas.filter(item => item.id !== normalized.id), normalized];
   const result = evaluateFlowFormulas({ formulas: definitions, knownGroups, totalsByPath })
     .find(item => item.id === normalized.id);
-  return { ...result, overlaps: findFlowFormulaOverlaps(normalized.terms), formula: normalized };
+  return { ...result, overlaps: findFlowFormulaOverlaps(normalized.terms, definitions), formula: normalized };
 };
 
 // Прямі й непрямі залежності: потрібні перед підтвердженням видалення.
