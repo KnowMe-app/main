@@ -293,9 +293,8 @@ export const calculateFlowRowCurrencyAmount = ({
 
 const makeFlowCurrencyFormulaResolver = rates => name => {
   const normalizedName = String(name || '').trim().toUpperCase();
-  if (normalizedName === 'USD') return Number(rates?.usd);
-  if (normalizedName === 'EUR') return Number(rates?.eur);
-  return undefined;
+  const rate = normalizedName === 'USD' ? Number(rates?.usd) : normalizedName === 'EUR' ? Number(rates?.eur) : NaN;
+  return Number.isFinite(rate) && rate > 0 ? rate : undefined;
 };
 
 export const resolveFlowDisplayAmount = ({
@@ -390,7 +389,7 @@ export const sumFlowFormulaSourceTotals = ({ rows = [], ...options } = {}) => {
       if (Number(rates?.[currency]) > 0 && Number.isFinite(Number(rates[currency]))) return;
       const stored = currency === 'usd' ? row.amountUsd : row.amountEur;
       // A stored current-rate equivalent is not an official historical quote.
-      if (effective.exchangeRateMode === 'nbu' || !hasStoredFlowAmount(stored)) {
+      if (effective.exchangeRateMode === 'nbu' || Object.prototype.hasOwnProperty.call(options.groupExchangeRateModes || {}, splitCategoryPath(group).group) || !hasStoredFlowAmount(stored)) {
         target[currency] = null;
       }
     });
