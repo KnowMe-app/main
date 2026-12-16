@@ -108,6 +108,8 @@ import {
 } from './FlowManager.styled';
 import Collapsible from './Collapsible';
 import { FlowConfirmDialog } from './FlowConfirmDialog';
+import { FlowCalculationSettings, FlowFormulaResult, useFlowCalculationSettings } from './FlowCalculationSettings';
+import { evaluateFlowFormulas } from 'utils/flowCompositeFormulas';
 import { ADMIN_UIDS, isAdminUid, resolveAccess } from 'utils/accessLevel';
 import { listFlowOwners } from './flowOwnersRemote';
 import {
@@ -171,6 +173,8 @@ import {
   sortRowsByGroupAndDate,
   splitCategoryPath,
   sumFlowCategoryTotals,
+  sumFlowFormulaSourceTotals,
+  resolveFlowGroupRateOptions,
   todayYmd,
 } from 'utils/flowEntries';
 
@@ -234,6 +238,9 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     customUsdRateDraft,
     setCustomUsdRateDraft,
   } = useFlowDeviceSettings(ownerId);
+  const calculationSettings = useFlowCalculationSettings(ownerId, viewerId);
+  const { groupExchangeRateModes, formulas } = calculationSettings;
+  const [calculationPanel, setCalculationPanel] = useState('');
   const { openGroup, openSection, rememberOpenGroup, toggleGroup, toggleSection } =
     useFlowOpenState(ownerId);
   const entryInputRef = useRef(null);
@@ -296,6 +303,9 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     return allGroups.filter(category => category !== sourceCategory);
   }, [allGroups, renamingCategory.source]);
 
+  const rateForGroup = groupPath => resolveFlowGroupRateOptions({
+    groupPath, exchangeRateMode, customUsdRate, groupExchangeRateModes,
+  });
   const categorySums = useMemo(
     () =>
       sumFlowCategoryTotals({
@@ -304,10 +314,19 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         exchangeRates,
         historicalRatesByDate,
         customUsdRate,
+        groupExchangeRateModes,
         defaultCategory: DEFAULT_FLOW_CATEGORY,
       }),
-    [customUsdRate, exchangeRateMode, exchangeRates, flowRows, historicalRatesByDate]
+    [customUsdRate, exchangeRateMode, exchangeRates, flowRows, historicalRatesByDate, groupExchangeRateModes]
   );
+  const formulaSourceTotals = useMemo(() => sumFlowFormulaSourceTotals({
+    rows: flowRows, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate,
+    groupExchangeRateModes, defaultCategory: DEFAULT_FLOW_CATEGORY,
+  }), [flowRows, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes]);
+  const formulaGroups = useMemo(() => [...new Set([...allGroups, ...allCategories])], [allGroups, allCategories]);
+  const formulaResults = useMemo(() => evaluateFlowFormulas({
+    formulas, totalsByPath: formulaSourceTotals, knownGroups: formulaGroups,
+  }), [formulas, formulaSourceTotals, formulaGroups]);
   const sortedFlowRows = useMemo(() => sortRowsByGroupAndDate(flowRows), [flowRows]);
   const groupedFlowRows = useMemo(
     () =>
@@ -627,6 +646,11 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       closeGroupPicker({ revert: true });
       return true;
     }
+    if (calculationPanel) {
+      setCalculationPanel('');
+      setSettingsOpen(true);
+      return true;
+    }
     if (settingsOpen) {
       setSettingsOpen(false);
       return true;
@@ -726,7 +750,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         .filter(row => {
           if (!FLOW_DATE_YMD_REGEX.test(String(row.date || ''))) return false;
           const hasStoredFx = hasStoredFlowAmount(row.amountUsd) || hasStoredFlowAmount(row.amountEur);
-          return exchangeRateMode === 'nbu' || !hasStoredFx;
+          return resolveFlowGroupRateOptions({ groupPath: row.group, exchangeRateMode, groupExchangeRateModes }).exchangeRateMode === 'nbu' || !hasStoredFx;
         })
         .map(row => row.date)
         .filter(date => !historicalRatesByDate[date])
@@ -765,7 +789,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     return () => {
       cancelled = true;
     };
-  }, [exchangeRateMode, flowRows, historicalRatesByDate]);
+  }, [exchangeRateMode, flowRows, historicalRatesByDate, groupExchangeRateModes]);
 
   useEffect(() => {
     if (!ownerId) return;
@@ -1014,12 +1038,13 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         parsedEntries.map(entry => {
           const rowCustomUsdRate = formatCustomUsdRate(entry.customUsdRate);
           const rowCustomEurRate = formatCustomUsdRate(entry.customEurRate);
+          const effective = rateForGroup(entry.groupPath);
           return saveFlowEntry({
             ownerId,
             ...entry,
             exchangeRates,
-            exchangeRateMode,
-            customUsdRate: rowCustomUsdRate || customUsdRate,
+            exchangeRateMode: effective.exchangeRateMode,
+            customUsdRate: rowCustomUsdRate || effective.customUsdRate,
             rowCustomUsdRate,
             customEurRate: rowCustomEurRate,
           });
@@ -1100,7 +1125,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         const title = subgroup ? `${group}, ${subgroup}` : group;
         const lines = sortRowsByDate(rows).map(row => {
           const displayDate = formatDisplayDate(row.date);
-          const formattedAmount = formatFlowAmountForClipboard(resolveFlowDisplayAmount({ amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate }));
+          const formattedAmount = formatFlowAmountForClipboard(resolveFlowDisplayAmount({ amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes }));
           return `${displayDate}\t${formattedAmount}\t\t${row.description || ''}`.trimEnd();
         });
         return [title, ...lines].join('\n');
@@ -1161,7 +1186,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       return group === normalized || group.startsWith(prefix);
     });
     const totalUah = rows.reduce((sum, row) => sum + getFlowAmountNumberForTotals({
-      amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate,
+      amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes,
     }), 0);
     return { count: rows.length, totalUah };
   }
@@ -1317,7 +1342,8 @@ export const FlowManager = ({ ownerId, viewerId }) => {
 
     const rowCustomUsdRate = formatCustomUsdRate(parsedLine.customUsdRate);
     const rowCustomEurRate = formatCustomUsdRate(parsedLine.customEurRate);
-    const effectiveCustomUsdRate = rowCustomUsdRate || customUsdRate;
+    const effective = rateForGroup(row.group);
+    const effectiveCustomUsdRate = rowCustomUsdRate || effective.customUsdRate;
 
     try {
       const result = await updateFlowEntry({
@@ -1337,7 +1363,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           customEurRate: rowCustomEurRate,
         },
         exchangeRates,
-        exchangeRateMode,
+        exchangeRateMode: effective.exchangeRateMode,
         customUsdRate: effectiveCustomUsdRate,
         rowCustomUsdRate,
       });
@@ -1381,8 +1407,8 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           customEurRate: row.customEurRate,
         },
         exchangeRates,
-        exchangeRateMode,
-        customUsdRate: row.customUsdRate || customUsdRate,
+        exchangeRateMode: rateForGroup(nextCategory).exchangeRateMode,
+        customUsdRate: row.customUsdRate || rateForGroup(nextCategory).customUsdRate,
         rowCustomUsdRate: row.customUsdRate,
       });
       setLocalCategories(prev => (prev.includes(nextCategory) ? prev : [...prev, nextCategory]));
@@ -1396,7 +1422,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   };
 
   // ── Показ ────────────────────────────────────────────────────────────
-  const rateOptions = { exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate };
+  const rateOptions = { exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate, groupExchangeRateModes };
   const labelCurrencies = listFlowLabelCurrencies(currencyLabelMode);
   const rowAmountNumber = row => getFlowAmountNumberForTotals({ amount: row.amount, row, ...rateOptions });
   const formatEquivalents = values =>
@@ -1417,11 +1443,21 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     })));
   };
   const totalsEquivalentText = totals =>
-    formatEquivalents(labelCurrencies.map(currency => ({ currency, value: totals?.[currency] || 0 })));
+    labelCurrencies.map(currency => totals?.[currency] === null
+      ? `— ${FLOW_CURRENCY_SIGNS[currency]} (курс недоступний)`
+      : formatEquivalents([{ currency, value: totals?.[currency] || 0 }])).filter(Boolean).join(' · ');
+  const displayCategoryTotals = path => {
+    const top = topLevelFlowGroup(path);
+    return Object.prototype.hasOwnProperty.call(groupExchangeRateModes, top)
+      ? formulaSourceTotals[path] : categorySums[path];
+  };
+  const addCurrency = (a, b) => a === null || b === null ? null : (Number(a) || 0) + (Number(b) || 0);
+  const displayMoney = amount => amount === null ? '—' : formatFlowMoney(amount);
   const sumTotals = predicate =>
     Object.entries(categorySums).reduce((acc, [path, totals]) => {
       if (!predicate(path)) return acc;
-      return { uah: acc.uah + totals.uah, usd: acc.usd + totals.usd, eur: acc.eur + totals.eur };
+      const display = displayCategoryTotals(path) || totals;
+      return { uah: addCurrency(acc.uah, display.uah), usd: addCurrency(acc.usd, display.usd), eur: addCurrency(acc.eur, display.eur) };
     }, { uah: 0, usd: 0, eur: 0 });
   const isIncomePath = path => topLevelFlowGroup(path) === incomeGroup;
 
@@ -1434,8 +1470,9 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   const expenseTotals = sumTotals(path => !isIncomePath(path));
   const filteredTotals = sumTotals(path => topLevelFlowGroup(path) === activeFilter);
   const balanceTotals = {
-    usd: incomeTotals.usd - expenseTotals.usd,
-    eur: incomeTotals.eur - expenseTotals.eur,
+    uah: incomeTotals.uah === null || expenseTotals.uah === null ? null : incomeTotals.uah - expenseTotals.uah,
+    usd: incomeTotals.usd === null || expenseTotals.usd === null ? null : incomeTotals.usd - expenseTotals.usd,
+    eur: incomeTotals.eur === null || expenseTotals.eur === null ? null : incomeTotals.eur - expenseTotals.eur,
   };
 
   const visibleGroups = Object.entries(groupedFlowRows).filter(([path]) =>
@@ -1447,10 +1484,10 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     const top = splitCategoryPath(path).group;
     const section = flowSectionsByGroup[top] || (flowSectionsByGroup[top] = { paths: [], totals: { uah: 0, usd: 0, eur: 0 } });
     section.paths.push(path);
-    const sums = categorySums[path] || {};
-    section.totals.uah += Number(sums.uah) || 0;
-    section.totals.usd += Number(sums.usd) || 0;
-    section.totals.eur += Number(sums.eur) || 0;
+    const sums = displayCategoryTotals(path) || {};
+    section.totals.uah = addCurrency(section.totals.uah, sums.uah);
+    section.totals.usd = addCurrency(section.totals.usd, sums.usd);
+    section.totals.eur = addCurrency(section.totals.eur, sums.eur);
   });
   const flowSectionList = [];
   visibleGroups.forEach(([path]) => {
@@ -1587,7 +1624,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     const { group: topGroup, subgroup } = splitCategoryPath(group);
     const inSection = Boolean(flowSectionsByGroup[topGroup]?.nested);
     const open = openGroup === group;
-    const totals = categorySums[group] || { uah: 0, usd: 0, eur: 0 };
+    const totals = displayCategoryTotals(group) || { uah: 0, usd: 0, eur: 0 };
     const equivalents = totalsEquivalentText(totals);
     return (
                 <GroupItem key={group} $open={open} $index={groupIndex} $nested={inSection}>
@@ -1605,7 +1642,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                         {inSection ? subgroup || 'Без підгрупи' : formatGroupTitle(group)}
                       </GroupName>
                       <GroupSum>
-                        {formatFlowMoney(totals.uah)} грн
+                        {displayMoney(totals.uah)} грн
                         {/* $ / € — лише в розгорнутій групі: у згорнутому
                             списку другий рядок під кожною сумою подвоював
                             висоту кожного рядка. */}
@@ -1769,15 +1806,15 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             <>
               <SummaryLine>
                 <span>Надходження</span>
-                <b>{formatFlowMoney(summary.income)} грн</b>
+                <b>{displayMoney(incomeTotals.uah)} грн</b>
               </SummaryLine>
               <SummaryLine $tone="danger">
                 <span>Витрати</span>
-                <b>{formatFlowMoney(-summary.expenses)} грн</b>
+                <b>{displayMoney(expenseTotals.uah === null ? null : -expenseTotals.uah)} грн</b>
               </SummaryLine>
               <SummaryTotal $divided $tone={summary.profit ? 'success' : 'danger'}>
-                <span>{summary.profit ? 'Прибуток' : 'Дефіцит'}</span>
-                <b key={`balance-${summary.balance}`}>{formatFlowMoney(summary.balance)} грн</b>
+                <span>{balanceTotals.uah === null ? 'Баланс' : summary.profit ? 'Прибуток' : 'Дефіцит'}</span>
+                <b key={`balance-${summary.balance}`}>{displayMoney(balanceTotals.uah)} грн</b>
               </SummaryTotal>
               {summaryNote(balanceTotals)}
             </>
@@ -1785,12 +1822,19 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             <>
               <SummaryTotal>
                 <span>{summary.mode === 'group' ? activeFilter : 'Витрати'}</span>
-                <b key={`expenses-${summary.expenses}`}>{formatFlowMoney(summary.expenses)} грн</b>
+                <b key={`expenses-${summary.expenses}`}>{displayMoney((summary.mode === 'group' ? filteredTotals : expenseTotals).uah)} грн</b>
               </SummaryTotal>
               {summaryNote(summary.mode === 'group' ? filteredTotals : expenseTotals)}
             </>
           )}
         </SummaryBlock>
+        {formulas.some(item => item.showOnMain) && (
+          <SummaryBlock aria-live="polite" data-testid="flow-formula-results">
+            {formulaResults.filter((_, index) => formulas[index].showOnMain).map(result => (
+              <FlowFormulaResult key={result.id} result={result} currencies={labelCurrencies} />
+            ))}
+          </SummaryBlock>
+        )}
 
         {/* Один рядок, що гортається вбік (19.11, на прохання власниці
             продукту): з переносом чіпи займали три рядки над полем запису. */}
@@ -1986,7 +2030,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                   >
                     <span>{section.top}</span>
                     <GroupSum>
-                      {formatFlowMoney(section.totals.uah)} грн
+                      {displayMoney(section.totals.uah)} грн
                       {sectionOpen && sectionEquivalents && <small>{sectionEquivalents}</small>}
                     </GroupSum>
                   </GroupSectionHead>
@@ -2075,6 +2119,20 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                 Курс валют
                 <small>{getFlowExchangeRateModeLabel(exchangeRateMode)}{customUsdRate ? ` · 1 $ = ${customUsdRate}` : ''}</small>
               </SheetRow>
+              {canWriteFlow && (
+                <>
+                  <SheetRow type="button" onClick={() => { setSettingsOpen(false); setCalculationPanel('rates'); }}
+                    data-testid="flow-group-rates">
+                    Курси валют для груп
+                    <small>{Object.keys(groupExchangeRateModes).length || 'Загальні'}</small>
+                  </SheetRow>
+                  <SheetRow type="button" onClick={() => { setSettingsOpen(false); setCalculationPanel('formulas'); }}
+                    data-testid="flow-formulas">
+                    Формули та розрахунки
+                    <small>{formulas.length || 'Створити'}</small>
+                  </SheetRow>
+                </>
+              )}
               <SheetRow
                 type="button"
                 onClick={() => {
@@ -2108,6 +2166,18 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             </SheetSection>
           </Sheet>
         </Backdrop>
+      )}
+
+      {calculationPanel && canWriteFlow && (
+        <FlowCalculationSettings
+          panel={calculationPanel}
+          onBack={() => { setCalculationPanel(''); setSettingsOpen(true); }}
+          onClose={() => setCalculationPanel('')}
+          topGroups={allGroups}
+          groups={formulaGroups}
+          totalsByPath={formulaSourceTotals}
+          {...calculationSettings}
+        />
       )}
 
       {groupPicker && (
