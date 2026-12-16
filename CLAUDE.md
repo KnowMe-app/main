@@ -20,7 +20,7 @@ Navigate with `node scripts/qa-context.mjs` (24 KB per read; never treat the ind
 
 Public link metadata, /about/, search/AI discovery and illustrative artwork: contract **«Сценарій QA: публічне превʼю KnowMe»** and **«Сценарій QA: публічний опис, SEO та ШІ-пошук»**. Generic previews never contain real profile data; profile-share privacy rules still apply.
 
-Flow (`/flow`): read the detailed Flow blocks in `docs/knowme-contract.md`, including **«Сценарій QA: Flow — режим курсу окремої групи»** when working on group exchange-rate settings. The draft scenario records its implementation and live-QA status; it is not proof that the UI is available.
+Flow (`/flow`): read the detailed Flow blocks in `docs/knowme-contract.md`, including **«Сценарій QA: Flow — режим курсу окремої групи»** and **«Сценарій QA: Flow — іменовані складені формули»** for exchange-rate settings and named calculations. All formula and group-rate controls belong in ⚙ settings; the main screen may show only explicitly enabled formula results. Draft scenarios record implementation and live-QA status, not proof of available UI.
 
 ## Before and during work
 
