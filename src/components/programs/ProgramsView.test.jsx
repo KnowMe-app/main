@@ -172,7 +172,7 @@ describe('програми в рядку стрічки', () => {
     const covered = { p1: { ...programs.p1, requirements: { ageFrom: 21, ageTo: 29, rh: '+', bmiMax: 28, heightFrom: 165, maxBirths: 3 }, coverage: ['travel', 'housing', 'food', 'exams'] } };
     render(<ProgramsSummary card={{ programs: covered }} rates={rates} displayCurrency="USD" language="uk" />);
     const row = screen.getByTestId('program-list-item');
-    expect(within(row).getByTestId('program-requirements')).toHaveTextContent('Вимоги: 21–29 років · ІМТ до 28 · зріст від 165 см · лише Rh+ · +1');
+    expect(within(row).getByTestId('program-requirements')).toHaveTextContent('Вимоги: 21–29 років · ІМТ до 28 · зріст від 165 см · лише Rh+ · ще 1');
     expect(row).not.toHaveTextContent('Проїзд');
     openDetails(row);
     expect(within(row).getByText('Додатково покривається')).toBeInTheDocument();

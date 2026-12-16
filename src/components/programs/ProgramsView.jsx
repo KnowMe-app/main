@@ -1544,7 +1544,10 @@ export const describeProgramFit = (result, requirements, facts, language) => {
     const list = requirements.slice(0, 4).map(textOf);
     if (!list.length) return uiText('Без особливих вимог', language);
     const more = requirements.length - list.length;
-    return `${uiText('Вимоги', language)}: ${list.join(' · ')}${more > 0 ? ` · +${more}` : ''}`;
+    // «+1» читали як «плюс одна вимога до вас» чи доплату (власниця, 16.12):
+    // словами — «ще 1», решта вимог у розгорнутій програмі.
+    const rest = more > 0 ? ` · ${uiText('ще {count}', language, { count: more })}` : '';
+    return `${uiText('Вимоги', language)}: ${list.join(' · ')}${rest}`;
   }
   const byKey = new Map(requirements.map(item => [item.key, item]));
   if (!result.matches) {
