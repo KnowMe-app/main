@@ -249,6 +249,19 @@
       ],
       "firstSeen": "2026-12-16",
       "lastSeen": "2026-12-16"
+    },
+    "appearance-required": {
+      "title": "Колір очей чи волосся як обовʼязкова вимога (не побажання)",
+      "status": "open",
+      "count": 1,
+      "cards": [
+        "-P8xsZIrU37jVpiM5Y-V"
+      ],
+      "examples": [
+        "1(+), зелені очі"
+      ],
+      "firstSeen": "2026-12-16",
+      "lastSeen": "2026-12-16"
     }
   }
 }
