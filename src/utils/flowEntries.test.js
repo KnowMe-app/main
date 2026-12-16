@@ -8,6 +8,8 @@ const {
   getFlowRowDisplayCurrency,
   parseFlowEntryLine,
   sumFlowCategoryTotals,
+  resolveFlowGroupRateOptions,
+  resolveFlowDisplayAmount,
   formatFlowEntryCount,
 } = require('./flowEntries');
 
@@ -188,6 +190,61 @@ describe('sumFlowCategoryTotals', () => {
     expect(totals.uah).toBe(1600);
     expect(totals.usd).toBeCloseTo(50, 6);
     expect(totals.eur).toBeCloseTo(32, 6);
+  });
+});
+
+describe('group exchange rate overrides', () => {
+  const { resolveFlowExchangeRatesForMode } = require('components/config');
+  const options = {
+    exchangeRateMode: 'current',
+    exchangeRates: { usd: 45, eur: 50 },
+    historicalRatesByDate: {
+      '2025-01-01': { usd: 40, eur: 44 },
+      '2026-01-01': { usd: 42, eur: 46 },
+    },
+    customUsdRate: '45',
+    groupExchangeRateModes: { Renovation: 'nbu', Other: 'buy' },
+  };
+  const historic = { group: 'Renovation/Materials', date: '2025-01-01', amount: '4000' };
+
+  beforeEach(() => {
+    resolveFlowExchangeRatesForMode.mockImplementation((rates, mode) =>
+      mode === 'buy' ? { usd: 44, eur: 49 } : rates);
+  });
+  afterEach(() => resolveFlowExchangeRatesForMode.mockReset());
+
+  it('uses a top-level override for its subgroups without changing other groups', () => {
+    const totals = sumFlowCategoryTotals({
+      ...options,
+      rows: [historic,
+        { group: 'Renovation/Materials', date: '2026-01-01', amount: '4200' },
+        { group: 'Other', date: '2025-01-01', amount: '4400' },
+        { group: 'Ordinary', date: '2025-01-01', amount: '4500' }],
+    });
+    expect(totals['Renovation/Materials'].usd).toBeCloseTo(200, 6);
+    expect(totals.Other.usd).toBeCloseTo(100, 6);
+    expect(totals.Ordinary.usd).toBeCloseTo(100, 6);
+    expect(totals['Renovation/Materials'].uah).toBe(8200);
+    expect(totals['Renovation/Materials'].eur).toBeCloseTo(4000 / 44 + 4200 / 46, 6);
+  });
+
+  it('keeps a row rate for its display and formula, not for the group total', () => {
+    const row = { ...historic, customUsdRate: '50' };
+    expect(calculateFlowRowCurrencyAmount({ ...options, row })).toBe(80);
+    expect(sumFlowCategoryTotals({ ...options, rows: [row] })['Renovation/Materials'].usd).toBe(100);
+    const formula = { ...row, amount: '=100*USD' };
+    expect(resolveFlowDisplayAmount({ ...options, row: formula, amount: formula.amount })).toBe('5000');
+    expect(sumFlowCategoryTotals({ ...options, rows: [formula] })['Renovation/Materials'].usd).toBe(125);
+    expect(resolveFlowDisplayAmount({ ...options, row: historic, amount: '=100*USD' })).toBe('4000');
+  });
+
+  it('inherits the existing global mode and manual rate for absent or invalid overrides', () => {
+    expect(resolveFlowGroupRateOptions({ ...options, groupPath: 'Ordinary' }))
+      .toEqual({ exchangeRateMode: 'current', customUsdRate: '45' });
+    expect(resolveFlowGroupRateOptions({ ...options, groupPath: 'Ordinary', groupExchangeRateModes: { Ordinary: 'invalid' } }))
+      .toEqual({ exchangeRateMode: 'current', customUsdRate: '45' });
+    expect(resolveFlowGroupRateOptions({ ...options, groupPath: 'Renovation/Materials' }))
+      .toEqual({ exchangeRateMode: 'nbu', customUsdRate: '' });
   });
 });
 
