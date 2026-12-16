@@ -35,6 +35,7 @@ export const FlowFormulaResult = ({ result }) => (
 export const FlowGroupRateSettings = ({ groups = [], settings, canEdit = false, onSaveSettings }) => {
   const [saveError, setSaveError] = useState(false);
   const selectMode = (group, mode) => {
+    if (!canEdit) return;
     const groupExchangeRateModes = { ...settings.groupExchangeRateModes };
     if (mode) Object.defineProperty(groupExchangeRateModes, group, {
       value: mode, enumerable: true, configurable: true, writable: true,
@@ -88,6 +89,14 @@ export const FlowFormulaSettings = ({
     setDeletingId('');
     setSaveError(false);
   };
+  const startNewFormula = () => {
+    const id = createFormulaId();
+    if (formulas.some(formula => formula.id === id)) {
+      setSaveError(true);
+      return;
+    }
+    edit({ id, name: '', terms: [emptyTerm()], showOnMain: false });
+  };
   const changeDraft = patch => {
     setDraft(current => ({ ...current, ...patch }));
     setOverlapAccepted(false);
@@ -140,9 +149,7 @@ export const FlowFormulaSettings = ({
         </SheetSection>
       ))}
       {canEdit && !draft && (
-        <PrimaryBtn type="button" onClick={() => edit({
-          id: createFormulaId(), name: '', terms: [emptyTerm()], showOnMain: false,
-        })}>Додати формулу</PrimaryBtn>
+        <PrimaryBtn type="button" onClick={startNewFormula}>Додати формулу</PrimaryBtn>
       )}
       {canEdit && draft && (
         <SheetSection>
