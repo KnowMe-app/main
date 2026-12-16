@@ -1533,6 +1533,15 @@ export const describeUnknownRequirements = (checks, language) => [...new Set((ch
     return language === 'de' ? text : text.charAt(0).toLocaleLowerCase() + text.slice(1);
   });
 
+// Українські форми множини: 1, 21 — «вимога»; 2–4, 22–24 — «вимоги»; решта — «вимог».
+const moreRequirementsKey = count => {
+  const last = count % 10;
+  const lastTwo = count % 100;
+  if (last === 1 && lastTwo !== 11) return 'ще {count} вимога';
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return 'ще {count} вимоги';
+  return 'ще {count} вимог';
+};
+
 /**
  * Висновок згорнутої програми одним рядком — замість ряду чипів усіх вимог.
  * Читачка з анкетою бачить «підходите» або саме те, що не так; без анкети
@@ -1544,9 +1553,9 @@ export const describeProgramFit = (result, requirements, facts, language) => {
     const list = requirements.slice(0, 4).map(textOf);
     if (!list.length) return uiText('Без особливих вимог', language);
     const more = requirements.length - list.length;
-    // «+1» читали як «плюс одна вимога до вас» чи доплату (власниця, 16.12):
-    // словами — «ще 1», решта вимог у розгорнутій програмі.
-    const rest = more > 0 ? ` · ${uiText('ще {count}', language, { count: more })}` : '';
+    // «+1», а потім і «ще 1» власниця не зрозуміла (16.12: ще одна вимога?
+    // виплата? дитина?) — тож іменник: «ще 1 вимога», решта в розгорнутій програмі.
+    const rest = more > 0 ? ` · ${uiText(moreRequirementsKey(more), language, { count: more })}` : '';
     return `${uiText('Вимоги', language)}: ${list.join(' · ')}${rest}`;
   }
   const byKey = new Map(requirements.map(item => [item.key, item]));

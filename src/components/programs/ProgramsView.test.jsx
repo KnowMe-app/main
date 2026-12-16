@@ -1,7 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { ProgramCard, ProgramsSummary, describeProgramOffer, describeProgramsUpdatedAt } from './ProgramsView';
+import { ProgramCard, ProgramsSummary, describeProgramFit, describeProgramOffer, describeProgramsUpdatedAt } from './ProgramsView';
 import { CardRoleBlock, isCounterpartyCard } from './CardRoleBlock';
 import { ProgramCandidateNote } from './ProgramCandidateFilter';
 import { buildProgramFilter } from '../../utils/programCandidateFilter';
@@ -172,7 +172,7 @@ describe('програми в рядку стрічки', () => {
     const covered = { p1: { ...programs.p1, requirements: { ageFrom: 21, ageTo: 29, rh: '+', bmiMax: 28, heightFrom: 165, maxBirths: 3 }, coverage: ['travel', 'housing', 'food', 'exams'] } };
     render(<ProgramsSummary card={{ programs: covered }} rates={rates} displayCurrency="USD" language="uk" />);
     const row = screen.getByTestId('program-list-item');
-    expect(within(row).getByTestId('program-requirements')).toHaveTextContent('Вимоги: 21–29 років · ІМТ до 28 · зріст від 165 см · лише Rh+ · ще 1');
+    expect(within(row).getByTestId('program-requirements')).toHaveTextContent('Вимоги: 21–29 років · ІМТ до 28 · зріст від 165 см · лише Rh+ · ще 1 вимога');
     expect(row).not.toHaveTextContent('Проїзд');
     openDetails(row);
     expect(within(row).getByText('Додатково покривається')).toBeInTheDocument();
@@ -844,3 +844,12 @@ describe('деталі програми: старт і «коли платять
   });
 });
 
+
+test('collapsed requirements name what is left: «ще N вимога/вимоги/вимог»', () => {
+  const requirements = count => Array.from({ length: 4 + count }, (_, index) => ({ key: `r${index}`, text: `в${index}` }));
+  expect(describeProgramFit(null, requirements(1), {}, 'uk')).toMatch(/ · ще 1 вимога$/);
+  expect(describeProgramFit(null, requirements(3), {}, 'uk')).toMatch(/ · ще 3 вимоги$/);
+  expect(describeProgramFit(null, requirements(5), {}, 'uk')).toMatch(/ · ще 5 вимог$/);
+  expect(describeProgramFit(null, requirements(11), {}, 'uk')).toMatch(/ · ще 11 вимог$/);
+  expect(describeProgramFit(null, requirements(1), {}, 'en')).toMatch(/ · 1 more requirement$/);
+});
