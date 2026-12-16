@@ -73,6 +73,14 @@ describe('Flow calculation settings on device', () => {
     }).overlaps).toEqual([[0, 1]]);
   });
 
+  it('warns when a formula operand includes a directly selected group', () => {
+    const formulas = [definition('expenses', [group('Costs')])];
+    expect(validateFlowFormulaDraft({
+      draft: definition('balance', [link('expenses'), group('Costs/A')]),
+      formulas, knownGroups: ['Costs/A'],
+    }).overlaps).toEqual([[0, 1]]);
+  });
+
   it('reports dependent formulas transitively even with a circular dependency', () => {
     const formulas = [definition('a', [link('c')]), definition('b', [link('a')]),
       definition('c', [link('b')]), definition('independent', [group('A')])];
