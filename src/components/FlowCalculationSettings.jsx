@@ -1,7 +1,7 @@
 import { nanoid } from '@reduxjs/toolkit';
 import React, { useState } from 'react';
 import { FLOW_EXCHANGE_RATE_OPTIONS, formatGroupTitle } from 'utils/flowEntries';
-import { formatFlowMoney } from 'utils/flowView';
+import { formatFlowMoney, formatFlowRateLine } from 'utils/flowView';
 import { evaluateFlowFormulas, flowTermOp, parseFlowFormulaNumber } from 'utils/flowCompositeFormulas';
 import { findFlowFormulaDependents, validateFlowFormulaDraft } from 'utils/flowCalculationSettings';
 import {
@@ -58,11 +58,15 @@ export const FlowFormulaExpression = ({ terms = [], formulas = [] }) => (
   </FormulaExpression>
 );
 
-const equivalentText = totals => {
+const EQUIVALENT_SIGNS = { usd: '$', eur: '€' };
+// Валюти — ті, що обрано для міток Flow; «без міток» лишає обидві, як було.
+const equivalentText = (totals, currencies = ['usd', 'eur']) => {
   if (!totals) return '';
-  const part = (value, sign) => (Number.isFinite(value) ? formatFlowMoney(value) + ' ' + sign : '— ' + sign);
-  if (!Number.isFinite(totals.usd) && !Number.isFinite(totals.eur)) return 'курс на сьогодні недоступний';
-  return '≈ ' + part(totals.usd, '$') + ' · ' + part(totals.eur, '€');
+  const list = currencies.length ? currencies : ['usd', 'eur'];
+  const part = currency => (Number.isFinite(totals[currency])
+    ? formatFlowMoney(totals[currency]) + ' ' + EQUIVALENT_SIGNS[currency] : '— ' + EQUIVALENT_SIGNS[currency]);
+  if (!list.some(currency => Number.isFinite(totals[currency]))) return 'курс на сьогодні недоступний';
+  return '≈ ' + list.map(part).join(' · ');
 };
 
 const RATE_SOURCES_SHORT = { formula: 'формули', group: 'груп', global: 'загальний' };
@@ -335,9 +339,12 @@ export const FlowFormulaSettings = ({
 
 // Головний екран: рядки в мові підсумку — назва, сума в гривнях і під нею
 // еквівалент за сьогоднішнім курсом. Без кнопок керування.
-export const FlowSelectedFormulaResults = ({ formulas, results }) => {
+export const FlowSelectedFormulaResults = ({ formulas, results, currencies = [] }) => {
   const selected = formulas.filter(formula => formula.showOnMain === true);
   if (!selected.length) return null;
+  // Курс, за яким пораховано еквівалент: той самий «на сьогодні», що й у ⚙.
+  const rateLine = result => (result?.error || !result?.totals
+    ? '' : formatFlowRateLine(result.rates, currencies.length ? currencies : ['usd', 'eur']));
   return (
     <MainFormulaList data-testid="flow-selected-formula-results">
       {selected.map(formula => {
@@ -349,7 +356,8 @@ export const FlowSelectedFormulaResults = ({ formulas, results }) => {
               <span>{formula.name}</span>
               <b>{result?.error ? '—' : formatFlowMoney(uah) + ' грн'}</b>
             </SummaryLine>
-            <SummaryNote>{result?.error ? resultError(result) : equivalentText(result?.totals)}</SummaryNote>
+            <SummaryNote>{result?.error ? resultError(result) : equivalentText(result?.totals, currencies)}</SummaryNote>
+            {rateLine(result) && <SummaryNote data-testid="flow-formula-rate">{rateLine(result)}</SummaryNote>}
           </MainFormulaItem>
         );
       })}

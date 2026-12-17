@@ -173,3 +173,40 @@ export const buildLegacyUndatedFlowPatch = (data, ownerId) => {
   walk(data, []);
   return { patch, count };
 };
+
+// Рядок курсу під еквівалентом (17.12.2026, на прохання власниці продукту:
+// без курсу не видно, чому $ у Flow розходиться з Excel). Валюти — ті, що
+// обрано для міток. Для формули курс один — на сьогодні; для підсумку групи
+// рядки можуть мати різні курси (НБУ за датою), тож показуємо середній:
+// гривні підсумку, поділені на його еквівалент.
+const FLOW_RATE_SIGNS = { usd: '$', eur: '€' };
+const positiveFlowRate = value => {
+  const number = Number(value);
+  return value !== null && Number.isFinite(number) && number > 0 ? number : null;
+};
+
+export const averageFlowTotalsRates = totals => {
+  const uah = Number(totals?.uah);
+  const rateOf = currency => {
+    const amount = Number(totals?.[currency]);
+    if (totals?.[currency] === null || !Number.isFinite(uah) || !Number.isFinite(amount) || amount === 0) return null;
+    return positiveFlowRate(uah / amount);
+  };
+  return { usd: rateOf('usd'), eur: rateOf('eur') };
+};
+
+export const formatFlowRateLine = (rates, currencies = [], { average = false } = {}) => {
+  const parts = currencies
+    .map(currency => {
+      const rate = positiveFlowRate(rates?.[currency]);
+      return rate ? `1\u00a0${FLOW_RATE_SIGNS[currency]}\u00a0=\u00a0${formatFlowMoney(rate)}\u00a0грн` : '';
+    })
+    .filter(Boolean);
+  if (!parts.length) return '';
+  return (average ? 'середній курс ' : 'курс ') + parts.join(' · ');
+};
+
+// Підсумок без еквівалента в одній з валют: хоч один рядок не має курсу
+// (НБУ ще не оголосив курс на майбутню дату чи джерело недоступне).
+export const flowTotalsMissingRate = (totals, currencies = []) =>
+  Boolean(totals) && Number(totals.uah) !== 0 && currencies.some(currency => totals[currency] === null);
