@@ -1,4 +1,5 @@
 // Налаштування розрахунків Flow на пристрої, окремо від платежів.
+import { FLOW_CALCULATION_KEY_PREFIX } from './flowCalculationStorageKey';
 import { FLOW_EXCHANGE_RATE_OPTIONS, normalizeCategoryPath } from './flowEntries';
 import { evaluateFlowFormulas } from './flowCompositeFormulas';
 
@@ -7,7 +8,7 @@ const MODES = new Set(FLOW_EXCHANGE_RATE_OPTIONS.map(option => option.value));
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isText = value => typeof value === 'string' && Boolean(value.trim());
 const emptySettings = () => ({ groupExchangeRateModes: {}, formulas: [] });
-const storageKey = ownerId => 'km.flowCalculationSettings.v1:' + ownerId;
+const storageKey = ownerId => FLOW_CALCULATION_KEY_PREFIX + ownerId;
 
 const normalizeFormula = formula => {
   if (!isRecord(formula) || !isText(formula.id) || formula.id !== formula.id.trim()
@@ -113,13 +114,13 @@ export const findFlowFormulaDependents = (formulas, id) => {
   let changed = true;
   while (changed) {
     changed = false;
-    formulas.forEach(formula => {
+    for (const formula of formulas) {
       if (!affected.has(formula.id) && formula.terms.some(term =>
         term.kind === 'formula' && affected.has(term.ref))) {
         affected.add(formula.id);
         changed = true;
       }
-    });
+    }
   }
   return formulas.filter(formula => formula.id !== id && affected.has(formula.id));
 };

@@ -5,7 +5,7 @@ import { FLOW_EXCHANGE_RATE_OPTIONS, formatGroupTitle } from 'utils/flowEntries'
 import { formatFlowMoney } from 'utils/flowView';
 import { evaluateFlowFormulas } from 'utils/flowCompositeFormulas';
 import { findFlowFormulaDependents, validateFlowFormulaDraft } from 'utils/flowCalculationSettings';
-import { DialogText, GhostBtn, InlineRow, PrimaryBtn, Select, SheetSection, TextInput } from './FlowManager.styled';
+import { DialogText, GhostBtn, InlineRow, PrimaryBtn, Select, SheetRow, SheetSection, TextInput } from './FlowManager.styled';
 
 const ERRORS = {
   'invalid-definition': 'Вкажіть назву та всі операнди.',
@@ -228,5 +228,42 @@ export const FlowSelectedFormulaResults = ({ formulas, results }) => {
         </span>
       ))}
     </DialogText>
+  );
+};
+
+// Монтується лише всередині шторки налаштувань. Закриття скидає чернетку.
+export const FlowCalculationSettings = ({ calculations, groups, knownGroups }) => {
+  const [panel, setPanel] = useState('');
+  const [resetError, setResetError] = useState(false);
+  const { settings, status, canEdit, saveSettings, resetSettings, totalsByPath } = calculations;
+  if (status === 'unavailable') return <DialogText role="alert">Сховище налаштувань недоступне.</DialogText>;
+  if (status === 'invalid') return (
+    <SheetSection>
+      <DialogText role="alert">Не вдалося прочитати курси груп і формули на цьому пристрої.</DialogText>
+      {canEdit && (panel === 'reset' ? (
+        <>
+          <DialogText>Видалити збережені курси груп і формули цього Flow? Платежі залишаться.</DialogText>
+          <GhostBtn type="button" onClick={() => setPanel('')}>Скасувати</GhostBtn>
+          <PrimaryBtn type="button" onClick={() => {
+            if (resetSettings()) setPanel('');
+            else setResetError(true);
+          }}>Підтвердити скидання</PrimaryBtn>
+          {resetError && <DialogText role="alert">Не вдалося скинути налаштування.</DialogText>}
+        </>
+      ) : <GhostBtn type="button" onClick={() => setPanel('reset')}>Скинути налаштування розрахунків</GhostBtn>)}
+    </SheetSection>
+  );
+  const shared = { settings, canEdit, onSaveSettings: saveSettings };
+  const toggle = name => setPanel(current => current === name ? '' : name);
+  return (
+    <>
+      <SheetRow type="button" aria-expanded={panel === 'rates'} onClick={() => toggle('rates')}>Курси груп</SheetRow>
+      {panel === 'rates' && <FlowGroupRateSettings {...shared} groups={groups} />}
+      <SheetRow type="button" aria-expanded={panel === 'formulas'} onClick={() => toggle('formulas')}>Формули</SheetRow>
+      {panel === 'formulas' && (
+        <FlowFormulaSettings {...shared} knownGroups={knownGroups} totalsByPath={totalsByPath}
+          createFormulaId={() => window.crypto.randomUUID()} />
+      )}
+    </>
   );
 };

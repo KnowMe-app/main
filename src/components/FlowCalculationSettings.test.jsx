@@ -1,5 +1,6 @@
+import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { FlowFormulaSettings, FlowGroupRateSettings, FlowSelectedFormulaResults } from './FlowCalculationSettings';
+import { FlowCalculationSettings, FlowFormulaSettings, FlowGroupRateSettings, FlowSelectedFormulaResults } from './FlowCalculationSettings';
 
 jest.mock('components/config', () => ({ resolveFlowExchangeRatesForMode: jest.fn() }));
 
@@ -71,4 +72,27 @@ describe('detached Flow calculation settings', () => {
     expect(screen.queryByRole('button', { name: 'Редагувати' })).not.toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
   });
+});
+
+it('opens only the selected calculation section and keeps inspector controls read-only', () => {
+  render(<FlowCalculationSettings groups={['Income']} calculations={{ status: 'ok', settings, canEdit: false }} />);
+  expect(screen.queryByTestId('flow-group-rate-settings')).toBeNull();
+  fireEvent.click(screen.getByText('Курси груп'));
+  expect(screen.getByLabelText('Курс групи Income')).toBeDisabled();
+  fireEvent.click(screen.getByText('Формули'));
+  expect(screen.queryByTestId('flow-group-rate-settings')).toBeNull();
+  expect(screen.getByTestId('flow-formula-settings')).toBeInTheDocument();
+  expect(screen.queryByText('Додати формулу')).toBeNull();
+});
+
+it('requires confirmation before clearing corrupt device data', () => {
+  const resetSettings = jest.fn(() => false);
+  render(<FlowCalculationSettings calculations={{ status: 'invalid', canEdit: true, resetSettings }} />);
+  fireEvent.click(screen.getByText('Скинути налаштування розрахунків'));
+  fireEvent.click(screen.getByText('Скасувати'));
+  expect(resetSettings).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Скинути налаштування розрахунків'));
+  fireEvent.click(screen.getByText('Підтвердити скидання'));
+  expect(resetSettings).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Не вдалося скинути налаштування.')).toBeInTheDocument();
 });

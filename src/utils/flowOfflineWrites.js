@@ -1,3 +1,5 @@
+import { FLOW_CALCULATION_KEY_PREFIX } from './flowCalculationStorageKey';
+
 /**
  * Flow без звʼязку: оптимістичний запис і памʼять пристрою.
  *
@@ -132,7 +134,8 @@ export const clearFlowCache = ownerId => {
     // Без власника — вихід з акаунта: разом із памʼяттю Flow іде й історія
     // відміни (`utils/flowHistory`), у ній ті самі суми й описи.
     Object.keys(localStorage)
-      .filter(key => key.startsWith(CACHE_KEY_PREFIX) || key.startsWith(FLOW_HISTORY_KEY_PREFIX))
+      .filter(key => key.startsWith(CACHE_KEY_PREFIX) || key.startsWith(FLOW_HISTORY_KEY_PREFIX)
+        || key.startsWith(FLOW_CALCULATION_KEY_PREFIX))
       .forEach(key => localStorage.removeItem(key));
   } catch {
     // нічого
