@@ -222,4 +222,16 @@ describe('FlowManager', () => {
     await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
     expect(localStorage.getItem(`flow-display-currency:${OWNER}`)).toBe('eur');
   });
+
+  it('shows the exact dollars of a dollar entry even when its hryvnia rate is unknown', async () => {
+    const data = { 'Аванс': { '2026-12-21': { e9: '=40000*USD_Додаткова сума' } } };
+    mockConfig.fetchFlowData.mockResolvedValue(JSON.parse(JSON.stringify(data)));
+    writeFlowCache(OWNER, JSON.parse(JSON.stringify(data)));
+    renderFlow();
+    await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
+    const toggle = screen.getAllByTestId('flow-group-toggle').find(item => item.textContent.includes('Аванс'));
+    if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+    const row = await screen.findByText('Додаткова сума');
+    expect(row.closest('[data-testid="flow-row"]').textContent).toMatch(/40\s000 \$/);
+  });
 });

@@ -453,7 +453,8 @@ export const sumFlowCategoryTotalsStrict = ({
 
 const FLOW_FORMULA_TOKEN_REGEX = /[0-9.,+\-*/%()\s×xXхХ÷:−–—$]/;
 const FLOW_FORMULA_OPERATOR_END_REGEX = /[+\-*/%(×xXхХ÷:−–—]$/;
-const FLOW_AMOUNT_START_REGEX = /^(?:[+-]?\d+(?:[.,]\d+)?|=)/;
+// «$40000» і «€500» — теж початок суми (запис в оригінальній валюті).
+const FLOW_AMOUNT_START_REGEX = /^(?:[+-]?\d+(?:[.,]\d+)?|=|[+-]?[$€]\s*\d)/;
 const normalizeFlowCurrencyFormulaAmount = amount =>
   String(amount || '').startsWith('=') ? String(amount || '').replace(/\$/g, 'USD') : amount;
 

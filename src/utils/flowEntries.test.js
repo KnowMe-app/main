@@ -287,6 +287,9 @@ describe('original-currency rows and subgroup rates (17.12.2026)', () => {
     });
     expect(parseFlowEntryLine('$40000 аванс', '2026-01-01')).toMatchObject({ amount: '=40000*USD', description: 'аванс' });
     expect(parseFlowEntryLine('500,5 € штори', '2026-01-01')).toMatchObject({ amount: '=500.5*EUR', description: 'штори' });
+    expect(parseFlowEntryLine('17.12.2026 $40000 аванс', '2026-01-01'))
+      .toMatchObject({ date: '2026-12-17', amount: '=40000*USD', description: 'аванс' });
+    expect(parseFlowEntryLine('17.12.2026 €500 штори', '2026-01-01')).toMatchObject({ amount: '=500*EUR' });
     expect(parseFlowEntryLine('300 дол', '2026-01-01')).toMatchObject({ amount: '=300*USD', description: '' });
     expect(parseFlowEntryLine('1200 доставка', '2026-01-01')).toMatchObject({ amount: '1200', description: 'доставка' });
     expect(parseFlowEntryLine('1200 оренда курс 41', '2026-01-01')).toMatchObject({ amount: '1200', customUsdRate: '41' });

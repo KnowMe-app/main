@@ -170,6 +170,7 @@ import {
   parseFlowEntriesByDatesAndGroups,
   parseFlowEntryLine,
   formatFlowAmountForInput,
+  parseFlowOriginalCurrencyAmount,
   resolveFlowDisplayAmount,
   resolveFlowFallbackDate,
   sanitizeEntryKeyChunk,
@@ -1432,9 +1433,13 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       .map(({ value, currency }) => `${formatFlowMoney(value)} ${FLOW_CURRENCY_SIGNS[currency]}`)
       .join(' · ');
   const rowEquivalentText = row => {
-    if (!labelCurrencies.length) return '';
+    const original = parseFlowOriginalCurrencyAmount(row.amount);
     const amount = resolveFlowDisplayAmount({ amount: row.amount, row, ...rateOptions });
-    if (!hasStoredFlowAmount(amount)) return '';
+    // Немає курсу на дату: гривні невідомі, але сума у валюті запису точна — її й показуємо.
+    if (!hasStoredFlowAmount(amount)) {
+      return original ? formatEquivalents([{ currency: original.currency, value: original.value }]) : '';
+    }
+    if (!labelCurrencies.length) return '';
     // Одна валюта: курс, вписаний у рядок («курс 50.75 €»), важить більше.
     const currencies = labelCurrencies.length === 1
       ? [getFlowRowDisplayCurrency(row, labelCurrencies[0])]
