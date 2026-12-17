@@ -281,7 +281,17 @@ const decideTarget = (hits, kinds) => {
   if (strongCards.length === 1) {
     return { action: 'overlay', cardId: strongCards[0], duplicates: drafts, by: 'exact' };
   }
-  if (strongCards.length > 1) return { action: 'new', reason: `кілька карток за id/@username: ${strongCards.length}` };
+  // Дубль (кілька карток за точним ключем): нової чернетки не створюємо.
+  // Є чернетка інспектора за точним ключем — дописуємо її; немає — оверлей на
+  // першу з карток дубля, решта названа в дії «перевірити».
+  if (strongCards.length > 1) {
+    if (strongDrafts.length) {
+      return { action: 'draft-extend', draftId: strongDrafts[0], by: 'exact', duplicateCards: strongCards };
+    }
+    return {
+      action: 'overlay', cardId: strongCards[0], duplicates: drafts, by: 'exact', duplicateCards: strongCards.slice(1),
+    };
+  }
   if (strongDrafts.length === 1) {
     return {
       action: 'draft-extend', draftId: strongDrafts[0], by: 'exact',
@@ -431,9 +441,17 @@ const runMatch = async ({ out }) => {
       decision.duplicates.forEach(id => used.add(id));
       action = decision.duplicates.length ? `overlay; дубль-чернетка ${decision.duplicates.join(',')}` : 'overlay';
       if (decision.by === 'name') action += ' (лише за іменем — перевірити)';
+      if (decision.duplicateCards?.length) {
+        decision.duplicateCards.forEach(id => used.add(id));
+        action += `; дубль-картки ${decision.duplicateCards.join(',')} — перевірити`;
+      }
     } else if (decision.action === 'draft-extend') {
       action = `draft-extend ${decision.draftId}`;
       if (decision.nameCandidates) action += ` (за іменем ще картка ${decision.nameCandidates.join(',')} — не ціль, перевірити)`;
+      if (decision.duplicateCards) {
+        decision.duplicateCards.forEach(id => used.add(id));
+        action += ` (дубль-картки ${decision.duplicateCards.join(',')} — не ціль, перевірити)`;
+      }
       seed[`id${sender.id}`] = { cardId: decision.draftId };
     } else {
       action = `new draft (${decision.reason})`;
