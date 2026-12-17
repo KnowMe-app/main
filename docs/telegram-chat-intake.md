@@ -405,6 +405,10 @@ repository (personal data).
   (`service.getDraft({operation:'create', cardId, createdBy})`). Exact keys
   (`idN`, @username) win over the name: a name with more than
   `NAME_DESCRIBE_LIMIT` (3) hits is not resolved, only counted (`name×N`).
+  Duplicate (several cards by an exact key: id/@username/phone) → never a new
+  draft: an inspector draft by an exact key → `draft-extend` of that draft;
+  no such draft → overlay on the first duplicate card; the other cards are
+  named in the action «дубль-картки … — перевірити» and are not written.
   One card by an exact key → overlay; otherwise one inspector draft by an
   exact key → `draft-extend` (a card that matched only by name is shown as
   «не ціль, перевірити» and is not written); otherwise exactly one card by

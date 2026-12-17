@@ -140,7 +140,11 @@ test('decideTarget: картка за id, чернетка поруч — дуб
   assert.deepEqual(decideTarget(hits, { AA1: 'card', '-D1': 'draft' }),
     { action: 'overlay', cardId: 'AA1', duplicates: ['-D1'], by: 'exact' });
   assert.equal(decideTarget([{ kind: 'name', ids: ['AA2'] }, { kind: 'id', ids: [] }], { AA2: 'card' }).by, 'name');
-  assert.equal(decideTarget([{ kind: 'id', ids: ['AA1', 'AA2'] }], { AA1: 'card', AA2: 'card' }).action, 'new');
+  assert.deepEqual(decideTarget([{ kind: 'id', ids: ['AA1', 'AA2'] }], { AA1: 'card', AA2: 'card' }),
+    { action: 'overlay', cardId: 'AA1', duplicates: [], by: 'exact', duplicateCards: ['AA2'] });
+  assert.deepEqual(decideTarget([{ kind: 'username', ids: ['AA1', 'AA2'] }, { kind: 'id', ids: ['-D1'] }],
+    { AA1: 'card', AA2: 'card', '-D1': 'draft' }),
+  { action: 'draft-extend', draftId: '-D1', by: 'exact', duplicateCards: ['AA1', 'AA2'] });
   assert.ok(NAME_DESCRIBE_LIMIT >= 1);
 });
 
