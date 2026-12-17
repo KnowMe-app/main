@@ -83,6 +83,60 @@ describe('FlowManager', () => {
     window.confirm.mockRestore();
   });
 
+  it('persists rates and opt-in formulas in settings, with no payment writes', async () => {
+    const { unmount } = renderFlow();
+    await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
+    expect(screen.queryByText('Формули')).toBeNull();
+    fireEvent.click(screen.getByTestId('flow-settings'));
+    const sheet = within(screen.getByTestId('flow-settings-sheet'));
+    fireEvent.click(sheet.getByText('Курси груп'));
+    fireEvent.change(sheet.getByLabelText('Курс групи Дім'), { target: { value: 'nbu' } });
+    fireEvent.click(sheet.getByText('Формули'));
+    fireEvent.click(sheet.getByText('Додати формулу'));
+    fireEvent.change(sheet.getByLabelText('Назва формули'), { target: { value: 'Разом' } });
+    fireEvent.change(sheet.getByLabelText('Джерело 1'), { target: { value: 'Дім' } });
+    fireEvent.click(sheet.getByLabelText('Показувати на головному екрані'));
+    fireEvent.click(sheet.getByText('Зберегти'));
+    fireEvent.click(sheet.getByText('Готово'));
+    expect(screen.getByTestId('flow-selected-formula-results').textContent).toMatch(/Разом: 19\s410 грн/);
+    unmount();
+    renderFlow();
+    await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('flow-selected-formula-results').textContent).toContain('Разом');
+    expect(screen.queryByText('Курси груп')).toBeNull();
+    fireEvent.click(screen.getByTestId('flow-settings'));
+    fireEvent.click(screen.getByText('Курси груп'));
+    expect(screen.getByLabelText('Курс групи Дім').value).toBe('nbu');
+    expect(mockConfig.saveFlowEntry).not.toHaveBeenCalled();
+    expect(mockConfig.updateFlowEntry).not.toHaveBeenCalled();
+  });
+
+  it('restores group modes on undo and redo of a rename', async () => {
+    const key = 'km.flowCalculationSettings.v1:' + OWNER;
+    const modes = () => JSON.parse(localStorage.getItem(key)).settings.groupExchangeRateModes;
+    localStorage.setItem(key, JSON.stringify({ version: 1, settings: {
+      groupExchangeRateModes: { Продукти: 'sell' }, formulas: [],
+    } }));
+    const root = 'multiData/flow/' + OWNER + '/';
+    mockConfig.renameFlowCategory.mockResolvedValue({
+      patch: { [root + 'Продукти']: null, [root + 'Їжа']: DATA.Продукти }, delivered: Promise.resolve(),
+    });
+    mockConfig.applyFlowRawPatch.mockImplementation((id, patch) => ({ patch, delivered: Promise.resolve() }));
+    renderFlow();
+    await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
+    openPicker();
+    fireEvent.click(within(picker()).getByText('Керувати'));
+    fireEvent.click(within(picker()).getByLabelText('Перейменувати групу Продукти'));
+    const input = within(picker()).getByDisplayValue('Продукти');
+    fireEvent.change(input, { target: { value: 'Їжа' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(modes()).toEqual({ Їжа: 'sell' }));
+    fireEvent.click(screen.getByTestId('flow-undo'));
+    expect(modes()).toEqual({ Продукти: 'sell' });
+    fireEvent.click(screen.getByTestId('flow-redo'));
+    expect(modes()).toEqual({ Їжа: 'sell' });
+  });
+
   it('asks about merging groups in its own dialog with the count, not window.confirm', async () => {
     renderFlow();
     await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
@@ -125,6 +179,9 @@ describe('FlowManager', () => {
   });
 
   it('does not save the typed entry into the old group when the group chip is tapped', async () => {
+    localStorage.setItem('km.flowCalculationSettings.v1:' + OWNER, JSON.stringify({ version: 1, settings: {
+      groupExchangeRateModes: { Продукти: 'sell', Дім: 'nbu' }, formulas: [],
+    } }));
     localStorage.setItem(`flow-last-category:${OWNER}`, 'Дім/Оренда');
     renderFlow();
     await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
@@ -142,7 +199,7 @@ describe('FlowManager', () => {
     // «Продукти» без підгруп: вибір завершено, шторка закривається й запис іде вже туди.
     fireEvent.click(within(picker()).getByText('Продукти'));
     await waitFor(() => expect(mockConfig.saveFlowEntry).toHaveBeenCalledTimes(1));
-    expect(mockConfig.saveFlowEntry.mock.calls[0][0]).toMatchObject({ groupPath: 'Продукти', amount: '450' });
+    expect(mockConfig.saveFlowEntry.mock.calls[0][0]).toMatchObject({ groupPath: 'Продукти', amount: '450', exchangeRateMode: 'sell' });
   });
 
   it('lets a group whose entries all sit in subgroups be chosen and kept', async () => {

@@ -44,7 +44,7 @@ const MINUS = '−';
 // «60 962,22» — розряди нерозривним пробілом, кома, два знаки, коли є копійки.
 export const formatFlowMoney = (value, { signed = false } = {}) => {
   const number = Number(value);
-  if (!Number.isFinite(number)) return '0';
+  if (value === null || !Number.isFinite(number)) return '—';
   const rounded = Math.round(number * 100) / 100;
   const negative = rounded < 0;
   const abs = Math.abs(rounded);
@@ -87,7 +87,7 @@ export const groupFlowRowsByMonth = (rows = [], amountOf = () => 0) => {
     if (!months.has(key)) months.set(key, { key, label: formatFlowMonthLabel(key), items: [], total: 0 });
     const month = months.get(key);
     month.items.push(item);
-    month.total += Number(amountOf(row)) || 0;
+    month.total += Number(amountOf(row));
   });
   return [...months.values()];
 };
@@ -119,7 +119,7 @@ export const summarizeFlow = ({ totalsByPath = {}, incomeGroup = '', filter = ''
   let expenses = 0;
   let selected = 0;
   Object.entries(totalsByPath).forEach(([path, value]) => {
-    const amount = Number(value) || 0;
+    const amount = value === null ? NaN : Number(value);
     const top = topLevelFlowGroup(path);
     if (top === incomeGroup) income += amount;
     else expenses += amount;

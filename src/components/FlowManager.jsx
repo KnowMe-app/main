@@ -109,6 +109,9 @@ import {
 import Collapsible from './Collapsible';
 import { FlowConfirmDialog } from './FlowConfirmDialog';
 import { ADMIN_UIDS, isAdminUid, resolveAccess } from 'utils/accessLevel';
+import { planFlowGroupChange } from 'utils/flowCalculationSettings';
+import { useFlowCalculations } from 'hooks/useFlowCalculations';
+import { FlowCalculationSettings, FlowSelectedFormulaResults } from './FlowCalculationSettings';
 import { listFlowOwners } from './flowOwnersRemote';
 import {
   deleteFlowEntry,
@@ -155,7 +158,6 @@ import {
   formatDisplayDate,
   formatFlowAmountForClipboard,
   formatGroupTitle,
-  getFlowAmountNumberForTotals,
   getFlowExchangeRateModeLabel,
   getFlowRowDisplayCurrency,
   getValidFlowExchangeRateMode,
@@ -170,7 +172,7 @@ import {
   sortRowsByDate,
   sortRowsByGroupAndDate,
   splitCategoryPath,
-  sumFlowCategoryTotals,
+  resolveFlowGroupRateOptions,
   todayYmd,
 } from 'utils/flowEntries';
 
@@ -296,18 +298,26 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     return allGroups.filter(category => category !== sourceCategory);
   }, [allGroups, renamingCategory.source]);
 
-  const categorySums = useMemo(
-    () =>
-      sumFlowCategoryTotals({
-        rows: flowRows,
-        exchangeRateMode,
-        exchangeRates,
-        historicalRatesByDate,
-        customUsdRate,
-        defaultCategory: DEFAULT_FLOW_CATEGORY,
-      }),
-    [customUsdRate, exchangeRateMode, exchangeRates, flowRows, historicalRatesByDate]
-  );
+  const canWriteFlow = Boolean(ownerId) && (!viewerId || viewerId === ownerId || ADMIN_UIDS.includes(viewerId));
+  const calculations = useFlowCalculations({
+    ownerId, viewerId, canWriteFlow, rows: flowRows, knownGroups: allCategories,
+    defaultCategory: DEFAULT_FLOW_CATEGORY, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate,
+  });
+  const { totalsByPath: categorySums, rateOptions, writeRates } = calculations;
+  const { groupExchangeRateModes } = calculations.settings;
+  const changePlan = options => calculations.canEdit ? planFlowGroupChange(calculations.settings, options) : null;
+  const applyCalculationChange = (plan, undo = false) => {
+    if (!plan) return;
+    const source = undo ? plan.after : plan.before;
+    const target = undo ? plan.before : plan.after;
+    if (JSON.stringify(calculations.settings) !== JSON.stringify(source)) {
+      toast.error('Налаштування змінено пізніше. Перевірте курси й формули у ⚙.');
+    } else if (!calculations.saveSettings(target)) {
+      toast.error('Не вдалося оновити курси й формули на пристрої.');
+    }
+  };
+  const calculationChangeRef = useRef(null);
+  calculationChangeRef.current = applyCalculationChange;
   const sortedFlowRows = useMemo(() => sortRowsByGroupAndDate(flowRows), [flowRows]);
   const groupedFlowRows = useMemo(
     () =>
@@ -463,6 +473,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     // надходжень, фільтр): без них відмінене «Оренда» → «Rent» повертало
     // записи, а позначка надходжень лишалась на новій, уже порожній назві —
     // і надходження рахувались витратами.
+    calculationChangeRef.current(entry.calculations, direction === 'undo');
     if (entry.rename) restoreRenameSettingsRef.current?.(entry.rename, direction);
     trackFlowDelivery(result.delivered, direction === 'undo' ? 'Не вдалося відмінити' : 'Не вдалося повторити');
     toast.success(`${direction === 'undo' ? 'Відмінено' : 'Повторено'}: ${entry.label || 'зміна'}`, {
@@ -665,7 +676,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   // приписки. Лише тому, хто може писати в цей Flow (власник чи повний адмін;
   // інспектор читає), і лише після відповіді бази: памʼять пристрою могла
   // нести рядок, якого в базі вже немає, і перенесення його воскресило б.
-  const canWriteFlow = Boolean(ownerId) && (!viewerId || viewerId === ownerId || ADMIN_UIDS.includes(viewerId));
+
   stepFlowHistoryRef.current = canWriteFlow ? stepFlowHistory : null;
   const legacyUndatedMovedRef = useRef(false);
   useEffect(() => {
@@ -726,7 +737,9 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         .filter(row => {
           if (!FLOW_DATE_YMD_REGEX.test(String(row.date || ''))) return false;
           const hasStoredFx = hasStoredFlowAmount(row.amountUsd) || hasStoredFlowAmount(row.amountEur);
-          return exchangeRateMode === 'nbu' || !hasStoredFx;
+          return resolveFlowGroupRateOptions({
+            groupPath: row.group, exchangeRateMode, groupExchangeRateModes,
+          }).exchangeRateMode === 'nbu' || !hasStoredFx;
         })
         .map(row => row.date)
         .filter(date => !historicalRatesByDate[date])
@@ -765,7 +778,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     return () => {
       cancelled = true;
     };
-  }, [exchangeRateMode, flowRows, historicalRatesByDate]);
+  }, [exchangeRateMode, flowRows, historicalRatesByDate, groupExchangeRateModes]);
 
   useEffect(() => {
     if (!ownerId) return;
@@ -861,6 +874,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   const handleDeleteCategory = async category => {
     const normalized = normalizeCategoryPath(category);
     if (!ownerId || !normalized) return;
+    const plan = changePlan({ from: normalized });
     const categoryPrefix = `${normalized}/`;
 
     try {
@@ -871,9 +885,10 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       ) {
         applyFlowWrite(
           await deleteFlowCategory({ ownerId, groupPath: normalized }),
-          'Групу не видалено'
+          'Групу не видалено', { calculations: plan }
         );
       }
+      applyCalculationChange(plan);
       setLocalCategories(prev =>
         prev.filter(item => item !== normalized && !item.startsWith(categoryPrefix))
       );
@@ -931,6 +946,11 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       return;
     }
     const targetExists = allGroups.includes(normalizedTarget);
+    const plan = changePlan({ from: normalizedSource, to: normalizedTarget, merge: targetExists });
+    if (plan?.conflict) {
+      toast.error('Групи перетинаються у формулі. Змініть формулу у ⚙ перед злиттям.');
+      return;
+    }
 
     try {
       if (
@@ -947,6 +967,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         if (renamed?.reload) await reload();
         else {
           applyFlowWrite(renamed, 'Групу не перейменовано', {
+            calculations: plan,
             rename: {
               from: normalizedSource,
               to: normalizedTarget,
@@ -957,6 +978,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         }
       }
 
+      applyCalculationChange(plan);
       setLocalCategories(prev => {
         const renamed = prev.map(item => {
           if (item === normalizedSource) return normalizedTarget;
@@ -1018,8 +1040,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             ownerId,
             ...entry,
             exchangeRates,
-            exchangeRateMode,
-            customUsdRate: rowCustomUsdRate || customUsdRate,
+            ...writeRates(entry.groupPath || normalizedCategory, rowCustomUsdRate),
             rowCustomUsdRate,
             customEurRate: rowCustomEurRate,
           });
@@ -1100,7 +1121,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
         const title = subgroup ? `${group}, ${subgroup}` : group;
         const lines = sortRowsByDate(rows).map(row => {
           const displayDate = formatDisplayDate(row.date);
-          const formattedAmount = formatFlowAmountForClipboard(resolveFlowDisplayAmount({ amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate }));
+          const formattedAmount = formatFlowAmountForClipboard(resolveFlowDisplayAmount({ amount: row.amount, row, ...rateOptions }));
           return `${displayDate}\t${formattedAmount}\t\t${row.description || ''}`.trimEnd();
         });
         return [title, ...lines].join('\n');
@@ -1119,10 +1140,12 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   const handleClear = async () => {
     if (!ownerId) return;
     try {
+      const plan = changePlan({ clear: true });
       applyFlowWrite(
         await clearFlowData(ownerId, { groups: Object.keys(flowDataRef.current || {}) }),
-        'Flow не очищено'
+        'Flow не очищено', { calculations: plan }
       );
+      applyCalculationChange(plan);
       toast.success(`Flow очищено${offlineSuffix()}`);
     } catch (error) {
       console.error('Unable to clear flow', error);
@@ -1160,9 +1183,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       const group = normalizeCategoryPath(row.group);
       return group === normalized || group.startsWith(prefix);
     });
-    const totalUah = rows.reduce((sum, row) => sum + getFlowAmountNumberForTotals({
-      amount: row.amount, row, exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate,
-    }), 0);
+    const totalUah = rows.reduce((sum, row) => sum + rowAmountNumber(row), 0);
     return { count: rows.length, totalUah };
   }
   const openCategoryDeleteConfirm = category => {
@@ -1317,7 +1338,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
 
     const rowCustomUsdRate = formatCustomUsdRate(parsedLine.customUsdRate);
     const rowCustomEurRate = formatCustomUsdRate(parsedLine.customEurRate);
-    const effectiveCustomUsdRate = rowCustomUsdRate || customUsdRate;
+
 
     try {
       const result = await updateFlowEntry({
@@ -1337,8 +1358,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           customEurRate: rowCustomEurRate,
         },
         exchangeRates,
-        exchangeRateMode,
-        customUsdRate: effectiveCustomUsdRate,
+        ...writeRates(row.group || DEFAULT_FLOW_CATEGORY, rowCustomUsdRate),
         rowCustomUsdRate,
       });
       applyFlowWrite(result, 'Запис не оновлено');
@@ -1381,8 +1401,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           customEurRate: row.customEurRate,
         },
         exchangeRates,
-        exchangeRateMode,
-        customUsdRate: row.customUsdRate || customUsdRate,
+        ...writeRates(nextCategory, row.customUsdRate),
         rowCustomUsdRate: row.customUsdRate,
       });
       setLocalCategories(prev => (prev.includes(nextCategory) ? prev : [...prev, nextCategory]));
@@ -1396,9 +1415,12 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   };
 
   // ── Показ ────────────────────────────────────────────────────────────
-  const rateOptions = { exchangeRateMode, exchangeRates, historicalRatesByDate, customUsdRate };
+
   const labelCurrencies = listFlowLabelCurrencies(currencyLabelMode);
-  const rowAmountNumber = row => getFlowAmountNumberForTotals({ amount: row.amount, row, ...rateOptions });
+  const rowAmountNumber = row => {
+    const value = resolveFlowDisplayAmount({ amount: row.amount, row, ...rateOptions });
+    return hasStoredFlowAmount(value) ? Number(value) : NaN;
+  };
   const formatEquivalents = values =>
     values
       .filter(({ value }) => Number.isFinite(value) && value !== 0)
@@ -1407,6 +1429,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   const rowEquivalentText = row => {
     if (!labelCurrencies.length) return '';
     const amount = resolveFlowDisplayAmount({ amount: row.amount, row, ...rateOptions });
+    if (!hasStoredFlowAmount(amount)) return '';
     // Одна валюта: курс, вписаний у рядок («курс 50.75 €»), важить більше.
     const currencies = labelCurrencies.length === 1
       ? [getFlowRowDisplayCurrency(row, labelCurrencies[0])]
@@ -1417,11 +1440,14 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     })));
   };
   const totalsEquivalentText = totals =>
-    formatEquivalents(labelCurrencies.map(currency => ({ currency, value: totals?.[currency] || 0 })));
+    formatEquivalents(labelCurrencies.map(currency => ({ currency, value: totals?.[currency] })));
+  const addTotals = (left, right) => Object.fromEntries(['uah', 'usd', 'eur'].map(currency => [
+    currency, left[currency] === null || right[currency] === null ? null : left[currency] + right[currency],
+  ]));
   const sumTotals = predicate =>
     Object.entries(categorySums).reduce((acc, [path, totals]) => {
       if (!predicate(path)) return acc;
-      return { uah: acc.uah + totals.uah, usd: acc.usd + totals.usd, eur: acc.eur + totals.eur };
+      return addTotals(acc, totals);
     }, { uah: 0, usd: 0, eur: 0 });
   const isIncomePath = path => topLevelFlowGroup(path) === incomeGroup;
 
@@ -1434,8 +1460,8 @@ export const FlowManager = ({ ownerId, viewerId }) => {
   const expenseTotals = sumTotals(path => !isIncomePath(path));
   const filteredTotals = sumTotals(path => topLevelFlowGroup(path) === activeFilter);
   const balanceTotals = {
-    usd: incomeTotals.usd - expenseTotals.usd,
-    eur: incomeTotals.eur - expenseTotals.eur,
+    usd: incomeTotals.usd === null || expenseTotals.usd === null ? null : incomeTotals.usd - expenseTotals.usd,
+    eur: incomeTotals.eur === null || expenseTotals.eur === null ? null : incomeTotals.eur - expenseTotals.eur,
   };
 
   const visibleGroups = Object.entries(groupedFlowRows).filter(([path]) =>
@@ -1447,10 +1473,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     const top = splitCategoryPath(path).group;
     const section = flowSectionsByGroup[top] || (flowSectionsByGroup[top] = { paths: [], totals: { uah: 0, usd: 0, eur: 0 } });
     section.paths.push(path);
-    const sums = categorySums[path] || {};
-    section.totals.uah += Number(sums.uah) || 0;
-    section.totals.usd += Number(sums.usd) || 0;
-    section.totals.eur += Number(sums.eur) || 0;
+    section.totals = addTotals(section.totals, categorySums[path]);
   });
   const flowSectionList = [];
   visibleGroups.forEach(([path]) => {
@@ -1776,7 +1799,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                 <b>{formatFlowMoney(-summary.expenses)} грн</b>
               </SummaryLine>
               <SummaryTotal $divided $tone={summary.profit ? 'success' : 'danger'}>
-                <span>{summary.profit ? 'Прибуток' : 'Дефіцит'}</span>
+                <span>{Number.isFinite(summary.balance) ? (summary.profit ? 'Прибуток' : 'Дефіцит') : 'Баланс'}</span>
                 <b key={`balance-${summary.balance}`}>{formatFlowMoney(summary.balance)} грн</b>
               </SummaryTotal>
               {summaryNote(balanceTotals)}
@@ -1791,6 +1814,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             </>
           )}
         </SummaryBlock>
+        <FlowSelectedFormulaResults formulas={calculations.settings.formulas} results={calculations.results} />
 
         {/* Один рядок, що гортається вбік (19.11, на прохання власниці
             продукту): з переносом чіпи займали три рядки над полем запису. */}
@@ -2075,6 +2099,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                 Курс валют
                 <small>{getFlowExchangeRateModeLabel(exchangeRateMode)}{customUsdRate ? ` · 1 $ = ${customUsdRate}` : ''}</small>
               </SheetRow>
+              <FlowCalculationSettings calculations={calculations} groups={allGroups} knownGroups={allCategories} />
               <SheetRow
                 type="button"
                 onClick={() => {

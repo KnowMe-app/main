@@ -64,6 +64,17 @@ describe('flowHistory', () => {
     expect(readFlowHistory('u1', now + FLOW_HISTORY_MAX_AGE_MS).undo).toEqual([]);
   });
 
+  it('зберігає налаштування при оновленні кешу і стирає для всіх власників при виході', () => {
+    const keys = ['u1', 'u2'].map(id => 'km.flowCalculationSettings.v1:' + id);
+    keys.forEach(key => localStorage.setItem(key, 'private'));
+    localStorage.setItem('other', 'keep');
+    clearFlowCache('u1');
+    keys.forEach(key => expect(localStorage.getItem(key)).toBe('private'));
+    clearFlowCache();
+    keys.forEach(key => expect(localStorage.getItem(key)).toBeNull());
+    expect(localStorage.getItem('other')).toBe('keep');
+  });
+
   it('вихід з акаунта стирає історію разом із памʼяттю Flow', () => {
     writeFlowHistory('u1', { undo: [{ at: Date.now(), patch: { a: 1 }, inverse: { a: null } }], redo: [] });
     clearFlowCache();

@@ -287,6 +287,11 @@ export const calculateFlowRowCurrencyAmount = ({
     return amountUah / rate;
   }
 
+  // Збережений еквівалент міг належати іншому режиму.
+  const group = splitCategoryPath(row.group).group;
+  if (exchangeRateMode === 'nbu' || (Object.prototype.hasOwnProperty.call(groupExchangeRateModes || {}, group)
+    && FLOW_EXCHANGE_RATE_MODE_VALUES.includes(groupExchangeRateModes[group]))) return null;
+
   const storedAmount = toAmountNumber(currency === 'eur' ? row.amountEur : row.amountUsd);
   return storedAmount;
 };
@@ -362,6 +367,59 @@ export const sumFlowCategoryTotals = ({
     acc[group].eur += calculateFlowRowCurrencyAmount({ row: totalsRow, currency: 'eur', ...rateOptions });
     return acc;
   }, {});
+
+// Спільні підсумки екрана й формул. Відсутній курс чи нерозв’язана формула дають null,
+// а не збережений за іншим курсом еквівалент або помилковий нуль.
+export const sumFlowCategoryTotalsStrict = ({
+  rows = [],
+  defaultCategory = 'general',
+  ...rateOptions
+} = {}) => {
+  const totalsByPath = new Map();
+  const currencies = ['uah', 'usd', 'eur'];
+  const positiveRate = value => {
+    const rate = Number(value);
+    return Number.isFinite(rate) && rate > 0 ? rate : null;
+  };
+
+  rows.forEach(row => {
+    const group = normalizeCategoryPath(row.group) || defaultCategory;
+    const groupedRow = { ...row, group };
+    const rowRates = getFlowRatesForRow({ ...rateOptions, row: groupedRow });
+    const totalRates = getFlowRatesForRow({
+      ...rateOptions,
+      row: { ...groupedRow, customUsdRate: '', customEurRate: '' },
+    });
+    let amount = normalizeFlowAmount(String(row.amount ?? ''));
+    if (isFormulaFlowAmount(amount)) {
+      try {
+        amount = resolveFlowAmountInput(amount, name => {
+          const currency = name.toLowerCase();
+          return ['usd', 'eur'].includes(currency)
+            ? positiveRate(rowRates?.[currency]) ?? undefined
+            : undefined;
+        });
+      } catch {
+        amount = '';
+      }
+    }
+    const uah = hasStoredFlowAmount(amount) ? Number(amount) : null;
+    const roundedUah = uah === null ? null : Number(formatCategorySum(uah));
+    const converted = currency => {
+      const rate = positiveRate(totalRates?.[currency]);
+      return roundedUah === null || rate === null ? null : roundedUah / rate;
+    };
+    const values = { uah, usd: converted('usd'), eur: converted('eur') };
+    if (!totalsByPath.has(group)) totalsByPath.set(group, { uah: 0, usd: 0, eur: 0 });
+    const totals = totalsByPath.get(group);
+    currencies.forEach(currency => {
+      const next = totals[currency] + values[currency];
+      totals[currency] = totals[currency] === null || values[currency] === null || !Number.isFinite(next)
+        ? null : next;
+    });
+  });
+  return Object.fromEntries(totalsByPath);
+};
 
 const FLOW_FORMULA_TOKEN_REGEX = /[0-9.,+\-*/%()\s×xXхХ÷:−–—$]/;
 const FLOW_FORMULA_OPERATOR_END_REGEX = /[+\-*/%(×xXхХ÷:−–—]$/;
