@@ -2,7 +2,9 @@ import { useMemo } from 'react';
 import { useFlowCalculationSettings } from './useFlowCalculationSettings';
 import { resolveFlowGroupRateOptions, sumFlowCategoryTotalsStrict, todayYmd } from 'utils/flowEntries';
 import { evaluateFlowFormulas } from 'utils/flowCompositeFormulas';
-import { convertFlowFormulaResult, resolveFlowFormulaRates } from 'utils/flowCalculationSettings';
+import {
+  FLOW_FORMULA_ROWS_RATE_MODE, convertFlowFormulaResult, convertFlowFormulaResultByRows, resolveFlowFormulaRates,
+} from 'utils/flowCalculationSettings';
 import { resolveFlowExchangeRatesForMode } from 'components/config';
 import { isReadOnlyAdminUid } from 'utils/accessLevel';
 
@@ -16,6 +18,12 @@ export const buildFlowFormulaResults = ({
     ? historicalRatesByDate[today] || null
     : resolveFlowExchangeRatesForMode(exchangeRates, mode));
   return evaluateFlowFormulas({ formulas, knownGroups, totalsByPath }).map((result, index) => {
+    if (formulas[index]?.rateMode === FLOW_FORMULA_ROWS_RATE_MODE) {
+      if (result.error) return { ...result, rates: null, totals: null };
+      return { ...result, ...convertFlowFormulaResultByRows({
+        result, formula: formulas[index], formulas, knownGroups, totalsByPath,
+      }) };
+    }
     const rates = resolveFlowFormulaRates({
       formula: formulas[index], formulas, groupExchangeRateModes, exchangeRateMode, customUsdRate, ratesForMode,
     });

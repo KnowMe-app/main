@@ -3,7 +3,9 @@ import React, { useState } from 'react';
 import { FLOW_EXCHANGE_RATE_OPTIONS, formatGroupTitle } from 'utils/flowEntries';
 import { formatFlowMoney, formatFlowRateLine } from 'utils/flowView';
 import { evaluateFlowFormulas, flowTermOp, parseFlowFormulaNumber } from 'utils/flowCompositeFormulas';
-import { findFlowFormulaDependents, validateFlowFormulaDraft } from 'utils/flowCalculationSettings';
+import {
+  FLOW_FORMULA_ROWS_RATE_LABEL, FLOW_FORMULA_ROWS_RATE_MODE, findFlowFormulaDependents, validateFlowFormulaDraft,
+} from 'utils/flowCalculationSettings';
 import {
   DialogText, FormulaBadge, FormulaCard, FormulaExpression, FormulaHead, FormulaNumberRow, FormulaPercentBtn,
   FormulaRateNote, FormulaResultBox, FormulaStep, FormulaStepHead, FormulaToggle, FormulaValue, GhostBtn, InlineRow,
@@ -28,7 +30,8 @@ const OP_TITLES = { '+': 'Додати', '-': 'Відняти', '*': 'Помно
 const FIRST_OPS = ['+', '-'];
 const ALL_OPS = ['+', '-', '*', '/'];
 
-const rateModeLabel = mode => FLOW_EXCHANGE_RATE_OPTIONS.find(option => option.value === mode)?.label || mode;
+const rateModeLabel = mode => (mode === FLOW_FORMULA_ROWS_RATE_MODE ? FLOW_FORMULA_ROWS_RATE_LABEL.toLowerCase()
+  : FLOW_EXCHANGE_RATE_OPTIONS.find(option => option.value === mode)?.label || mode);
 
 const formatNumberTerm = term => {
   const number = parseFlowFormulaNumber(term.value);
@@ -60,18 +63,26 @@ export const FlowFormulaExpression = ({ terms = [], formulas = [] }) => (
 
 const EQUIVALENT_SIGNS = { usd: '$', eur: '€' };
 // Валюти — ті, що обрано для міток Flow; «без міток» лишає обидві, як було.
-const equivalentText = (totals, currencies = ['usd', 'eur']) => {
+const equivalentText = (totals, currencies = ['usd', 'eur'], rates = null) => {
   if (!totals) return '';
   const list = currencies.length ? currencies : ['usd', 'eur'];
   const part = currency => (Number.isFinite(totals[currency])
     ? formatFlowMoney(totals[currency]) + ' ' + EQUIVALENT_SIGNS[currency] : '— ' + EQUIVALENT_SIGNS[currency]);
-  if (!list.some(currency => Number.isFinite(totals[currency]))) return 'курс на сьогодні недоступний';
+  if (!list.some(currency => Number.isFinite(totals[currency]))) {
+    if (rates?.mode !== FLOW_FORMULA_ROWS_RATE_MODE) return 'курс на сьогодні недоступний';
+    return rates.linear ? 'немає курсу для одного з рядків' : '$ і € за курсом рядків для цієї формули не рахуються';
+  }
   return '≈ ' + list.map(part).join(' · ');
 };
 
 const RATE_SOURCES_SHORT = { formula: 'формули', group: 'груп', global: 'загальний' };
 const rateText = rates => {
   if (!rates) return '';
+  if (rates.mode === FLOW_FORMULA_ROWS_RATE_MODE) {
+    if (!rates.linear) return 'За курсом рядків рахуються лише + і − груп і формул (× і ÷ — на число).';
+    const fmt = value => (value ? formatFlowMoney(value) : '—');
+    return 'Середній курс рядків · $\u00a0' + fmt(rates.usd) + ' · €\u00a0' + fmt(rates.eur);
+  }
   const fmt = value => (value ? formatFlowMoney(value) : '—');
   const mode = rates.manualUsd ? 'ручний $' : rateModeLabel(rates.mode);
   return 'Курс сьогодні: ' + mode + ' (' + RATE_SOURCES_SHORT[rates.source] + ') · $\u00a0' + fmt(rates.usd)
@@ -88,7 +99,7 @@ export const FlowFormulaResult = ({ result, large = false, showRate = false }) =
     <>
       <FormulaValue $large={large} $negative={uah < 0}>
         <b>{formatFlowMoney(uah)} грн</b>
-        <span>{equivalentText(result.totals)}</span>
+        <span>{equivalentText(result.totals, undefined, result.rates)}</span>
       </FormulaValue>
       {showRate && result.rates && <FormulaRateNote>{rateText(result.rates)}</FormulaRateNote>}
     </>
@@ -270,9 +281,10 @@ export const FlowFormulaSettings = ({
             })} />
         ))}
         <GhostBtn type="button" onClick={() => changeDraft({ terms: [...draft.terms, emptyTerm()] })}>+ Додати крок</GhostBtn>
-        <span>Курс для $ і € (на сьогодні)</span>
+        <span>Курс для $ і €</span>
         <Select aria-label="Курс формули" value={draft.rateMode || ''} onChange={event => changeDraft({ rateMode: event.target.value })}>
-          <option value="">Автоматично: курс груп або загальний</option>
+          <option value="">Автоматично: курс груп або загальний (на сьогодні)</option>
+          <option value={FLOW_FORMULA_ROWS_RATE_MODE}>{FLOW_FORMULA_ROWS_RATE_LABEL} (як в Excel)</option>
           {FLOW_EXCHANGE_RATE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </Select>
         <FormulaToggle>
@@ -344,7 +356,9 @@ export const FlowSelectedFormulaResults = ({ formulas, results, currencies = [] 
   if (!selected.length) return null;
   // Курс, за яким пораховано еквівалент: той самий «на сьогодні», що й у ⚙.
   const rateLine = result => (result?.error || !result?.totals
-    ? '' : formatFlowRateLine(result.rates, currencies.length ? currencies : ['usd', 'eur']));
+    ? '' : formatFlowRateLine(result.rates, currencies.length ? currencies : ['usd', 'eur'], {
+      average: result.rates?.average === true,
+    }));
   return (
     <MainFormulaList data-testid="flow-selected-formula-results">
       {selected.map(formula => {
@@ -356,7 +370,7 @@ export const FlowSelectedFormulaResults = ({ formulas, results, currencies = [] 
               <span>{formula.name}</span>
               <b>{result?.error ? '—' : formatFlowMoney(uah) + ' грн'}</b>
             </SummaryLine>
-            <SummaryNote>{result?.error ? resultError(result) : equivalentText(result?.totals, currencies)}</SummaryNote>
+            <SummaryNote>{result?.error ? resultError(result) : equivalentText(result?.totals, currencies, result?.rates)}</SummaryNote>
             {rateLine(result) && <SummaryNote data-testid="flow-formula-rate">{rateLine(result)}</SummaryNote>}
           </MainFormulaItem>
         );

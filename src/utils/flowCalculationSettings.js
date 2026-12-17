@@ -7,6 +7,14 @@ import {
 
 const VERSION = 1;
 const MODES = new Set(FLOW_EXCHANGE_RATE_OPTIONS.map(option => option.value));
+// Курс лише для формули: $ і € — та сама арифметика над доларовими й
+// євровими підсумками груп (кожен рядок за курсом своєї групи й дати), як
+// у таблиці, де кожен рядок ділять на курс свого дня (17.12.2026, на
+// прохання власниці продукту: ПТ у $ має сходитися з Excel, а не з
+// сьогоднішнім курсом).
+export const FLOW_FORMULA_ROWS_RATE_MODE = 'rows';
+export const FLOW_FORMULA_ROWS_RATE_LABEL = 'За курсом кожного рядка';
+const FORMULA_MODES = new Set([...MODES, FLOW_FORMULA_ROWS_RATE_MODE]);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isText = value => typeof value === 'string' && Boolean(value.trim());
 const emptySettings = () => ({ groupExchangeRateModes: {}, formulas: [] });
@@ -25,7 +33,7 @@ const normalizeFormula = formula => {
   if (!isRecord(formula) || !isText(formula.id) || formula.id !== formula.id.trim()
       || !isText(formula.name) || !Array.isArray(formula.terms) || !formula.terms.length) return null;
   if (formula.terms.some((term, index) => !isRecord(term) || !isValidFlowFormulaTerm(term, index))) return null;
-  if (formula.rateMode !== undefined && formula.rateMode !== '' && !MODES.has(formula.rateMode)) return null;
+  if (formula.rateMode !== undefined && formula.rateMode !== '' && !FORMULA_MODES.has(formula.rateMode)) return null;
   return {
     id: formula.id,
     name: formula.name.trim(),
@@ -154,6 +162,51 @@ export const resolveFlowFormulaRates = ({
   const positive = value => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
   const manualUsd = source === 'global' ? positive(String(customUsdRate || '').replace(',', '.')) : null;
   return { mode, source, usd: manualUsd || positive(rates.usd), eur: positive(rates.eur), manualUsd: Boolean(manualUsd) };
+};
+
+// «За курсом кожного рядка» має сенс, лише коли формула лінійна в сумах груп:
+// у кожному доданку рівно одна група чи формула, і вона не стоїть у знаменнику.
+// Окреме число («+ 1000») — гривні без дати, тож його $ невідомий; «+ 10%»
+// після інших кроків — частка, її можна.
+export const isFlowFormulaLinearInGroups = (formula, formulas = [], seen = new Set()) => {
+  if (!formula || seen.has(formula.id)) return false;
+  const nextSeen = new Set([...seen, formula.id]);
+  const definitions = new Map(formulas.map(item => [item.id, item]));
+  return splitFlowFormulaChunks(formula.terms || []).every((chunk, chunkIndex) => {
+    const items = chunk.items;
+    if (chunkIndex > 0 && items.length === 1 && items[0].term.kind === 'number' && items[0].term.percent) return true;
+    const sources = items.filter(item => item.term.kind !== 'number');
+    if (sources.length !== 1 || sources[0].op === '/') return false;
+    const { term } = sources[0];
+    return term.kind === 'group' || isFlowFormulaLinearInGroups(definitions.get(term.ref), formulas, nextSeen);
+  });
+};
+
+const currencyTotalsByPath = (totalsByPath, currency) => Object.fromEntries(
+  Object.entries(totalsByPath).map(([path, totals]) => [path, { uah: totals?.[currency] ?? null }])
+);
+
+// Результат у $ і € з доларових/єврових підсумків груп. Курс — середній:
+// гривні результату, поділені на його еквівалент.
+export const convertFlowFormulaResultByRows = ({ result, formula, formulas = [], knownGroups = [], totalsByPath = {} }) => {
+  const uah = Number.isFinite(result?.uah) ? result.uah : null;
+  const linear = isFlowFormulaLinearInGroups(formula, formulas);
+  const evaluate = currency => {
+    if (uah === null || !linear) return null;
+    const value = evaluateFlowFormulas({
+      formulas, knownGroups, totalsByPath: currencyTotalsByPath(totalsByPath, currency),
+    }).find(item => item.id === formula.id);
+    return Number.isFinite(value?.uah) ? value.uah : null;
+  };
+  const totals = { uah, usd: evaluate('usd'), eur: evaluate('eur') };
+  const rateOf = currency => (uah && totals[currency] && uah / totals[currency] > 0 ? uah / totals[currency] : null);
+  return {
+    totals,
+    rates: {
+      mode: FLOW_FORMULA_ROWS_RATE_MODE, source: 'formula', average: true, linear,
+      usd: rateOf('usd'), eur: rateOf('eur'), manualUsd: false,
+    },
+  };
 };
 
 export const convertFlowFormulaResult = (result, rates) => {
