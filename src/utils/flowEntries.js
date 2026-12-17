@@ -186,6 +186,9 @@ const DEFAULT_FLOW_DISPLAY_CURRENCY = 'usd';
 const getValidFlowDisplayCurrency = value =>
   FLOW_DISPLAY_CURRENCIES.includes(value) ? value : DEFAULT_FLOW_DISPLAY_CURRENCY;
 export const getFlowRowDisplayCurrency = (row, defaultCurrency = DEFAULT_FLOW_DISPLAY_CURRENCY) => {
+  // eslint-disable-next-line no-use-before-define
+  const original = parseFlowOriginalCurrencyAmount(row?.amount);
+  if (original) return original.currency;
   if (normalizeCustomUsdRate(row?.customEurRate)) return 'eur';
   if (normalizeCustomUsdRate(row?.customUsdRate)) return 'usd';
   return getValidFlowDisplayCurrency(defaultCurrency);
@@ -219,17 +222,24 @@ export const formatGroupTitle = groupPath => {
 // Явний режим верхньої групи (включно з її підгрупами) замінює загальний
 // режим та загальний ручний курс. Без власного режиму поведінка незмінна.
 // Курс самого запису, якщо заданий, і далі має пріоритет для запису.
+// Явний режим курсу шляху: підгрупа («Надходження/PTTotal») — свій, якщо
+// заданий, інакше режим верхньої групи; нічого — undefined (загальний).
+export const resolveFlowGroupRateMode = (groupPath, groupExchangeRateModes = {}) => {
+  const modes = groupExchangeRateModes || {};
+  const own = key => (Object.prototype.hasOwnProperty.call(modes, key)
+    && FLOW_EXCHANGE_RATE_MODE_VALUES.includes(modes[key]) ? modes[key] : undefined);
+  const path = normalizeCategoryPath(groupPath);
+  return (path.includes('/') ? own(path) : undefined) ?? own(splitCategoryPath(path).group);
+};
+
 export const resolveFlowGroupRateOptions = ({
   groupPath,
   groupExchangeRateModes = {},
   exchangeRateMode,
   customUsdRate,
 }) => {
-  const { group } = splitCategoryPath(groupPath);
-  const mode = Object.prototype.hasOwnProperty.call(groupExchangeRateModes, group)
-    ? groupExchangeRateModes[group]
-    : undefined;
-  if (FLOW_EXCHANGE_RATE_MODE_VALUES.includes(mode)) {
+  const mode = resolveFlowGroupRateMode(groupPath, groupExchangeRateModes);
+  if (mode) {
     return { exchangeRateMode: mode, customUsdRate: '' };
   }
   return { exchangeRateMode, customUsdRate };
@@ -264,6 +274,23 @@ const getFlowRatesForRow = ({
   };
 };
 
+// Запис в оригінальній валюті: «40000 USD» зберігається як «=40000*USD».
+// Гривні — лише для показу (сума × курс рядка за його групою й датою), а
+// підсумок у цій валюті бере саме 40 000, без конвертації туди й назад
+// (17.12.2026, на прохання власниці продукту).
+const FLOW_ORIGINAL_CURRENCY_REGEX = /^=\s*([+-]?\d+(?:[.,]\d+)?)\s*\*\s*(USD|EUR)\s*$/i;
+export const parseFlowOriginalCurrencyAmount = amount => {
+  const match = String(amount ?? '').trim().match(FLOW_ORIGINAL_CURRENCY_REGEX);
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  return Number.isFinite(value) ? { currency: match[2].toLowerCase(), value } : null;
+};
+// Поле правки показує запис так, як його вводять: «40000 USD».
+export const formatFlowAmountForInput = amount => {
+  const original = parseFlowOriginalCurrencyAmount(amount);
+  return original ? `${original.value} ${original.currency.toUpperCase()}` : String(amount ?? '');
+};
+
 export const calculateFlowRowCurrencyAmount = ({
   row,
   currency = 'usd',
@@ -273,6 +300,8 @@ export const calculateFlowRowCurrencyAmount = ({
   customUsdRate,
   groupExchangeRateModes,
 }) => {
+  const original = parseFlowOriginalCurrencyAmount(row.originalAmount ?? row.amount);
+  if (original && original.currency === currency) return original.value;
   const amountUah = toAmountNumber(row.amount);
   const rates = getFlowRatesForRow({
     row,
@@ -288,9 +317,7 @@ export const calculateFlowRowCurrencyAmount = ({
   }
 
   // Збережений еквівалент міг належати іншому режиму.
-  const group = splitCategoryPath(row.group).group;
-  if (exchangeRateMode === 'nbu' || (Object.prototype.hasOwnProperty.call(groupExchangeRateModes || {}, group)
-    && FLOW_EXCHANGE_RATE_MODE_VALUES.includes(groupExchangeRateModes[group]))) return null;
+  if (exchangeRateMode === 'nbu' || resolveFlowGroupRateMode(row.group, groupExchangeRateModes)) return null;
 
   const storedAmount = toAmountNumber(currency === 'eur' ? row.amountEur : row.amountUsd);
   return storedAmount;
@@ -359,6 +386,7 @@ export const sumFlowCategoryTotals = ({
     const totalsRow = {
       ...groupedRow,
       amount: formatCategorySum(amountUah),
+      originalAmount: row.amount,
       customUsdRate: '',
       customEurRate: '',
     };
@@ -410,6 +438,8 @@ export const sumFlowCategoryTotalsStrict = ({
       return roundedUah === null || rate === null ? null : roundedUah / rate;
     };
     const values = { uah, usd: converted('usd'), eur: converted('eur') };
+    const original = parseFlowOriginalCurrencyAmount(row.amount);
+    if (original) values[original.currency] = original.value;
     if (!totalsByPath.has(group)) totalsByPath.set(group, { uah: 0, usd: 0, eur: 0 });
     const totals = totalsByPath.get(group);
     currencies.forEach(currency => {
@@ -472,6 +502,29 @@ const splitFlowAmountAndDescription = value => {
   };
 };
 
+// «40000 USD оренда», «40000$», «$40000», «500 €», «500 євро», «300 дол»:
+// сума в оригінальній валюті. Позначка валюти — одразу біля числа.
+const FLOW_INPUT_CURRENCY = '(\\$|usd|дол(?:ар(?:ів|и|а)?|\\.)?|€|eur|євро|евро)';
+const FLOW_INPUT_NUMBER = '([+-]?\\d+(?:[.,]\\d+)?)';
+const FLOW_SUFFIX_CURRENCY_REGEX = new RegExp(`^${FLOW_INPUT_NUMBER}\\s*${FLOW_INPUT_CURRENCY}(?=\\s|$)\\s*(.*)$`, 'iu');
+const FLOW_PREFIX_CURRENCY_REGEX = new RegExp(`^([+-]?)(\\$|€)\\s*(\\d+(?:[.,]\\d+)?)(?=\\s|$)\\s*(.*)$`, 'u');
+const flowInputCurrencyCode = token => (/^(?:€|eur|євро|евро)$/iu.test(token) ? 'EUR' : 'USD');
+const splitFlowOriginalCurrencyAmount = value => {
+  const raw = String(value || '').trim();
+  const suffix = raw.match(FLOW_SUFFIX_CURRENCY_REGEX);
+  if (suffix) {
+    return { amountRaw: `=${suffix[1].replace(',', '.')}*${flowInputCurrencyCode(suffix[2])}`, description: suffix[3] || '' };
+  }
+  const prefix = raw.match(FLOW_PREFIX_CURRENCY_REGEX);
+  if (prefix) {
+    return {
+      amountRaw: `=${prefix[1] === '-' ? '-' : ''}${prefix[3].replace(',', '.')}*${flowInputCurrencyCode(prefix[2])}`,
+      description: prefix[4] || '',
+    };
+  }
+  return null;
+};
+
 export const parseFlowEntryLine = (line, fallbackDate = '') => {
   const trimmedLine = String(line || '').trim();
   if (!trimmedLine) return null;
@@ -487,7 +540,7 @@ export const parseFlowEntryLine = (line, fallbackDate = '') => {
   const lineMatch = trimmedLine.match(/^(?:(\d{1,2}\.\d{1,2}(?:\.\d{4})?)\s+)?(.+)$/);
   if (!lineMatch) return null;
 
-  const amountParts = splitFlowAmountAndDescription(lineMatch[2]);
+  const amountParts = splitFlowOriginalCurrencyAmount(lineMatch[2]) || splitFlowAmountAndDescription(lineMatch[2]);
   if (!amountParts) return null;
 
   const fallbackYear = Number(String(fallbackDate).split('-')[0]) || new Date().getFullYear();

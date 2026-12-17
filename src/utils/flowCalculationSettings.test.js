@@ -13,6 +13,7 @@ const {
   convertFlowFormulaResult,
   convertFlowFormulaResultByRows,
   isFlowFormulaLinearInGroups,
+  listFlowFormulaGroups,
 } = require('./flowCalculationSettings');
 
 const makeStorage = () => {
@@ -28,17 +29,17 @@ const link = ref => ({ kind: 'formula', ref, op: '+' });
 const definition = (id, terms, showOnMain = false) => ({ id, name: id, terms, showOnMain, rateMode: '' });
 
 describe('Flow calculation settings on device', () => {
-  it('persists only valid top-level modes and explicitly enabled visibility per owner', () => {
+  it('persists only valid group and subgroup modes and explicitly enabled visibility per owner', () => {
     const storage = makeStorage();
     const settings = {
-      groupExchangeRateModes: { A: 'nbu', B: 'sell', C: 'unknown', 'A/Sub': 'buy' },
+      groupExchangeRateModes: { A: 'nbu', B: 'sell', C: 'unknown', 'A/Sub': 'buy', 'A/Sub/Deep': 'buy' },
       formulas: [definition('one', [group('A')], true), { ...definition('two', [link('one')]), showOnMain: 'true' }],
     };
     expect(writeFlowCalculationSettings(storage, 'owner-a', settings)).toBe(true);
     expect(readFlowCalculationSettings(storage, 'owner-a')).toEqual({
       status: 'ok',
       settings: {
-        groupExchangeRateModes: { A: 'nbu', B: 'sell' },
+        groupExchangeRateModes: { A: 'nbu', B: 'sell', 'A/Sub': 'buy' },
         formulas: [settings.formulas[0], definition('two', [link('one')])],
       },
     });
@@ -196,5 +197,23 @@ describe('formula equivalents at today\'s rate', () => {
     expect(isFlowFormulaLinearInGroups(definition('C', [group('Costs'), { ...group('Paid'), op: '/' }]), [])).toBe(false);
     const inner = definition('Inner', [group('Costs'), group('Paid', -1)]);
     expect(isFlowFormulaLinearInGroups(definition('Outer', [link('Inner'), group('Paid')]), [inner])).toBe(true);
+  });
+
+  it('moving a group into the income group as a subgroup carries its rate and formula references', () => {
+    const before = {
+      groupExchangeRateModes: { PTTotal: 'nbu', PerfectTown: 'nbu', 'Old/Sub': 'buy' },
+      formulas: [{ ...definition('ПТ', [group('PerfectTown'), group('PTTotal', -1)]), rateMode: 'rows' }],
+    };
+    const { after } = planFlowGroupChange(before, { from: 'PTTotal', to: 'Надходження/PTTotal' });
+    expect(after.groupExchangeRateModes).toEqual({ PerfectTown: 'nbu', 'Old/Sub': 'buy', 'Надходження/PTTotal': 'nbu' });
+    expect(after.formulas[0].terms[1]).toMatchObject({ ref: 'Надходження/PTTotal', op: '-' });
+    const renamed = planFlowGroupChange(before, { from: 'Old', to: 'New' }).after;
+    expect(renamed.groupExchangeRateModes).toEqual({ PTTotal: 'nbu', PerfectTown: 'nbu', 'New/Sub': 'buy' });
+    const removed = planFlowGroupChange(before, { from: 'Old' }).after;
+    expect(removed.groupExchangeRateModes).toEqual({ PTTotal: 'nbu', PerfectTown: 'nbu' });
+    expect(listFlowFormulaGroups(after.formulas[0], after.formulas)).toEqual(['PerfectTown', 'Надходження/PTTotal']);
+    expect(resolveFlowFormulaRates({
+      formula: after.formulas[0], formulas: after.formulas, groupExchangeRateModes: after.groupExchangeRateModes,
+    })).toMatchObject({ mode: 'nbu', source: 'group' });
   });
 });

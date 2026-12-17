@@ -106,38 +106,59 @@ export const FlowFormulaResult = ({ result, large = false, showRate = false }) =
   );
 };
 
-export const FlowGroupRateSettings = ({ groups = [], settings, canEdit = false, onSaveSettings }) => {
+// Курс групи й, за потреби, окремо підгрупи («Надходження › PTTotal»):
+// підгрупа без свого вибору бере курс своєї групи.
+export const FlowGroupRateSettings = ({
+  groups = [], subgroupsByGroup = {}, settings, canEdit = false, onSaveSettings,
+}) => {
   const [saveError, setSaveError] = useState(false);
-  const selectMode = (group, mode) => {
+  const selectMode = (path, mode) => {
     if (!canEdit) return;
     const groupExchangeRateModes = { ...settings.groupExchangeRateModes };
-    if (mode) Object.defineProperty(groupExchangeRateModes, group, {
+    if (mode) Object.defineProperty(groupExchangeRateModes, path, {
       value: mode, enumerable: true, configurable: true, writable: true,
     });
-    else delete groupExchangeRateModes[group];
+    else delete groupExchangeRateModes[path];
     setSaveError(!onSaveSettings({ ...settings, groupExchangeRateModes }));
   };
+  const ownMode = path => (Object.prototype.hasOwnProperty.call(settings.groupExchangeRateModes, path)
+    ? settings.groupExchangeRateModes[path] : '');
+  const modeSelect = (path, inheritLabel) => (
+    <Select
+      aria-label={'Курс групи ' + path}
+      value={ownMode(path)}
+      disabled={!canEdit}
+      onChange={event => selectMode(path, event.target.value)}
+    >
+      <option value="">{inheritLabel}</option>
+      {FLOW_EXCHANGE_RATE_OPTIONS.map(option => (
+        <option key={option.value} value={option.value}>{option.label}</option>
+      ))}
+    </Select>
+  );
   return (
     <SheetSection data-testid="flow-group-rate-settings">
-      <span>Власний режим діє на всю групу та її підгрупи.</span>
+      <span>Режим групи діє на всі її підгрупи, якщо підгрупі не вибрано свій.</span>
       {groups.length === 0 && <DialogText>Груп ще немає.</DialogText>}
-      {groups.map(group => (
-        <React.Fragment key={group}>
-          <span>{formatGroupTitle(group)}</span>
-          <Select
-            aria-label={'Курс групи ' + group}
-            value={Object.prototype.hasOwnProperty.call(settings.groupExchangeRateModes, group)
-              ? settings.groupExchangeRateModes[group] : ''}
-            disabled={!canEdit}
-            onChange={event => selectMode(group, event.target.value)}
-          >
-            <option value="">Загальний</option>
-            {FLOW_EXCHANGE_RATE_OPTIONS.map(option => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </Select>
-        </React.Fragment>
-      ))}
+      {groups.map(group => {
+        const groupMode = ownMode(group);
+        const groupLabel = groupMode ? rateModeLabel(groupMode) : 'загальний';
+        return (
+          <React.Fragment key={group}>
+            <span>{formatGroupTitle(group)}</span>
+            {modeSelect(group, 'Загальний')}
+            {(subgroupsByGroup[group] || []).map(subgroup => {
+              const path = group + '/' + subgroup;
+              return (
+                <React.Fragment key={path}>
+                  <span>{formatGroupTitle(group)} › {subgroup}</span>
+                  {modeSelect(path, 'Як у групі (' + groupLabel + ')')}
+                </React.Fragment>
+              );
+            })}
+          </React.Fragment>
+        );
+      })}
       {saveError && <DialogText role="alert">Не вдалося зберегти налаштування на пристрої.</DialogText>}
     </SheetSection>
   );
@@ -380,7 +401,7 @@ export const FlowSelectedFormulaResults = ({ formulas, results, currencies = [] 
 };
 
 // Монтується лише всередині шторки налаштувань. Закриття скидає чернетку.
-export const FlowCalculationSettings = ({ calculations, groups, knownGroups }) => {
+export const FlowCalculationSettings = ({ calculations, groups, subgroupsByGroup, knownGroups }) => {
   const [panel, setPanel] = useState('');
   const [resetError, setResetError] = useState(false);
   const { settings, status, canEdit, saveSettings, resetSettings, totalsByPath } = calculations;
@@ -406,7 +427,7 @@ export const FlowCalculationSettings = ({ calculations, groups, knownGroups }) =
   return (
     <>
       <SheetRow type="button" aria-expanded={panel === 'rates'} onClick={() => toggle('rates')}>Курси груп</SheetRow>
-      {panel === 'rates' && <FlowGroupRateSettings {...shared} groups={groups} />}
+      {panel === 'rates' && <FlowGroupRateSettings {...shared} groups={groups} subgroupsByGroup={subgroupsByGroup} />}
       <SheetRow type="button" aria-expanded={panel === 'formulas'} onClick={() => toggle('formulas')}>Формули</SheetRow>
       {panel === 'formulas' && (
         <FlowFormulaSettings {...shared} knownGroups={knownGroups} totalsByPath={totalsByPath}
