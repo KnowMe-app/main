@@ -20,7 +20,7 @@ Navigate with `node scripts/qa-context.mjs` (24 KB per read; never treat the ind
 
 Public link metadata, /about/, search/AI discovery and illustrative artwork: contract **«Сценарій QA: публічне превʼю KnowMe»** and **«Сценарій QA: публічний опис, SEO та ШІ-пошук»**. Generic previews never contain real profile data; profile-share privacy rules still apply.
 
-Flow (`/flow`): read the detailed Flow blocks in `docs/knowme-contract.md`, including **«Сценарій QA: Flow — режим курсу окремої групи»** and **«Сценарій QA: Flow — іменовані складені формули»** for exchange-rate settings and named calculations. All formula and group-rate controls belong in ⚙ settings; the main screen may show only explicitly enabled formula results. Draft scenarios record implementation and live-QA status, not proof of available UI. The detached preparation branch `feat/flow-calculation-settings-prep` contains `flowCalculationSettings`, `useFlowCalculationSettings`, `sumFlowCategoryTotalsStrict` and `FlowCalculationSettings` components; see both detailed scenarios for integration and QA gates. Do not mount/merge/deploy before the required live baseline and verification.
+Flow (`/flow`): read the detailed Flow blocks in `docs/knowme-contract.md`, including **«Сценарій QA: Flow — режим курсу окремої групи»** and **«Сценарій QA: Flow — іменовані складені формули»** for exchange-rate settings and named calculations. All formula and group-rate controls belong in ⚙ settings; the main screen may show only explicitly enabled formula results. FlowManager connects device settings, strict totals and named formulas via `useFlowCalculations`. See both scenarios for role restrictions, verification and outstanding live checks.
 
 ## Before and during work
 

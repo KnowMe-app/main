@@ -1,6 +1,7 @@
 jest.mock('components/config', () => ({ resolveFlowExchangeRatesForMode: jest.fn() }));
 
 const {
+  planFlowGroupChange,
   normalizeFlowCalculationSettings,
   readFlowCalculationSettings,
   writeFlowCalculationSettings,
@@ -85,5 +86,29 @@ describe('Flow calculation settings on device', () => {
     const formulas = [definition('a', [link('c')]), definition('b', [link('a')]),
       definition('c', [link('b')]), definition('independent', [group('A')])];
     expect(findFlowFormulaDependents(formulas, 'a').map(item => item.id)).toEqual(['b', 'c']);
+  });
+});
+
+describe('planFlowGroupChange', () => {
+  const before = {
+    groupExchangeRateModes: { A: 'nbu', B: 'sell' },
+    formulas: [definition('sub', [group('A/One')]), definition('net', [link('sub'), group('B', -1)])],
+  };
+  it('moves nested references and rates on rename without mutating history', () => {
+    const plan = planFlowGroupChange(before, { from: 'A', to: 'New' });
+    expect(plan.after.groupExchangeRateModes).toEqual({ New: 'nbu', B: 'sell' });
+    expect(plan.after.formulas[0].terms[0].ref).toBe('New/One');
+    expect(plan.before.formulas[0].terms[0].ref).toBe('A/One');
+  });
+  it('blocks indirect double counting and preserves the destination mode on safe merges', () => {
+    const change = { from: 'A', to: 'B', merge: true };
+    expect(planFlowGroupChange(before, change)).toEqual({ conflict: true });
+    const plan = planFlowGroupChange({ ...before, formulas: before.formulas.slice(0, 1) }, change);
+    expect(plan.after.groupExchangeRateModes).toEqual({ B: 'sell' });
+  });
+  it('drops deleted rates but keeps missing formula sources repairable', () => {
+    const plan = planFlowGroupChange(before, { from: 'A' });
+    expect(plan.after.groupExchangeRateModes).toEqual({ B: 'sell' });
+    expect(plan.after.formulas).toEqual(before.formulas);
   });
 });

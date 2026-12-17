@@ -1,5 +1,4 @@
 // Підключення окремих налаштувань розрахунків до React.
-// Ще не монтується на /flow: спочатку потрібен живий baseline.
 import { useEffect, useMemo, useState } from 'react';
 import {
   clearFlowCalculationSettings,

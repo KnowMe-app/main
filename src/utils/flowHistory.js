@@ -90,7 +90,7 @@ export const writeFlowHistory = (ownerId, history, now = Date.now()) => {
  */
 export const pushFlowHistoryStep = (
   history,
-  { patch, inverse, label = '', batch = null, at = Date.now(), rename = null }
+  { patch, inverse, label = '', batch = null, at = Date.now(), rename = null, calculations = null }
 ) => {
   const undo = [...(history?.undo || [])];
   const last = undo[undo.length - 1];
@@ -100,12 +100,13 @@ export const pushFlowHistoryStep = (
       at,
       patch: { ...last.patch, ...patch },
       inverse: { ...inverse, ...last.inverse },
+      ...(calculations ? { calculations } : {}),
       ...(rename || last.rename ? { rename: last.rename || rename } : {}),
     };
   } else {
     // `rename` — назва групи до й після перейменування й чи йшли за нею група
     // надходжень і фільтр: відміна повертає їх разом із записами.
-    undo.push({ at, label, batch, patch, inverse, ...(rename ? { rename } : {}) });
+    undo.push({ at, label, batch, patch, inverse, ...(calculations ? { calculations } : {}), ...(rename ? { rename } : {}) });
   }
   return { undo: undo.slice(-FLOW_HISTORY_MAX_STEPS), redo: [] };
 };

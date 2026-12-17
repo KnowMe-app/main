@@ -213,6 +213,12 @@ describe('group exchange rate overrides', () => {
   });
   afterEach(() => resolveFlowExchangeRatesForMode.mockReset());
 
+  it('keeps missing historical rates unavailable even with an older stored equivalent', () => {
+    expect(calculateFlowRowCurrencyAmount({
+      ...options, historicalRatesByDate: {}, currency: 'usd', row: { ...historic, amountUsd: '99' },
+    })).toBeNull();
+  });
+
   it('uses a top-level override for its subgroups without changing other groups', () => {
     const totals = sumFlowCategoryTotals({
       ...options,

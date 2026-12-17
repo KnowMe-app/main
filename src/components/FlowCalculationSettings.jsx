@@ -1,5 +1,4 @@
-// Окремі компоненти для майбутнього підключення всередині ⚙ Flow.
-// Поки не монтуються в FlowManager: потрібен живий baseline.
+import { nanoid } from '@reduxjs/toolkit';
 import React, { useState } from 'react';
 import { FLOW_EXCHANGE_RATE_OPTIONS, formatGroupTitle } from 'utils/flowEntries';
 import { formatFlowMoney } from 'utils/flowView';
@@ -223,7 +222,7 @@ export const FlowSelectedFormulaResults = ({ formulas, results }) => {
   return (
     <DialogText data-testid="flow-selected-formula-results">
       {selected.map(formula => (
-        <span key={formula.id}>
+        <span key={formula.id} style={{ display: "block", overflowWrap: "anywhere" }}>
           <strong>{formula.name}: </strong><FlowFormulaResult result={results.find(result => result.id === formula.id)} />
         </span>
       ))}
@@ -262,7 +261,7 @@ export const FlowCalculationSettings = ({ calculations, groups, knownGroups }) =
       <SheetRow type="button" aria-expanded={panel === 'formulas'} onClick={() => toggle('formulas')}>Формули</SheetRow>
       {panel === 'formulas' && (
         <FlowFormulaSettings {...shared} knownGroups={knownGroups} totalsByPath={totalsByPath}
-          createFormulaId={() => window.crypto.randomUUID()} />
+          createFormulaId={nanoid} />
       )}
     </>
   );

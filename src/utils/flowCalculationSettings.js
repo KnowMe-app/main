@@ -124,3 +124,30 @@ export const findFlowFormulaDependents = (formulas, id) => {
   }
   return formulas.filter(formula => formula.id !== id && affected.has(formula.id));
 };
+
+// Злиття зберігає вибір групи призначення, навіть якщо це загальний курс.
+// Видалені джерела залишаються у формулах як відсутні до виправлення чи відміни.
+export const planFlowGroupChange = (before, { from, to, merge = false, clear = false }) => {
+  const rates = { ...before.groupExchangeRateModes };
+  if (clear) {
+    Object.keys(rates).forEach(key => delete rates[key]);
+  } else if (Object.prototype.hasOwnProperty.call(rates, from)) {
+    if (to && !merge && !Object.prototype.hasOwnProperty.call(rates, to)) {
+      Object.defineProperty(rates, to, { value: rates[from], enumerable: true });
+    }
+    delete rates[from];
+  }
+  const formulas = !to ? before.formulas : before.formulas.map(formula => ({
+    ...formula,
+    terms: formula.terms.map(term => term.kind === 'group' && isWithin(term.ref, from)
+      ? { ...term, ref: to + term.ref.slice(from.length) } : term),
+  }));
+  const after = { groupExchangeRateModes: rates, formulas };
+  if (JSON.stringify(before) === JSON.stringify(after)) return null;
+  // Прямий або вкладений операнд може вперше перетнутися з іншим.
+  const conflict = to && formulas.some((formula, index) => {
+    const old = new Set(findFlowFormulaOverlaps(before.formulas[index].terms, before.formulas).map(String));
+    return findFlowFormulaOverlaps(formula.terms, formulas).some(pair => !old.has(String(pair)));
+  });
+  return conflict ? { conflict: true } : { before, after };
+};

@@ -287,6 +287,11 @@ export const calculateFlowRowCurrencyAmount = ({
     return amountUah / rate;
   }
 
+  // Збережений еквівалент міг належати іншому режиму.
+  const group = splitCategoryPath(row.group).group;
+  if (exchangeRateMode === 'nbu' || (Object.prototype.hasOwnProperty.call(groupExchangeRateModes || {}, group)
+    && FLOW_EXCHANGE_RATE_MODE_VALUES.includes(groupExchangeRateModes[group]))) return null;
+
   const storedAmount = toAmountNumber(currency === 'eur' ? row.amountEur : row.amountUsd);
   return storedAmount;
 };
@@ -363,8 +368,7 @@ export const sumFlowCategoryTotals = ({
     return acc;
   }, {});
 
-// Окреме джерело точних підсумків для складених формул. Не змінює
-// чинний екран: відсутній курс чи нерозв'язана формула тут дають null,
+// Спільні підсумки екрана й формул. Відсутній курс чи нерозв’язана формула дають null,
 // а не збережений за іншим курсом еквівалент або помилковий нуль.
 export const sumFlowCategoryTotalsStrict = ({
   rows = [],
