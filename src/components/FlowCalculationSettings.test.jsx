@@ -102,6 +102,25 @@ describe('detached Flow calculation settings', () => {
     expect(screen.queryByTestId('flow-selected-formula-results')).not.toBeInTheDocument();
   });
 
+  it('shows today\'s rate under the main equivalent in the chosen label currency', () => {
+    const formulas = [formula('ПТ', true)];
+    const results = [{
+      id: 'ПТ', uah: 453300,
+      totals: { uah: 453300, usd: 10000, eur: 9334.85 },
+      rates: { usd: 45.33, eur: 48.56, mode: 'current', source: 'global' },
+    }];
+    const { rerender } = render(<FlowSelectedFormulaResults formulas={formulas} results={results} currencies={['usd']} />);
+    const block = screen.getByTestId('flow-selected-formula-results');
+    expect(block).toHaveTextContent('≈ 10 000 $');
+    expect(block).not.toHaveTextContent('€');
+    expect(screen.getByTestId('flow-formula-rate')).toHaveTextContent('курс 1 $ = 45,33 грн');
+    rerender(<FlowSelectedFormulaResults formulas={formulas} results={results} currencies={['eur']} />);
+    expect(screen.getByTestId('flow-formula-rate')).toHaveTextContent('курс 1 € = 48,56 грн');
+    expect(screen.getByTestId('flow-formula-rate')).not.toHaveTextContent('$');
+    rerender(<FlowSelectedFormulaResults formulas={formulas} results={[{ ...results[0], rates: { usd: null, eur: null } }]} />);
+    expect(screen.queryByTestId('flow-formula-rate')).not.toBeInTheDocument();
+  });
+
   it('disables settings writes for a read-only viewer', () => {
     const save = jest.fn();
     render(<>

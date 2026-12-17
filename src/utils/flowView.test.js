@@ -1,5 +1,8 @@
 import {
+  averageFlowTotalsRates,
   buildLegacyUndatedFlowPatch,
+  flowTotalsMissingRate,
+  formatFlowRateLine,
   detectFlowIncomeGroup,
   formatFlowMoney,
   formatFlowMonthLabel,
@@ -81,5 +84,25 @@ describe('flowView', () => {
       'multiData/flow/u1/Двері/Витрати/2026-01-01/a1': '600 13.15 11.87_Доставка',
       'multiData/flow/u1/Податки/2026-01-01/b1': '864.7_Податок',
     });
+  });
+
+  it('курс під еквівалентом: середній для групи, у валютах міток', () => {
+    // 2 рядки за НБУ: 41 000 грн за 41 і 43 000 грн за 43 → 2000 $, середній 42.
+    const totals = { uah: 84000, usd: 2000, eur: 1750 };
+    const rates = averageFlowTotalsRates(totals);
+    expect(rates.usd).toBe(42);
+    expect(formatFlowRateLine(rates, ['usd'], { average: true })).toBe('середній курс 1\u00a0$\u00a0=\u00a042\u00a0грн');
+    expect(formatFlowRateLine({ usd: 45.333, eur: 48.56 }, ['usd', 'eur']))
+      .toBe('курс 1\u00a0$\u00a0=\u00a045,33\u00a0грн · 1\u00a0€\u00a0=\u00a048,56\u00a0грн');
+    expect(formatFlowRateLine({ usd: null, eur: 0 }, ['usd', 'eur'])).toBe('');
+    expect(formatFlowRateLine(rates, [])).toBe('');
+    expect(averageFlowTotalsRates({ uah: 100, usd: null, eur: 0 })).toEqual({ usd: null, eur: null });
+  });
+
+  it('немає курсу для рядка — еквівалент позначено неповним', () => {
+    expect(flowTotalsMissingRate({ uah: 500, usd: null, eur: 10 }, ['usd'])).toBe(true);
+    expect(flowTotalsMissingRate({ uah: 500, usd: null, eur: 10 }, ['eur'])).toBe(false);
+    expect(flowTotalsMissingRate({ uah: 0, usd: null, eur: null }, ['usd'])).toBe(false);
+    expect(flowTotalsMissingRate({ uah: 500, usd: null, eur: null }, [])).toBe(false);
   });
 });

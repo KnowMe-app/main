@@ -31,6 +31,9 @@ import {
   formatFlowMoney,
   groupFlowRowsByMonth,
   listFlowLabelCurrencies,
+  averageFlowTotalsRates,
+  flowTotalsMissingRate,
+  formatFlowRateLine,
   searchFlowRows,
   summarizeFlow,
   topLevelFlowGroup,
@@ -1699,9 +1702,25 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     );
   };
 
-  const summaryNote = totals => {
+  // Під еквівалентом підсумку — курс у валютах міток (для балансу ні: різниця
+  // сум за різними курсами не дає осмисленого курсу). Немає курсу для якогось
+  // рядка — пишемо це, а не ховаємо еквівалент мовчки.
+  const summaryNote = (totals, { withRate = true } = {}) => {
     const text = totalsEquivalentText(totals);
-    return text ? <SummaryNote>≈ {text}</SummaryNote> : null;
+    const rateLine = withRate ? formatFlowRateLine(averageFlowTotalsRates(totals), labelCurrencies, { average: true }) : '';
+    const missing = flowTotalsMissingRate(totals, labelCurrencies);
+    if (!text && !missing) return null;
+    return (
+      <>
+        {text && <SummaryNote>≈ {text}</SummaryNote>}
+        {text && rateLine && <SummaryNote data-testid="flow-summary-rate">{rateLine}</SummaryNote>}
+        {missing && (
+          <SummaryNote data-testid="flow-summary-rate-missing">
+            Немає курсу для дати одного з рядків — еквівалент неповний
+          </SummaryNote>
+        )}
+      </>
+    );
   };
 
   return (
@@ -1803,7 +1822,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                 <span>{Number.isFinite(summary.balance) ? (summary.profit ? 'Прибуток' : 'Дефіцит') : 'Баланс'}</span>
                 <b key={`balance-${summary.balance}`}>{formatFlowMoney(summary.balance)} грн</b>
               </SummaryTotal>
-              {summaryNote(balanceTotals)}
+              {summaryNote(balanceTotals, { withRate: false })}
             </>
           ) : (
             <>
@@ -1815,7 +1834,11 @@ export const FlowManager = ({ ownerId, viewerId }) => {
             </>
           )}
         </SummaryBlock>
-        <FlowSelectedFormulaResults formulas={calculations.settings.formulas} results={calculations.results} />
+        <FlowSelectedFormulaResults
+          formulas={calculations.settings.formulas}
+          results={calculations.results}
+          currencies={labelCurrencies}
+        />
 
         {/* Один рядок, що гортається вбік (19.11, на прохання власниці
             продукту): з переносом чіпи займали три рядки над полем запису. */}

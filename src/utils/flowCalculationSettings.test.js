@@ -11,6 +11,8 @@ const {
   findFlowFormulaDependents,
   resolveFlowFormulaRates,
   convertFlowFormulaResult,
+  convertFlowFormulaResultByRows,
+  isFlowFormulaLinearInGroups,
 } = require('./flowCalculationSettings');
 
 const makeStorage = () => {
@@ -161,5 +163,38 @@ describe('formula equivalents at today\'s rate', () => {
     expect(convertFlowFormulaResult({ uah: 840 }, { usd: 42, eur: null })).toEqual({ uah: 840, usd: 20, eur: null });
     expect(convertFlowFormulaResult({ uah: null, error: 'cycle' }, { usd: 42, eur: 49 }))
       .toEqual({ uah: null, usd: null, eur: null });
+  });
+
+  it('rows rate: $ is the same arithmetic over group dollar totals, like a per-row Excel sheet', () => {
+    // Витрати: 41 000 грн за 41 + 43 000 грн за 43 = 2000 $; платежі 41 500 грн за 41,5 = 1000 $.
+    const totalsByPath = {
+      Costs: { uah: 84000, usd: 2000, eur: 1700 },
+      Paid: { uah: 41500, usd: 1000, eur: 850 },
+    };
+    const formula = { ...definition('Rest', [group('Costs'), group('Paid', -1)]), rateMode: 'rows' };
+    const { totals, rates } = convertFlowFormulaResultByRows({
+      result: { id: 'Rest', uah: 42500 }, formula, formulas: [formula], knownGroups: ['Costs', 'Paid'], totalsByPath,
+    });
+    expect(totals).toEqual({ uah: 42500, usd: 1000, eur: 850 });
+    expect(rates).toMatchObject({ mode: 'rows', average: true, linear: true, usd: 42.5, eur: 50 });
+    expect(normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [formula] }).formulas[0].rateMode)
+      .toBe('rows');
+  });
+
+  it('rows rate: a missing row rate or a non-linear formula gives no dollar value, not zero', () => {
+    const totalsByPath = { Costs: { uah: 100, usd: null, eur: 2 }, Paid: { uah: 50, usd: 1, eur: 1 } };
+    const formula = { ...definition('Rest', [group('Costs'), group('Paid', -1)]), rateMode: 'rows' };
+    const byRows = convertFlowFormulaResultByRows({
+      result: { uah: 50 }, formula, formulas: [formula], knownGroups: ['Costs', 'Paid'], totalsByPath,
+    });
+    expect(byRows.totals).toEqual({ uah: 50, usd: null, eur: 1 });
+    const percent = { kind: 'number', value: '10', percent: true, op: '+' };
+    const number = { kind: 'number', value: '1000', percent: false, op: '+' };
+    const scaled = { kind: 'number', value: '5', percent: true, op: '*' };
+    expect(isFlowFormulaLinearInGroups(definition('A', [group('Costs'), scaled, percent]), [])).toBe(true);
+    expect(isFlowFormulaLinearInGroups(definition('B', [group('Costs'), number]), [])).toBe(false);
+    expect(isFlowFormulaLinearInGroups(definition('C', [group('Costs'), { ...group('Paid'), op: '/' }]), [])).toBe(false);
+    const inner = definition('Inner', [group('Costs'), group('Paid', -1)]);
+    expect(isFlowFormulaLinearInGroups(definition('Outer', [link('Inner'), group('Paid')]), [inner])).toBe(true);
   });
 });
