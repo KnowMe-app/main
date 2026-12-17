@@ -985,3 +985,141 @@ export const OfflineNote = styled.small`
   border-radius: 10px;
   padding: 8px 10px;
 `;
+
+// Формули Flow (17.12.2026, на прохання власниці продукту): у ⚙ кожна формула —
+// картка з читабельним виразом і результатом, редактор — кроки з оператором
+// і джерелом; на головному — рядки в мові підсумку.
+export const FormulaCard = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--km-border, #ece7df);
+  border-radius: 14px;
+  background: var(--km-card, #fff);
+  min-width: 0;
+`;
+
+export const FormulaHead = styled.div`
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  > strong { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+`;
+
+export const FormulaBadge = styled.span`
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--km-accent-light, #f6e6d6);
+  color: var(--km-accent-text, #8a420b);
+`;
+
+export const FormulaExpression = styled.div`
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--km-muted, #6b6359);
+  overflow-wrap: anywhere;
+  > b { color: var(--km-text, #3d3830); font-weight: 600; }
+`;
+
+export const FormulaValue = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 10px;
+  > b {
+    font-size: ${({ $large }) => ($large ? '20px' : '17px')};
+    font-weight: 700;
+    white-space: nowrap;
+    color: ${({ $negative }) => ($negative ? 'var(--km-danger, #b42318)' : 'var(--km-text, #1c1b1a)')};
+    ${tabular}
+  }
+  > span {
+    font-size: 13px;
+    color: var(--km-muted, #6b6359);
+    ${tabular}
+  }
+`;
+
+export const FormulaRateNote = styled.span`
+  font-size: 12px;
+  color: var(--km-muted, #8a8177);
+  ${tabular}
+`;
+
+export const FormulaStep = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--km-border, #ece7df);
+  border-radius: 14px;
+  background: var(--km-card, #fff);
+`;
+
+export const FormulaStepHead = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  > ${Segmented} { flex: 0 1 200px; }
+  ${SegmentBtn} { font-size: 19px; font-weight: 700; min-height: 34px; }
+  > small { margin-left: auto; font-size: 12px; color: var(--km-muted, #8a8177); }
+`;
+
+export const FormulaNumberRow = styled.div`
+  display: flex;
+  gap: 6px;
+  > input { flex: 1 1 auto; min-width: 0; }
+`;
+
+export const FormulaPercentBtn = styled.button`
+  flex: 0 0 48px;
+  min-height: 42px;
+  border-radius: 12px;
+  border: 1px solid ${({ $selected }) => ($selected ? 'var(--km-accent, #c9600f)' : 'var(--km-border, #ded7cc)')};
+  background: ${({ $selected }) => ($selected ? 'var(--km-accent, #c9600f)' : 'var(--km-card, #fff)')};
+  color: ${({ $selected }) => ($selected ? 'var(--km-on-accent, #fff)' : 'var(--km-text, #3d3830)')};
+  font-weight: 700;
+  font-size: 15px;
+  font-family: inherit;
+  cursor: pointer;
+`;
+
+export const FormulaResultBox = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--km-border, #ded7cc);
+`;
+
+export const FormulaToggle = styled.label`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+  > input { width: 18px; height: 18px; accent-color: var(--km-accent, #c9600f); }
+`;
+
+export const MainFormulaList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 2px 2px;
+  border-top: 1px solid var(--km-border, #f1ece5);
+`;
+
+export const MainFormulaItem = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+`;

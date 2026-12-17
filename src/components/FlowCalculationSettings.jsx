@@ -2,34 +2,94 @@ import { nanoid } from '@reduxjs/toolkit';
 import React, { useState } from 'react';
 import { FLOW_EXCHANGE_RATE_OPTIONS, formatGroupTitle } from 'utils/flowEntries';
 import { formatFlowMoney } from 'utils/flowView';
-import { evaluateFlowFormulas } from 'utils/flowCompositeFormulas';
+import { evaluateFlowFormulas, flowTermOp, parseFlowFormulaNumber } from 'utils/flowCompositeFormulas';
 import { findFlowFormulaDependents, validateFlowFormulaDraft } from 'utils/flowCalculationSettings';
-import { DialogText, GhostBtn, InlineRow, PrimaryBtn, Select, SheetRow, SheetSection, TextInput } from './FlowManager.styled';
+import {
+  DialogText, FormulaBadge, FormulaCard, FormulaExpression, FormulaHead, FormulaNumberRow, FormulaPercentBtn,
+  FormulaRateNote, FormulaResultBox, FormulaStep, FormulaStepHead, FormulaToggle, FormulaValue, GhostBtn, InlineRow,
+  MainFormulaItem, MainFormulaList, MiniBtn, PrimaryBtn, SegmentBtn, Segmented, Select, SheetRow, SheetSection,
+  SummaryLine, SummaryNote, TextInput,
+} from './FlowManager.styled';
 
 const ERRORS = {
-  'invalid-definition': 'Вкажіть назву та всі операнди.',
+  'invalid-definition': 'Вкажіть назву та заповніть кожен крок.',
   'missing-group': 'Групу або підгрупу не знайдено.',
   'missing-formula': 'Формулу не знайдено.',
   'cycle': 'Формула посилається сама на себе прямо або через інші формули.',
   'duplicate-formula-id': 'Повторний ідентифікатор формули.',
-  'invalid-term': 'Некоректний операнд.',
-  'empty-formula': 'Додайте хоча б один операнд.',
+  'invalid-term': 'Некоректний крок формули.',
+  'empty-formula': 'Додайте хоча б один крок.',
+  'division-by-zero': 'Ділення на нуль.',
+  'unavailable': 'Сума однієї з груп недоступна.',
 };
 
-const formatTotal = (value, currency) => Number.isFinite(value)
-  ? formatFlowMoney(value) + ' ' + currency : '— ' + currency;
+const OP_LABELS = { '+': '+', '-': '−', '*': '×', '/': '÷' };
+const OP_TITLES = { '+': 'Додати', '-': 'Відняти', '*': 'Помножити', '/': 'Поділити' };
+const FIRST_OPS = ['+', '-'];
+const ALL_OPS = ['+', '-', '*', '/'];
 
-export const FlowFormulaResult = ({ result }) => (
-  <span>
-    {result?.error
-      ? ERRORS[result.error] || 'Розрахунок недоступний.'
-      : [
-        formatTotal(result?.totals?.uah, 'грн'),
-        formatTotal(result?.totals?.usd, '$'),
-        formatTotal(result?.totals?.eur, '€'),
-      ].join(' · ')}
-  </span>
+const rateModeLabel = mode => FLOW_EXCHANGE_RATE_OPTIONS.find(option => option.value === mode)?.label || mode;
+
+const formatNumberTerm = term => {
+  const number = parseFlowFormulaNumber(term.value);
+  if (number === null) return '?';
+  return formatFlowMoney(number) + (term.percent ? '%' : '');
+};
+
+const describeTerm = (term, formulas) => {
+  if (term.kind === 'number') return formatNumberTerm(term);
+  if (!term.ref) return '?';
+  if (term.kind === 'group') return formatGroupTitle(term.ref);
+  return formulas.find(formula => formula.id === term.ref)?.name || 'відсутня формула';
+};
+
+// «Доходи − Витрати × 10%»: вираз читається так само, як рахується.
+export const FlowFormulaExpression = ({ terms = [], formulas = [] }) => (
+  <FormulaExpression data-testid="flow-formula-expression">
+    {terms.map((term, index) => {
+      const op = flowTermOp(term);
+      const prefix = index === 0 ? (op === '-' ? '− ' : '') : ` ${OP_LABELS[op] || '?'} `;
+      return (
+        <React.Fragment key={index}>
+          {prefix}<b>{describeTerm(term, formulas)}</b>
+        </React.Fragment>
+      );
+    })}
+  </FormulaExpression>
 );
+
+const equivalentText = totals => {
+  if (!totals) return '';
+  const part = (value, sign) => (Number.isFinite(value) ? formatFlowMoney(value) + ' ' + sign : '— ' + sign);
+  if (!Number.isFinite(totals.usd) && !Number.isFinite(totals.eur)) return 'курс на сьогодні недоступний';
+  return '≈ ' + part(totals.usd, '$') + ' · ' + part(totals.eur, '€');
+};
+
+const RATE_SOURCES_SHORT = { formula: 'формули', group: 'груп', global: 'загальний' };
+const rateText = rates => {
+  if (!rates) return '';
+  const fmt = value => (value ? formatFlowMoney(value) : '—');
+  const mode = rates.manualUsd ? 'ручний $' : rateModeLabel(rates.mode);
+  return 'Курс сьогодні: ' + mode + ' (' + RATE_SOURCES_SHORT[rates.source] + ') · $\u00a0' + fmt(rates.usd)
+    + ' · €\u00a0' + fmt(rates.eur);
+};
+
+const resultError = result => ERRORS[result?.error] || 'Розрахунок недоступний.';
+
+export const FlowFormulaResult = ({ result, large = false, showRate = false }) => {
+  if (!result) return null;
+  if (result.error) return <DialogText role="status">{resultError(result)}</DialogText>;
+  const uah = result.totals?.uah ?? result.uah;
+  return (
+    <>
+      <FormulaValue $large={large} $negative={uah < 0}>
+        <b>{formatFlowMoney(uah)} грн</b>
+        <span>{equivalentText(result.totals)}</span>
+      </FormulaValue>
+      {showRate && result.rates && <FormulaRateNote>{rateText(result.rates)}</FormulaRateNote>}
+    </>
+  );
+};
 
 export const FlowGroupRateSettings = ({ groups = [], settings, canEdit = false, onSaveSettings }) => {
   const [saveError, setSaveError] = useState(false);
@@ -68,20 +128,87 @@ export const FlowGroupRateSettings = ({ groups = [], settings, canEdit = false, 
   );
 };
 
-const emptyTerm = () => ({ kind: 'group', ref: '', sign: 1 });
+const emptyTerm = (op = '+') => ({ kind: 'group', ref: '', op });
+const sourceValue = term => (term.kind === 'number' ? 'number' : term.ref ? term.kind + ':' + term.ref : '');
+const plainEvaluate = (formulas, knownGroups, totalsByPath) => evaluateFlowFormulas({ formulas, knownGroups, totalsByPath });
+
+const FormulaStepEditor = ({ term, index, count, groupChoices, formulaChoices, onChange, onRemove }) => {
+  const op = flowTermOp(term) || '+';
+  const ops = index === 0 ? FIRST_OPS : ALL_OPS;
+  const value = sourceValue(term);
+  const known = value === 'number' || !value
+    || groupChoices.some(choice => choice.value === value) || formulaChoices.some(choice => choice.value === value);
+  const selectSource = next => {
+    if (next === 'number') onChange({ kind: 'number', value: '', percent: false, ref: undefined });
+    else if (!next) onChange({ kind: 'group', ref: '' });
+    else {
+      const split = next.indexOf(':');
+      onChange({ kind: next.slice(0, split), ref: next.slice(split + 1), value: undefined, percent: undefined });
+    }
+  };
+  return (
+    <FormulaStep data-testid={'flow-formula-step-' + (index + 1)}>
+      <FormulaStepHead>
+        <Segmented $count={ops.length} role="radiogroup" aria-label={'Дія ' + (index + 1)}>
+          {ops.map(item => (
+            <SegmentBtn key={item} type="button" role="radio" aria-checked={op === item} $selected={op === item}
+              aria-label={OP_TITLES[item]} title={OP_TITLES[item]} onClick={() => onChange({ op: item })}>
+              {OP_LABELS[item]}
+            </SegmentBtn>
+          ))}
+        </Segmented>
+        <small>Крок {index + 1}</small>
+        <MiniBtn type="button" $danger aria-label={'Прибрати крок ' + (index + 1)} title="Прибрати крок"
+          disabled={count === 1} onClick={onRemove}>✕</MiniBtn>
+      </FormulaStepHead>
+      <Select aria-label={'Джерело ' + (index + 1)} value={value} onChange={event => selectSource(event.target.value)}>
+        <option value="">Оберіть групу, формулу або число</option>
+        {!known && <option value={value}>Недоступне: {term.ref}</option>}
+        {groupChoices.length > 0 && (
+          <optgroup label="Групи">
+            {groupChoices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+          </optgroup>
+        )}
+        {formulaChoices.length > 0 && (
+          <optgroup label="Інші формули">
+            {formulaChoices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+          </optgroup>
+        )}
+        <option value="number">Число або відсоток…</option>
+      </Select>
+      {term.kind === 'number' && (
+        <FormulaNumberRow>
+          <TextInput aria-label={'Число ' + (index + 1)} inputMode="decimal" placeholder="Напр. 12 або 10"
+            value={term.value ?? ''} onChange={event => onChange({ value: event.target.value })} />
+          <FormulaPercentBtn type="button" aria-pressed={term.percent === true} $selected={term.percent === true}
+            aria-label={'Відсоток ' + (index + 1)} title="Відсоток" onClick={() => onChange({ percent: !term.percent })}>
+            %
+          </FormulaPercentBtn>
+        </FormulaNumberRow>
+      )}
+    </FormulaStep>
+  );
+};
 
 export const FlowFormulaSettings = ({
   settings, knownGroups = [], totalsByPath = {}, canEdit = false, onSaveSettings, createFormulaId,
+  results: savedResults, evaluate,
 }) => {
   const { formulas } = settings;
   const [draft, setDraft] = useState(null);
   const [overlapAccepted, setOverlapAccepted] = useState(false);
   const [deletingId, setDeletingId] = useState('');
   const [saveError, setSaveError] = useState(false);
-  const results = evaluateFlowFormulas({ formulas, knownGroups, totalsByPath });
+  const run = evaluate || (list => plainEvaluate(list, knownGroups, totalsByPath));
+  const results = savedResults || run(formulas);
   const paths = [...new Set([...knownGroups, ...Object.keys(totalsByPath)])];
-  const groupOptions = [...new Set(paths.flatMap(path => [path.split('/')[0], path]))].filter(Boolean);
+  const groupChoices = [...new Set(paths.flatMap(path => [path.split('/')[0], path]))].filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'uk'))
+    .map(path => ({ value: 'group:' + path, label: formatGroupTitle(path) }));
   const validation = draft && validateFlowFormulaDraft({ draft, formulas, knownGroups, totalsByPath });
+  const preview = validation && !validation.error
+    ? run([...formulas.filter(item => item.id !== draft.id), validation.formula]).find(item => item.id === draft.id)
+    : validation;
   const edit = value => {
     setDraft(value);
     setOverlapAccepted(false);
@@ -94,7 +221,7 @@ export const FlowFormulaSettings = ({
       setSaveError(true);
       return;
     }
-    edit({ id, name: '', terms: [emptyTerm()], showOnMain: false });
+    edit({ id, name: '', terms: [emptyTerm()], showOnMain: false, rateMode: '' });
   };
   const changeDraft = patch => {
     setDraft(current => ({ ...current, ...patch }));
@@ -103,8 +230,9 @@ export const FlowFormulaSettings = ({
   const changeTerm = (index, patch) => {
     changeDraft({ terms: draft.terms.map((term, position) => position === index ? { ...term, ...patch } : term) });
   };
+  const blocked = !validation || Boolean(validation.error) || (validation.overlaps.length > 0 && !overlapAccepted);
   const save = () => {
-    if (!canEdit || !validation || validation.error || (validation.overlaps.length && !overlapAccepted)) return;
+    if (!canEdit || blocked) return;
     const next = formulas.some(formula => formula.id === draft.id)
       ? formulas.map(formula => formula.id === draft.id ? validation.formula : formula)
       : [...formulas, validation.formula];
@@ -119,19 +247,71 @@ export const FlowFormulaSettings = ({
     } else setSaveError(true);
   };
   const dependents = deletingId ? findFlowFormulaDependents(formulas, deletingId) : [];
+
+  if (canEdit && draft) {
+    const formulaChoices = formulas.filter(formula => formula.id !== draft.id)
+      .map(formula => ({ value: 'formula:' + formula.id, label: formula.name }));
+    return (
+      <SheetSection data-testid="flow-formula-settings">
+        <TextInput aria-label="Назва формули" placeholder="Назва, напр. Чистий дохід" value={draft.name}
+          onChange={event => changeDraft({ name: event.target.value })} />
+        <span>× і ÷ рахуються раніше за + і −. «+ 10%» додає 10% від усього попереднього.</span>
+        {draft.terms.map((term, index) => (
+          <FormulaStepEditor key={index} term={term} index={index} count={draft.terms.length}
+            groupChoices={groupChoices} formulaChoices={formulaChoices}
+            onChange={patch => changeTerm(index, patch)}
+            onRemove={() => changeDraft({
+              terms: draft.terms.filter((_, position) => position !== index)
+                .map((item, position) => (position === 0 && !FIRST_OPS.includes(flowTermOp(item)) ? { ...item, op: '+' } : item)),
+            })} />
+        ))}
+        <GhostBtn type="button" onClick={() => changeDraft({ terms: [...draft.terms, emptyTerm()] })}>+ Додати крок</GhostBtn>
+        <span>Курс для $ і € (на сьогодні)</span>
+        <Select aria-label="Курс формули" value={draft.rateMode || ''} onChange={event => changeDraft({ rateMode: event.target.value })}>
+          <option value="">Автоматично: курс груп або загальний</option>
+          {FLOW_EXCHANGE_RATE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </Select>
+        <FormulaToggle>
+          <input type="checkbox" checked={draft.showOnMain} onChange={event => changeDraft({ showOnMain: event.target.checked })} />
+          Показувати на головному екрані
+        </FormulaToggle>
+        <FormulaResultBox data-testid="flow-formula-preview">
+          <FlowFormulaExpression terms={draft.terms} formulas={formulas} />
+          {validation?.error
+            ? <DialogText role="alert">{ERRORS[validation.error] || 'Некоректна формула.'}</DialogText>
+            : <FlowFormulaResult result={preview} large showRate />}
+        </FormulaResultBox>
+        {validation?.overlaps.length > 0 && (
+          <FormulaToggle>
+            <input type="checkbox" checked={overlapAccepted} onChange={event => setOverlapAccepted(event.target.checked)} />
+            Групи кроків перетинаються — суму буде враховано двічі. Я розумію.
+          </FormulaToggle>
+        )}
+        <InlineRow>
+          <GhostBtn type="button" onClick={() => edit(null)}>Скасувати</GhostBtn>
+          <PrimaryBtn type="button" disabled={blocked} onClick={save}>Зберегти</PrimaryBtn>
+        </InlineRow>
+        {saveError && <DialogText role="alert">Не вдалося зберегти налаштування на пристрої.</DialogText>}
+      </SheetSection>
+    );
+  }
+
   return (
     <SheetSection data-testid="flow-formula-settings">
-      {formulas.length === 0 && <DialogText>Формул ще немає.</DialogText>}
+      {formulas.length === 0 && (
+        <DialogText>Формула рахує групи, інші формули й числа: + − × ÷ і відсотки. Результат — у гривнях, доларах і євро.</DialogText>
+      )}
       {formulas.map(formula => (
-        <SheetSection key={formula.id}>
-          <strong>{formula.name}</strong>
-          <DialogText>
-            <FlowFormulaResult result={results.find(result => result.id === formula.id)} />
-            {formula.showOnMain && <span>На головному екрані</span>}
-          </DialogText>
-          {canEdit && !draft && (
+        <FormulaCard key={formula.id} data-testid="flow-formula-card">
+          <FormulaHead>
+            <strong>{formula.name}</strong>
+            {formula.showOnMain && <FormulaBadge>На головному</FormulaBadge>}
+          </FormulaHead>
+          <FlowFormulaExpression terms={formula.terms} formulas={formulas} />
+          <FlowFormulaResult result={results.find(result => result.id === formula.id)} showRate />
+          {canEdit && deletingId !== formula.id && (
             <InlineRow>
-              <GhostBtn type="button" onClick={() => edit(formula)}>Редагувати</GhostBtn>
+              <GhostBtn type="button" onClick={() => edit(formula)}>Змінити</GhostBtn>
               <GhostBtn type="button" $danger onClick={() => setDeletingId(formula.id)}>Видалити</GhostBtn>
             </InlineRow>
           )}
@@ -145,88 +325,35 @@ export const FlowFormulaSettings = ({
               </InlineRow>
             </DialogText>
           )}
-        </SheetSection>
+        </FormulaCard>
       ))}
-      {canEdit && !draft && (
-        <PrimaryBtn type="button" onClick={startNewFormula}>Додати формулу</PrimaryBtn>
-      )}
-      {canEdit && draft && (
-        <SheetSection>
-          <TextInput
-            aria-label="Назва формули"
-            placeholder="Назва формули"
-            value={draft.name}
-            onChange={event => changeDraft({ name: event.target.value })}
-          />
-          {draft.terms.map((term, index) => {
-            const choices = term.kind === 'group'
-              ? groupOptions.map(path => ({ value: path, label: formatGroupTitle(path) }))
-              : formulas.filter(formula => formula.id !== draft.id).map(formula => ({ value: formula.id, label: formula.name }));
-            return (
-              <SheetSection key={index}>
-                <span>Операнд {index + 1}</span>
-                <InlineRow>
-                  <Select aria-label={'Знак ' + (index + 1)} style={{ width: 'auto' }} value={term.sign}
-                    onChange={event => changeTerm(index, { sign: Number(event.target.value) })}>
-                    <option value={1}>+</option>
-                    <option value={-1}>−</option>
-                  </Select>
-                  <Select aria-label={'Тип операнда ' + (index + 1)} style={{ width: 'auto' }} value={term.kind}
-                    onChange={event => changeTerm(index, { kind: event.target.value, ref: '' })}>
-                    <option value="group">Група</option>
-                    <option value="formula">Формула</option>
-                  </Select>
-                  <GhostBtn type="button" disabled={draft.terms.length === 1} onClick={() => changeDraft({
-                    terms: draft.terms.filter((_, position) => position !== index),
-                  })}>Прибрати</GhostBtn>
-                </InlineRow>
-                <Select aria-label={'Джерело ' + (index + 1)} value={term.ref}
-                  onChange={event => changeTerm(index, { ref: event.target.value })}>
-                  <option value="">Оберіть джерело</option>
-                  {term.ref && !choices.some(choice => choice.value === term.ref) && (
-                    <option value={term.ref}>Недоступне: {term.ref}</option>
-                  )}
-                  {choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-                </Select>
-              </SheetSection>
-            );
-          })}
-          <GhostBtn type="button" onClick={() => changeDraft({ terms: [...draft.terms, emptyTerm()] })}>Додати операнд</GhostBtn>
-          <label>
-            <input type="checkbox" checked={draft.showOnMain} onChange={event => changeDraft({ showOnMain: event.target.checked })} />
-            {' '}Показувати на головному екрані
-          </label>
-          {validation && !validation.error && <DialogText><FlowFormulaResult result={validation} /></DialogText>}
-          {validation?.error && <DialogText role="alert">{ERRORS[validation.error] || 'Некоректна формула.'}</DialogText>}
-          {validation?.overlaps.length > 0 && (
-            <label>
-              <input type="checkbox" checked={overlapAccepted} onChange={event => setOverlapAccepted(event.target.checked)} />
-              {' '}Я розумію, що операнди перетинаються і сума враховується повторно.
-            </label>
-          )}
-          <InlineRow>
-            <GhostBtn type="button" onClick={() => edit(null)}>Скасувати</GhostBtn>
-            <PrimaryBtn type="button" disabled={!validation || Boolean(validation.error)
-              || (validation.overlaps.length > 0 && !overlapAccepted)} onClick={save}>Зберегти</PrimaryBtn>
-          </InlineRow>
-        </SheetSection>
-      )}
+      {canEdit && <PrimaryBtn type="button" onClick={startNewFormula}>Додати формулу</PrimaryBtn>}
       {saveError && <DialogText role="alert">Не вдалося зберегти налаштування на пристрої.</DialogText>}
     </SheetSection>
   );
 };
 
+// Головний екран: рядки в мові підсумку — назва, сума в гривнях і під нею
+// еквівалент за сьогоднішнім курсом. Без кнопок керування.
 export const FlowSelectedFormulaResults = ({ formulas, results }) => {
   const selected = formulas.filter(formula => formula.showOnMain === true);
   if (!selected.length) return null;
   return (
-    <DialogText data-testid="flow-selected-formula-results">
-      {selected.map(formula => (
-        <span key={formula.id} style={{ display: "block", overflowWrap: "anywhere" }}>
-          <strong>{formula.name}: </strong><FlowFormulaResult result={results.find(result => result.id === formula.id)} />
-        </span>
-      ))}
-    </DialogText>
+    <MainFormulaList data-testid="flow-selected-formula-results">
+      {selected.map(formula => {
+        const result = results.find(item => item.id === formula.id);
+        const uah = result?.totals?.uah ?? result?.uah;
+        return (
+          <MainFormulaItem key={formula.id}>
+            <SummaryLine $tone={!result?.error && uah < 0 ? 'danger' : undefined}>
+              <span>{formula.name}</span>
+              <b>{result?.error ? '—' : formatFlowMoney(uah) + ' грн'}</b>
+            </SummaryLine>
+            <SummaryNote>{result?.error ? resultError(result) : equivalentText(result?.totals)}</SummaryNote>
+          </MainFormulaItem>
+        );
+      })}
+    </MainFormulaList>
   );
 };
 
@@ -261,7 +388,7 @@ export const FlowCalculationSettings = ({ calculations, groups, knownGroups }) =
       <SheetRow type="button" aria-expanded={panel === 'formulas'} onClick={() => toggle('formulas')}>Формули</SheetRow>
       {panel === 'formulas' && (
         <FlowFormulaSettings {...shared} knownGroups={knownGroups} totalsByPath={totalsByPath}
-          createFormulaId={nanoid} />
+          results={calculations.results} evaluate={calculations.evaluateFormulas} createFormulaId={nanoid} />
       )}
     </>
   );
