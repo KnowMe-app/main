@@ -1,7 +1,9 @@
 // Налаштування розрахунків Flow на пристрої, окремо від платежів.
 import { FLOW_CALCULATION_KEY_PREFIX } from './flowCalculationStorageKey';
 import { FLOW_EXCHANGE_RATE_OPTIONS, normalizeCategoryPath } from './flowEntries';
-import { evaluateFlowFormulas } from './flowCompositeFormulas';
+import {
+  evaluateFlowFormulas, flowTermOp, isValidFlowFormulaTerm, parseFlowFormulaNumber, splitFlowFormulaChunks,
+} from './flowCompositeFormulas';
 
 const VERSION = 1;
 const MODES = new Set(FLOW_EXCHANGE_RATE_OPTIONS.map(option => option.value));
@@ -10,16 +12,26 @@ const isText = value => typeof value === 'string' && Boolean(value.trim());
 const emptySettings = () => ({ groupExchangeRateModes: {}, formulas: [] });
 const storageKey = ownerId => FLOW_CALCULATION_KEY_PREFIX + ownerId;
 
+const normalizeTerm = term => {
+  const op = flowTermOp(term);
+  if (term.kind === 'number') {
+    return { kind: 'number', op, value: String(parseFlowFormulaNumber(term.value)), percent: term.percent === true };
+  }
+  return { kind: term.kind, op, ref: term.ref };
+};
+
+// `rateMode` — курс еквівалента формули: порожній = як у її груп або загальний.
 const normalizeFormula = formula => {
   if (!isRecord(formula) || !isText(formula.id) || formula.id !== formula.id.trim()
       || !isText(formula.name) || !Array.isArray(formula.terms) || !formula.terms.length) return null;
-  if (formula.terms.some(term => !isRecord(term) || !['group', 'formula'].includes(term.kind)
-      || !isText(term.ref) || ![1, -1].includes(term.sign))) return null;
+  if (formula.terms.some((term, index) => !isRecord(term) || !isValidFlowFormulaTerm(term, index))) return null;
+  if (formula.rateMode !== undefined && formula.rateMode !== '' && !MODES.has(formula.rateMode)) return null;
   return {
     id: formula.id,
     name: formula.name.trim(),
     showOnMain: formula.showOnMain === true,
-    terms: formula.terms.map(({ kind, ref, sign }) => ({ kind, ref, sign })),
+    rateMode: formula.rateMode || '',
+    terms: formula.terms.map(normalizeTerm),
   };
 };
 
@@ -75,28 +87,79 @@ export const clearFlowCalculationSettings = (storage, ownerId) => {
 const isWithin = (path, parent) => path === parent || path.startsWith(parent + '/');
 
 // Повертаємо пари індексів операндів для попередження, а не змінюємо арифметику.
+// Лише доданки без множення й ділення: «Доходи − Доходи × 10%» — свідомий
+// розрахунок, а не подвійне врахування.
 export const findFlowFormulaOverlaps = (terms, formulas = []) => {
   const definitions = new Map(formulas.map(formula => [formula.id, formula]));
   const groupSources = (term, seen = new Set()) => {
     if (term.kind === 'group') return [term.ref];
-    if (seen.has(term.ref)) return [];
+    if (term.kind !== 'formula' || seen.has(term.ref)) return [];
     const definition = definitions.get(term.ref);
     if (!definition) return [];
     const nextSeen = new Set([...seen, term.ref]);
     return definition.terms.flatMap(source => groupSources(source, nextSeen));
   };
-  const sources = terms.map(term => groupSources(term));
+  const additive = new Set(splitFlowFormulaChunks(terms)
+    .filter(chunk => chunk.items.length === 1)
+    .map(chunk => chunk.items[0].index));
+  const sources = terms.map((term, index) => (additive.has(index) ? groupSources(term) : []));
   const overlaps = [];
   terms.forEach((left, index) => {
     terms.slice(index + 1).forEach((right, offset) => {
       const rightIndex = index + offset + 1;
-      const duplicate = left.kind === right.kind && left.ref === right.ref;
+      if (!additive.has(index) || !additive.has(rightIndex)) return;
+      const duplicate = left.kind !== 'number' && left.kind === right.kind && left.ref === right.ref;
       const intersects = sources[index].some(a =>
         sources[rightIndex].some(b => isWithin(a, b) || isWithin(b, a)));
       if (duplicate || intersects) overlaps.push([index, rightIndex]);
     });
   });
   return overlaps;
+};
+
+// Верхні групи, з яких формула бере суми, з урахуванням вкладених формул.
+export const listFlowFormulaGroups = (formula, formulas = []) => {
+  const definitions = new Map(formulas.map(item => [item.id, item]));
+  const groups = new Set();
+  const visit = (item, seen) => {
+    (item?.terms || []).forEach(term => {
+      if (term.kind === 'group') groups.add(term.ref.split('/')[0]);
+      if (term.kind === 'formula' && !seen.has(term.ref)) {
+        visit(definitions.get(term.ref), new Set([...seen, term.ref]));
+      }
+    });
+  };
+  visit(formula, new Set([formula?.id]));
+  return [...groups];
+};
+
+// Еквівалент формули — за курсом на сьогодні: власний курс формули, інакше
+// спільний власний курс усіх її груп, інакше загальний (з ручним USD/UAH).
+export const resolveFlowFormulaRates = ({
+  formula, formulas = [], groupExchangeRateModes = {}, exchangeRateMode = 'current',
+  customUsdRate = '', ratesForMode = () => null,
+}) => {
+  const groupModes = listFlowFormulaGroups(formula, formulas).map(group =>
+    (Object.prototype.hasOwnProperty.call(groupExchangeRateModes, group) ? groupExchangeRateModes[group] : ''));
+  let mode = exchangeRateMode || 'current';
+  let source = 'global';
+  if (MODES.has(formula?.rateMode)) {
+    mode = formula.rateMode;
+    source = 'formula';
+  } else if (groupModes.length && groupModes[0] && groupModes.every(item => item === groupModes[0])) {
+    mode = groupModes[0];
+    source = 'group';
+  }
+  const rates = ratesForMode(mode) || {};
+  const positive = value => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
+  const manualUsd = source === 'global' ? positive(String(customUsdRate || '').replace(',', '.')) : null;
+  return { mode, source, usd: manualUsd || positive(rates.usd), eur: positive(rates.eur), manualUsd: Boolean(manualUsd) };
+};
+
+export const convertFlowFormulaResult = (result, rates) => {
+  const uah = Number.isFinite(result?.uah) ? result.uah : null;
+  const convert = rate => (uah === null || !rate ? null : uah / rate);
+  return { uah, usd: convert(rates?.usd), eur: convert(rates?.eur) };
 };
 
 export const validateFlowFormulaDraft = ({ draft, formulas = [], knownGroups = [], totalsByPath = {} }) => {

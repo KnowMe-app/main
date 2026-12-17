@@ -742,6 +742,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
           }).exchangeRateMode === 'nbu' || !hasStoredFx;
         })
         .map(row => row.date)
+        .concat(calculations.needsTodayNbuRate ? [todayYmd()] : [])
         .filter(date => !historicalRatesByDate[date])
     )];
 
@@ -778,7 +779,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     return () => {
       cancelled = true;
     };
-  }, [exchangeRateMode, flowRows, historicalRatesByDate, groupExchangeRateModes]);
+  }, [exchangeRateMode, flowRows, historicalRatesByDate, groupExchangeRateModes, calculations.needsTodayNbuRate]);
 
   useEffect(() => {
     if (!ownerId) return;

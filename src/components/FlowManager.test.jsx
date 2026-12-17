@@ -94,11 +94,11 @@ describe('FlowManager', () => {
     fireEvent.click(sheet.getByText('Формули'));
     fireEvent.click(sheet.getByText('Додати формулу'));
     fireEvent.change(sheet.getByLabelText('Назва формули'), { target: { value: 'Разом' } });
-    fireEvent.change(sheet.getByLabelText('Джерело 1'), { target: { value: 'Дім' } });
+    fireEvent.change(sheet.getByLabelText('Джерело 1'), { target: { value: 'group:Дім' } });
     fireEvent.click(sheet.getByLabelText('Показувати на головному екрані'));
     fireEvent.click(sheet.getByText('Зберегти'));
     fireEvent.click(sheet.getByText('Готово'));
-    expect(screen.getByTestId('flow-selected-formula-results').textContent).toMatch(/Разом: 19\s410 грн/);
+    expect(screen.getByTestId('flow-selected-formula-results').textContent).toMatch(/Разом19\s410 грн/);
     unmount();
     renderFlow();
     await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalledTimes(2));

@@ -13,7 +13,7 @@ describe('strict category totals for composite Flow formulas', () => {
 
   beforeEach(() => resolveFlowExchangeRatesForMode.mockReturnValue(options.exchangeRates));
 
-  it('combines exact paths at their own group rates with no reconversion', () => {
+  it('keeps exact paths at their own group rates and combines formulas in UAH', () => {
     const totalsByPath = sumFlowCategoryTotalsStrict({
       ...options,
       rows: [
@@ -28,7 +28,10 @@ describe('strict category totals for composite Flow formulas', () => {
         { kind: 'group', ref: 'Current', sign: -1 },
       ] }],
     });
-    expect(result[0].totals).toEqual({ uah: 4000, usd: 70, eur: 60 });
+    expect(totalsByPath['Historical/Sub']).toEqual({ uah: 6000, usd: 120, eur: 100 });
+    expect(totalsByPath.Current).toEqual({ uah: 2000, usd: 50, eur: 40 });
+    // Еквівалент формули рахується один раз за сьогоднішнім курсом (useFlowCalculations).
+    expect(result[0].uah).toBe(4000);
   });
 
   it('does not use stale currency equivalents or zero for a missing NBU rate', () => {

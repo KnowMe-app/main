@@ -9,6 +9,8 @@ const {
   findFlowFormulaOverlaps,
   validateFlowFormulaDraft,
   findFlowFormulaDependents,
+  resolveFlowFormulaRates,
+  convertFlowFormulaResult,
 } = require('./flowCalculationSettings');
 
 const makeStorage = () => {
@@ -19,9 +21,9 @@ const makeStorage = () => {
     removeItem: key => data.delete(key),
   };
 };
-const group = (ref, sign = 1) => ({ kind: 'group', ref, sign });
-const link = ref => ({ kind: 'formula', ref, sign: 1 });
-const definition = (id, terms, showOnMain = false) => ({ id, name: id, terms, showOnMain });
+const group = (ref, sign = 1) => ({ kind: 'group', ref, op: sign === -1 ? '-' : '+' });
+const link = ref => ({ kind: 'formula', ref, op: '+' });
+const definition = (id, terms, showOnMain = false) => ({ id, name: id, terms, showOnMain, rateMode: '' });
 
 describe('Flow calculation settings on device', () => {
   it('persists only valid top-level modes and explicitly enabled visibility per owner', () => {
@@ -57,12 +59,34 @@ describe('Flow calculation settings on device', () => {
     const a = definition('a', [group('Removed')]);
     expect(normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [a, a] })).toBeNull();
     expect(normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [definition('a', [])] })).toBeNull();
-    expect(normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [a] }).formulas).toEqual([a]);
+    expect(normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [a] }).formulas).toEqual([
+      { id: 'a', name: 'a', showOnMain: false, rateMode: '', terms: [{ kind: 'group', op: '+', ref: 'Removed' }] },
+    ]);
+    expect(normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [
+      { ...a, rateMode: 'bogus' },
+    ] })).toBeNull();
+  });
+
+  it('stores numbers canonically and keeps percent and rate choices', () => {
+    const saved = normalizeFlowCalculationSettings({ groupExchangeRateModes: {}, formulas: [{
+      id: 'n', name: ' Податок ', rateMode: 'nbu', terms: [
+        { kind: 'number', op: '+', value: '1 000,50' }, { kind: 'number', op: '*', value: '5', percent: true },
+      ],
+    }] });
+    expect(saved.formulas[0]).toEqual({ id: 'n', name: 'Податок', showOnMain: false, rateMode: 'nbu', terms: [
+      { kind: 'number', op: '+', value: '1000.5', percent: false }, { kind: 'number', op: '*', value: '5', percent: true },
+    ] });
   });
 
   it('warns about repeated operands or ancestor/child overlap but not neighboring group names', () => {
     expect(findFlowFormulaOverlaps([group('A'), group('A/Sub', -1), group('AB'), link('x'), link('x')]))
       .toEqual([[0, 1], [3, 4]]);
+  });
+
+  it('does not warn when an overlapping group is scaled on purpose', () => {
+    expect(findFlowFormulaOverlaps([
+      group('Income'), { kind: 'group', ref: 'Income', op: '-' }, { kind: 'number', value: '10', op: '*', percent: true },
+    ])).toEqual([]);
   });
 
   it('validates the draft against existing dependencies and known groups', () => {
@@ -110,5 +134,32 @@ describe('planFlowGroupChange', () => {
     const plan = planFlowGroupChange(before, { from: 'A' });
     expect(plan.after.groupExchangeRateModes).toEqual({ B: 'sell' });
     expect(plan.after.formulas).toEqual(before.formulas);
+  });
+});
+
+describe('formula equivalents at today\'s rate', () => {
+  const rates = { current: { usd: 41.5, eur: 48 }, nbu: { usd: 42, eur: 49 }, sell: { usd: 43, eur: 50 } };
+  const ratesForMode = mode => rates[mode] || null;
+  const base = { exchangeRateMode: 'current', ratesForMode, customUsdRate: '' };
+  const formulas = [definition('x', [group('A/One'), group('B', -1)]), definition('y', [link('x')])];
+
+  it('uses the global rate and manual USD/UAH unless groups or the formula choose a rate', () => {
+    expect(resolveFlowFormulaRates({ ...base, formula: formulas[1], formulas, customUsdRate: '40' }))
+      .toMatchObject({ mode: 'current', source: 'global', usd: 40, eur: 48, manualUsd: true });
+    expect(resolveFlowFormulaRates({
+      ...base, formula: formulas[1], formulas, groupExchangeRateModes: { A: 'sell', B: 'sell' }, customUsdRate: '40',
+    })).toMatchObject({ mode: 'sell', source: 'group', usd: 43, eur: 50, manualUsd: false });
+    expect(resolveFlowFormulaRates({
+      ...base, formula: formulas[0], formulas, groupExchangeRateModes: { A: 'sell' },
+    })).toMatchObject({ mode: 'current', source: 'global' });
+    expect(resolveFlowFormulaRates({
+      ...base, formula: { ...formulas[0], rateMode: 'nbu' }, formulas, groupExchangeRateModes: { A: 'sell', B: 'sell' },
+    })).toMatchObject({ mode: 'nbu', source: 'formula', usd: 42, eur: 49 });
+  });
+
+  it('converts once and leaves a missing rate unavailable', () => {
+    expect(convertFlowFormulaResult({ uah: 840 }, { usd: 42, eur: null })).toEqual({ uah: 840, usd: 20, eur: null });
+    expect(convertFlowFormulaResult({ uah: null, error: 'cycle' }, { usd: 42, eur: 49 }))
+      .toEqual({ uah: null, usd: null, eur: null });
   });
 });
