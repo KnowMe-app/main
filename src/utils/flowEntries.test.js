@@ -11,6 +11,10 @@ const {
   resolveFlowGroupRateOptions,
   resolveFlowDisplayAmount,
   formatFlowEntryCount,
+  formatFlowAmountForInput,
+  parseFlowOriginalCurrencyAmount,
+  resolveFlowGroupRateMode,
+  sumFlowCategoryTotalsStrict,
 } = require('./flowEntries');
 
 describe('parseFlowEntryLine', () => {
@@ -240,7 +244,9 @@ describe('group exchange rate overrides', () => {
     expect(sumFlowCategoryTotals({ ...options, rows: [row] })['Renovation/Materials'].usd).toBe(100);
     const formula = { ...row, amount: '=100*USD' };
     expect(resolveFlowDisplayAmount({ ...options, row: formula, amount: formula.amount })).toBe('5000');
-    expect(sumFlowCategoryTotals({ ...options, rows: [formula] })['Renovation/Materials'].usd).toBe(125);
+    // «=100*USD» — запис в оригінальній валюті: у $ він рівно 100, без
+    // конвертації туди й назад (17.12.2026, рішення власниці продукту).
+    expect(sumFlowCategoryTotals({ ...options, rows: [formula] })['Renovation/Materials'].usd).toBe(100);
     expect(resolveFlowDisplayAmount({ ...options, row: historic, amount: '=100*USD' })).toBe('4000');
   });
 
@@ -260,5 +266,73 @@ describe('formatFlowEntryCount', () => {
       '1 запис', '2 записи', '4 записи', '5 записів', '11 записів', '12 записів',
       '21 запис', '22 записи', '25 записів', '101 запис', '111 записів',
     ]);
+  });
+});
+
+describe('original-currency rows and subgroup rates (17.12.2026)', () => {
+  const { resolveFlowExchangeRatesForMode } = require('components/config');
+  beforeEach(() => resolveFlowExchangeRatesForMode.mockImplementation(rates => rates));
+  afterEach(() => resolveFlowExchangeRatesForMode.mockReset());
+  const options = {
+    exchangeRateMode: 'current',
+    exchangeRates: { usd: 45, eur: 50 },
+    historicalRatesByDate: { '2026-01-01': { usd: 42, eur: 48 } },
+    customUsdRate: '',
+    groupExchangeRateModes: { PerfectTown: 'nbu' },
+  };
+
+  it('parses «40000 USD», «$40000», «500 €», «300 дол» as an amount in that currency', () => {
+    expect(parseFlowEntryLine('01.01.2026 40000 USD Додаткова сума', '2026-01-01')).toMatchObject({
+      date: '2026-01-01', amount: '=40000*USD', description: 'Додаткова сума',
+    });
+    expect(parseFlowEntryLine('$40000 аванс', '2026-01-01')).toMatchObject({ amount: '=40000*USD', description: 'аванс' });
+    expect(parseFlowEntryLine('500,5 € штори', '2026-01-01')).toMatchObject({ amount: '=500.5*EUR', description: 'штори' });
+    expect(parseFlowEntryLine('17.12.2026 $40000 аванс', '2026-01-01'))
+      .toMatchObject({ date: '2026-12-17', amount: '=40000*USD', description: 'аванс' });
+    expect(parseFlowEntryLine('17.12.2026 €500 штори', '2026-01-01')).toMatchObject({ amount: '=500*EUR' });
+    expect(parseFlowEntryLine('300 дол', '2026-01-01')).toMatchObject({ amount: '=300*USD', description: '' });
+    expect(parseFlowEntryLine('1200 доставка', '2026-01-01')).toMatchObject({ amount: '1200', description: 'доставка' });
+    expect(parseFlowEntryLine('1200 оренда курс 41', '2026-01-01')).toMatchObject({ amount: '1200', customUsdRate: '41' });
+    expect(formatFlowAmountForInput('=40000*USD')).toBe('40000 USD');
+    expect(formatFlowAmountForInput('=2*3')).toBe('=2*3');
+    expect(parseFlowOriginalCurrencyAmount('=80.37*USD')).toEqual({ currency: 'usd', value: 80.37 });
+    expect(parseFlowOriginalCurrencyAmount('=80*USD+1')).toBeNull();
+  });
+
+  it('counts a dollar row as exactly its dollars, with hryvnias only for display', () => {
+    const rows = [
+      { group: 'PerfectTown', date: '2026-01-01', amount: '=40000*USD' },
+      { group: 'PerfectTown', date: '2026-01-01', amount: '4200' },
+    ];
+    const totals = sumFlowCategoryTotalsStrict({ ...options, rows }).PerfectTown;
+    expect(totals.uah).toBe(40000 * 42 + 4200);
+    expect(totals.usd).toBeCloseTo(40000 + 100, 6);
+    expect(totals.eur).toBeCloseTo((40000 * 42) / 48 + 4200 / 48, 6);
+    // Ручний курс рядка міняє гривні, але не долари.
+    const fixed = sumFlowCategoryTotalsStrict({ ...options, rows: [{ ...rows[0], customUsdRate: '41' }] }).PerfectTown;
+    expect(fixed).toMatchObject({ uah: 1640000, usd: 40000 });
+    expect(calculateFlowRowCurrencyAmount({
+      ...options, currency: 'usd', row: { ...rows[0], amount: '1680000', originalAmount: '=40000*USD' },
+    })).toBe(40000);
+    expect(getFlowRowDisplayCurrency({ amount: '=500*EUR' }, 'usd')).toBe('eur');
+    // Немає курсу на дату — гривні невідомі, долари все одно точні.
+    const future = sumFlowCategoryTotalsStrict({ ...options, rows: [{ ...rows[0], date: '2026-12-21' }] }).PerfectTown;
+    expect(future).toMatchObject({ uah: null, usd: 40000, eur: null });
+  });
+
+  it('a subgroup can have its own rate mode, otherwise inherits its group', () => {
+    const modes = { Надходження: 'current', 'Надходження/PTTotal': 'nbu' };
+    expect(resolveFlowGroupRateMode('Надходження/PTTotal', modes)).toBe('nbu');
+    expect(resolveFlowGroupRateMode('Надходження/Інше', modes)).toBe('current');
+    expect(resolveFlowGroupRateMode('Надходження', modes)).toBe('current');
+    expect(resolveFlowGroupRateMode('Інше/PTTotal', modes)).toBeUndefined();
+    expect(resolveFlowGroupRateOptions({
+      groupPath: 'Надходження/PTTotal', groupExchangeRateModes: modes, exchangeRateMode: 'sell', customUsdRate: '41',
+    })).toEqual({ exchangeRateMode: 'nbu', customUsdRate: '' });
+    const totals = sumFlowCategoryTotalsStrict({
+      ...options, groupExchangeRateModes: modes,
+      rows: [{ group: 'Надходження/PTTotal', date: '2026-01-01', amount: '42000' }],
+    });
+    expect(totals['Надходження/PTTotal'].usd).toBeCloseTo(1000, 6);
   });
 });

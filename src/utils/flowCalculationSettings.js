@@ -1,6 +1,6 @@
 // Налаштування розрахунків Flow на пристрої, окремо від платежів.
 import { FLOW_CALCULATION_KEY_PREFIX } from './flowCalculationStorageKey';
-import { FLOW_EXCHANGE_RATE_OPTIONS, normalizeCategoryPath } from './flowEntries';
+import { FLOW_EXCHANGE_RATE_OPTIONS, normalizeCategoryPath, resolveFlowGroupRateMode } from './flowEntries';
 import {
   evaluateFlowFormulas, flowTermOp, isValidFlowFormulaTerm, parseFlowFormulaNumber, splitFlowFormulaChunks,
 } from './flowCompositeFormulas';
@@ -49,7 +49,7 @@ export const normalizeFlowCalculationSettings = value => {
   if (!isRecord(value) || !isRecord(value.groupExchangeRateModes) || !Array.isArray(value.formulas)) return null;
   const groupExchangeRateModes = Object.fromEntries(
     Object.entries(value.groupExchangeRateModes).filter(([path, mode]) =>
-      isText(path) && normalizeCategoryPath(path) === path && !path.includes('/') && MODES.has(mode))
+      isText(path) && normalizeCategoryPath(path) === path && path.split('/').length <= 2 && MODES.has(mode))
   );
   const formulas = value.formulas.map(normalizeFormula);
   if (formulas.some(item => !item) || new Set(formulas.map(item => item.id)).size !== formulas.length) return null;
@@ -125,13 +125,13 @@ export const findFlowFormulaOverlaps = (terms, formulas = []) => {
   return overlaps;
 };
 
-// Верхні групи, з яких формула бере суми, з урахуванням вкладених формул.
+// Групи й підгрупи, з яких формула бере суми, з урахуванням вкладених формул.
 export const listFlowFormulaGroups = (formula, formulas = []) => {
   const definitions = new Map(formulas.map(item => [item.id, item]));
   const groups = new Set();
   const visit = (item, seen) => {
     (item?.terms || []).forEach(term => {
-      if (term.kind === 'group') groups.add(term.ref.split('/')[0]);
+      if (term.kind === 'group') groups.add(term.ref);
       if (term.kind === 'formula' && !seen.has(term.ref)) {
         visit(definitions.get(term.ref), new Set([...seen, term.ref]));
       }
@@ -148,7 +148,7 @@ export const resolveFlowFormulaRates = ({
   customUsdRate = '', ratesForMode = () => null,
 }) => {
   const groupModes = listFlowFormulaGroups(formula, formulas).map(group =>
-    (Object.prototype.hasOwnProperty.call(groupExchangeRateModes, group) ? groupExchangeRateModes[group] : ''));
+    resolveFlowGroupRateMode(group, groupExchangeRateModes) || '');
   let mode = exchangeRateMode || 'current';
   let source = 'global';
   if (MODES.has(formula?.rateMode)) {
@@ -247,11 +247,16 @@ export const planFlowGroupChange = (before, { from, to, merge = false, clear = f
   const rates = { ...before.groupExchangeRateModes };
   if (clear) {
     Object.keys(rates).forEach(key => delete rates[key]);
-  } else if (Object.prototype.hasOwnProperty.call(rates, from)) {
-    if (to && !merge && !Object.prototype.hasOwnProperty.call(rates, to)) {
-      Object.defineProperty(rates, to, { value: rates[from], enumerable: true });
-    }
-    delete rates[from];
+  } else {
+    // Курс групи й курси її підгруп ідуть за нею: «PTTotal» → «Надходження/PTTotal».
+    // Ключ глибше за підгрупу не зберігається (див. normalize), тож такий курс губиться.
+    Object.keys(rates).filter(key => isWithin(key, from)).forEach(key => {
+      const target = to ? to + key.slice(from.length) : '';
+      if (target && target.split('/').length <= 2 && !merge && !Object.prototype.hasOwnProperty.call(rates, target)) {
+        Object.defineProperty(rates, target, { value: rates[key], enumerable: true, configurable: true, writable: true });
+      }
+      delete rates[key];
+    });
   }
   const formulas = !to ? before.formulas : before.formulas.map(formula => ({
     ...formula,

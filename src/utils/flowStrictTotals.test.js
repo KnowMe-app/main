@@ -47,7 +47,7 @@ describe('strict category totals for composite Flow formulas', () => {
     expect(result.Current).toEqual({ uah: -1000, usd: -25, eur: -20 });
   });
 
-  it('preserves unresolved UAH formulas as unavailable, even with other valid entries', () => {
+  it('keeps hryvnias unavailable for a dollar row without a rate, but its dollars exact', () => {
     const result = sumFlowCategoryTotalsStrict({
       ...options,
       rows: [
@@ -55,7 +55,9 @@ describe('strict category totals for composite Flow formulas', () => {
         { group: 'Historical', date: '2026-12-01', amount: '1000' },
       ],
     });
-    expect(result.Historical).toEqual({ uah: null, usd: null, eur: null });
+    // «=100*USD» — 100 $ рівно, навіть без курсу на дату: невідомі лише гривні
+    // та євро (17.12.2026, записи в оригінальній валюті).
+    expect(result.Historical).toEqual({ uah: null, usd: 120, eur: null });
   });
 
   it('honors row rates for the row formula, but group rates for equivalents', () => {
@@ -67,7 +69,8 @@ describe('strict category totals for composite Flow formulas', () => {
         { group: 'Current', date: '2026-12-01', amount: '=100*USD' },
       ],
     });
-    expect(result.Historical).toEqual({ uah: 3000, usd: 60, eur: 50 });
+    // Ручний курс рядка дає гривні, а доларів у доларовому записі рівно 100.
+    expect(result.Historical).toEqual({ uah: 3000, usd: 100, eur: 50 });
     expect(result.Current).toEqual({ uah: 3200, usd: 100, eur: 64 });
   });
 

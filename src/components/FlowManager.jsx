@@ -169,6 +169,8 @@ import {
   normalizeFlowAmount,
   parseFlowEntriesByDatesAndGroups,
   parseFlowEntryLine,
+  formatFlowAmountForInput,
+  parseFlowOriginalCurrencyAmount,
   resolveFlowDisplayAmount,
   resolveFlowFallbackDate,
   sanitizeEntryKeyChunk,
@@ -1308,7 +1310,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
     setEditingKey(key);
     const formattedRowRate = formatCustomUsdRate(row.customUsdRate);
     const formattedRowEurRate = formatCustomUsdRate(row.customEurRate);
-    const baseLine = `${formatDisplayDate(row.date)} ${row.amount} ${row.description}`.trim();
+    const baseLine = `${formatDisplayDate(row.date)} ${formatFlowAmountForInput(row.amount)} ${row.description}`.trim();
     const rateSuffix = formattedRowEurRate
       ? ` курс ${formattedRowEurRate} €`
       : formattedRowRate
@@ -1431,16 +1433,20 @@ export const FlowManager = ({ ownerId, viewerId }) => {
       .map(({ value, currency }) => `${formatFlowMoney(value)} ${FLOW_CURRENCY_SIGNS[currency]}`)
       .join(' · ');
   const rowEquivalentText = row => {
-    if (!labelCurrencies.length) return '';
+    const original = parseFlowOriginalCurrencyAmount(row.amount);
     const amount = resolveFlowDisplayAmount({ amount: row.amount, row, ...rateOptions });
-    if (!hasStoredFlowAmount(amount)) return '';
+    // Немає курсу на дату: гривні невідомі, але сума у валюті запису точна — її й показуємо.
+    if (!hasStoredFlowAmount(amount)) {
+      return original ? formatEquivalents([{ currency: original.currency, value: original.value }]) : '';
+    }
+    if (!labelCurrencies.length) return '';
     // Одна валюта: курс, вписаний у рядок («курс 50.75 €»), важить більше.
     const currencies = labelCurrencies.length === 1
       ? [getFlowRowDisplayCurrency(row, labelCurrencies[0])]
       : labelCurrencies;
     return formatEquivalents(currencies.map(currency => ({
       currency,
-      value: calculateFlowRowCurrencyAmount({ row: { ...row, amount }, currency, ...rateOptions }),
+      value: calculateFlowRowCurrencyAmount({ row: { ...row, amount, originalAmount: row.amount }, currency, ...rateOptions }),
     })));
   };
   const totalsEquivalentText = totals =>
@@ -2123,7 +2129,12 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                 Курс валют
                 <small>{getFlowExchangeRateModeLabel(exchangeRateMode)}{customUsdRate ? ` · 1 $ = ${customUsdRate}` : ''}</small>
               </SheetRow>
-              <FlowCalculationSettings calculations={calculations} groups={allGroups} knownGroups={allCategories} />
+              <FlowCalculationSettings
+                calculations={calculations}
+                groups={allGroups}
+                subgroupsByGroup={groupedCategories}
+                knownGroups={allCategories}
+              />
               <SheetRow
                 type="button"
                 onClick={() => {
@@ -2227,6 +2238,7 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                           style={{ width: 'auto', flex: '1 1 160px' }}
                           value={renamingCategory.draft}
                           list="flow-rename-category-options"
+                          title="Щоб зробити підгрупою, впишіть «Група/Назва», напр. «Надходження/PTTotal»"
                           onChange={e => setRenamingCategory(prev => ({ ...prev, draft: e.target.value }))}
                           onBlur={() => submitCategoryRename(category)}
                           onKeyDown={e => {
@@ -2298,8 +2310,15 @@ export const FlowManager = ({ ownerId, viewerId }) => {
                     );
                   })}
               </ChipRow>
+              {/* Підказка «Надходження/PTTotal»: група стає підгрупою надходжень,
+                  тобто рахується як надходження разом з курсом і формулами. */}
               <datalist id="flow-rename-category-options">
-                {renameCategorySuggestions.map(category => (
+                {[
+                  ...(renamingCategory.source && !renamingCategory.source.includes('/')
+                    && renamingCategory.source !== incomeGroup
+                    ? [`${incomeGroup}/${renamingCategory.source}`] : []),
+                  ...renameCategorySuggestions,
+                ].map(category => (
                   <option key={category} value={category} />
                 ))}
               </datalist>
