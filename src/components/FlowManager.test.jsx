@@ -231,7 +231,8 @@ describe('FlowManager', () => {
     await waitFor(() => expect(mockConfig.fetchFlowData).toHaveBeenCalled());
     const toggle = screen.getAllByTestId('flow-group-toggle').find(item => item.textContent.includes('Аванс'));
     if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
-    const row = await screen.findByText('Додаткова сума');
-    expect(row.closest('[data-testid="flow-row"]').textContent).toMatch(/40\s000 \$/);
+    await screen.findByText('Додаткова сума');
+    const row = screen.getAllByTestId('flow-row').find(item => item.textContent.includes('Додаткова сума'));
+    expect(row.textContent).toMatch(/40\s000 \$/);
   });
 });
