@@ -193,7 +193,7 @@ test('flatten: коротка відповідь «Два» / «Так» лиш�
     { id: 5, type: 'message', date: '2026-06-01T10:04:00', text: 'Так', from: 'Оля', from_id: 'user111' },
   ] }] };
   const flat = flattenExport(data);
-  assert.deepEqual(flat.lines.map(line => line.msg), [1, 2, 4]);
+  assert.deepEqual(flat.lines.map(line => line.msg), [1, 2, 4, 5]);
   assert.equal(isReplyNoise('Два'), false);
   assert.equal(isReplyNoise('Ахаха 😂'), true);
   const chat = parts.parseChat(`${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
@@ -465,4 +465,19 @@ test('mergeSeed, missingIds, needsAttention', () => {
   assert.equal(needsAttention('draft-extend D1'), false);
   assert.equal(needsAttention('overlay (лише за іменем — перевірити)'), true);
   assert.equal(needsAttention('new draft (none)'), true);
+});
+
+test('контекст ↑ лише для справді сусіднього повідомлення; «Так» одразу після запитання лишається', () => {
+  const msg = (id, date, text, from) => ({ id, type: 'message', date, text, from, from_id: from === 'Ліна' ? 'user222' : 'user111' });
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    msg(1, '2026-06-01T10:00:00', 'Ти заміжня?', 'Ліна'),
+    msg(2, '2026-06-02T10:00:00', 'Ні', 'Оля'),
+    msg(3, '2026-06-02T10:01:00', 'Звісно', 'Оля'),
+    msg(4, '2026-06-03T10:00:00', 'Діти є?', 'Ліна'),
+    msg(5, '2026-06-03T10:02:00', 'Так', 'Оля'),
+  ] }] });
+  assert.deepEqual(flat.lines.map(line => line.msg), [1, 3, 4, 5]);
+  const chat = parts.parseChat(`${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
+  assert.equal(parts.questionFor(chat.byMsg['3'], chat), null);
+  assert.equal(parts.questionFor(chat.byMsg['5'], chat).msg, '4');
 });

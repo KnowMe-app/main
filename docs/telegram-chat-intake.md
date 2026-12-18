@@ -402,7 +402,9 @@ repository (personal data).
   messages, 5 min before to 10 min after) chatter under 100 characters without
   digits. Short answers outside the game («Я Полтава») are kept: they are facts.
   A reply (`reply_to_message_id`) is never noise unless it is only thanks,
-  laughter or emoji: «Два», «Так», «Ні» to a question are facts.
+  laughter or emoji: «Два», «Так», «Ні» to a question are facts. The same
+  holds for a message without ↩ that directly follows someone else's question
+  within 10 minutes.
   Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
   `joined`; those who only joined appear with no lines. A forwarded message
   (`forwarded_from`) starts with «↪переслано від <автор>:» («прихованого
@@ -495,7 +497,8 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    else's — not her fact) or `(немає в chat.txt)`. A short answer (≤40
    characters) to someone else's question is always shown with the question:
    the replied message, or — without ↩ — the previous message of the chat
-   (`↑id [idX] …?`). `(+N без фактів)` counts the hidden rest.
+   only when it is truly adjacent (message number one less; anything dropped
+   or deleted in between breaks the link) (`↑id [idX] …?`). `(+N без фактів)` counts the hidden rest.
    A person without such messages: up to 5 messages are shown in full
    (`— без ключових слів, усі N:`), otherwise one line `— без фактів (N
    повідомлень; view --ids idN --all)` — open it when the count or the

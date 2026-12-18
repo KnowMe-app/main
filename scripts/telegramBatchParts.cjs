@@ -105,7 +105,10 @@ const isFactLine = line => Boolean(line.flags) || line.text.length >= LONG_LINE 
  */
 const questionFor = (line, chat) => {
   if (line.text.length > SHORT_ANSWER) return null;
-  const id = line.reply || chat.prev?.[line.msg];
+  // Без ↩ — лише справді сусіднє повідомлення (номер на 1 менший): якщо між
+  // ними щось відсіяли чи видалили, зв'язку не вигадуємо.
+  const before = chat.prev?.[line.msg];
+  const id = line.reply || (before && Number(before) === Number(line.msg) - 1 ? before : null);
   const context = id && chat.byMsg[id];
   return context && context.sender !== line.sender && context.text.includes('?') ? context : null;
 };

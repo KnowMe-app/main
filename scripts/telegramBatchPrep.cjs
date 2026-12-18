@@ -92,6 +92,7 @@ const userNumber = fromId => {
  * цифр — загадки й підказки, а не факти.
  */
 const GAME_GAP_MS = 30 * 60000;
+const ANSWER_GAP_MS = 10 * 60000;
 const gameWindows = (messages, isBot) => {
   const times = messages.filter(isBot).map(message => Date.parse(message.date)).filter(Number.isFinite).sort((a, b) => a - b);
   const series = [];
@@ -175,6 +176,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
     return sender;
   };
   const windows = gameWindows(asList(chat.messages), message => message.type !== 'service' && isBotMessage(message, bots));
+  let lastMessage = null;
   asList(chat.messages).forEach(message => {
     const date = String(message.date ?? '').slice(0, 16);
     if (message.type === 'service') {
@@ -199,11 +201,16 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       return;
     }
     if (isBotMessage(message, bots)) return;
+    const previous = lastMessage;
+    lastMessage = { id, text: textOf(message.text), time: Date.parse(message.date) };
     const sender = touch(id, message.from, date);
     sender.messages += 1;
     const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
       .filter(Boolean).join(' ');
-    const noise = message.reply_to_message_id ? isReplyNoise(text) : isNoise(text);
+    // Коротка відповідь без ↩ одразу після чужого запитання (≤10 хв) — теж відповідь.
+    const answers = message.reply_to_message_id || (previous && previous.id !== id
+      && previous.text.includes('?') && Date.parse(message.date) - previous.time <= ANSWER_GAP_MS);
+    const noise = answers ? isReplyNoise(text) : isNoise(text);
     if (!text || (!hasContact(text) && noise) || (inGame(windows, message.date) && isGameChatter(text))) return;
     sender.kept += 1;
     lines.push({ msg: message.id, date, id, reply: message.reply_to_message_id || null, text: withForward(message, text) });
