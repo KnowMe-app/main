@@ -469,16 +469,21 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    reproductive lines of the inspector's note (cut to 130 characters, with a
    count of the rest and the `notes --ids=` call for them); then only the
    messages that may carry a fact (cues `⚑…`, digits, Schema, medical,
-   travel and reproductive keywords, a preposition before a capitalised
-   name — «з Полтави», every message of 200+ characters), each reply with
+   symptoms and medicines, money, city names, travel and reproductive
+   keywords, a preposition before a capitalised name — «з Полтави», «на
+   Лузанівці», every message of 80+ characters), each reply with
    its context right below: `↩id [вона]`, `[idX]` (someone else's — not her
    fact) or `(немає в chat.txt)`; `(+N без фактів)` counts the hidden rest.
    A person without such messages: up to 5 messages are shown in full
    (`— без ключових слів, усі N:`), otherwise one line `— без фактів (N
    повідомлень; view --ids idN --all)` — open it when the count or the
    context suggests more. Measured on a
-   93-person batch: ~40 % of the lines, every recorded fact but one long
-   message (now covered by the 200-character rule). If a person looks
+   93-person batch: ~55 % of the lines (~75 % of the text); a random sample of
+   the hidden rest was greetings, support and small talk. The first version
+   (keywords only, 200+ characters) hid about one in five longer messages
+   with a fact («з животом», «загроза, по швидкій», «згусток», medicines,
+   «на дифі») — when a part of a batch shows such a miss, add the word to
+   `FACT_RE` with a test rather than reading `chat.txt` whole. If a person looks
    incomplete, `view --ids idN --all` shows everything.
 2. `add --part K` reads a spec from stdin and writes `<dir>/plan-K.json`
    (items merged by key, a later spec replaces the item):
