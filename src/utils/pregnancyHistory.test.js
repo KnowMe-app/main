@@ -1,0 +1,112 @@
+import {
+  SYNTHETIC_PREGNANCY_HISTORY,
+  buildTimelineRows,
+  isPregnancyHistoryEmpty,
+  normalizePregnancyHistory,
+  parseAt,
+  pregnancyHistoryPath,
+  summarizePregnancyHistory,
+} from './pregnancyHistory';
+
+describe('pregnancyHistory', () => {
+  it('stores the history under one key next to inspector notes', () => {
+    expect(pregnancyHistoryPath('card1')).toBe('multiData/pregnancyHistory/card1');
+  });
+
+  it('parses full, month, year and approximate dates', () => {
+    expect(parseAt('2025-06-05')).toMatchObject({ sortKey: 20250605, text: '05.06.2025', approx: false });
+    expect(parseAt('2025-06')).toMatchObject({ sortKey: 20250600, text: '06.2025' });
+    expect(parseAt('~2023')).toMatchObject({ sortKey: 20230000, text: '≈2023', approx: true });
+    expect(parseAt('червень')).toBeNull();
+    expect(parseAt('')).toBeNull();
+  });
+
+  it('treats missing or broken data as an empty history', () => {
+    expect(isPregnancyHistoryEmpty(normalizePregnancyHistory(null))).toBe(true);
+    expect(isPregnancyHistoryEmpty(normalizePregnancyHistory('текст'))).toBe(true);
+    expect(isPregnancyHistoryEmpty(normalizePregnancyHistory({ cycles: { c1: 'x' } }))).toBe(true);
+  });
+
+  it('orders cycles by start and events chronologically, keeping undated events in place', () => {
+    const history = normalizePregnancyHistory({
+      cycles: {
+        b: { kind: 'surrogacy', events: { e1: { type: 'delivery', at: '2025-06' }, e0: { type: 'transfer', at: '2024-09', outcome: 'pregnancy' }, e2: { type: 'complication', label: 'без дати' } } },
+        a: { kind: 'own', events: { e1: { type: 'delivery', at: '2003' } } },
+        z: { kind: 'other', events: { e1: { type: 'loss', kind: 'ectopic' } } },
+      },
+    });
+    expect(history.cycles.map(cycle => cycle.key)).toEqual(['a', 'b']);
+    expect(history.cycles[1].events.map(event => event.key)).toEqual(['e0', 'e1', 'e2']);
+    expect(history.undated.map(cycle => cycle.key)).toEqual(['z']);
+  });
+
+  it('marks the pregnant phase from a successful transfer to the delivery', () => {
+    const [cycle] = normalizePregnancyHistory({
+      cycles: {
+        c: {
+          kind: 'surrogacy',
+          events: {
+            e1: { type: 'transfer', at: '2021-01', outcome: 'negative' },
+            e2: { type: 'transfer', at: '2021-03', outcome: 'pregnancy' },
+            e3: { type: 'complication', at: '2021-05' },
+            e4: { type: 'delivery', at: '2021-12' },
+          },
+        },
+      },
+    }).cycles;
+    expect(cycle.events.map(event => event.phase)).toEqual(['prep', 'pregnant', 'pregnant', 'pregnant']);
+    expect(cycle.outcome).toBe('birth');
+  });
+
+  it('starts a new attempt after a loss instead of continuing the lost pregnancy', () => {
+    const [cycle] = normalizePregnancyHistory({
+      cycles: {
+        c: {
+          kind: 'surrogacy',
+          events: {
+            e1: { type: 'transfer', at: '2021-03', outcome: 'pregnancy' },
+            e2: { type: 'loss', at: '2021-05', kind: 'missed' },
+            e3: { type: 'transfer', at: '2021-09', outcome: 'negative' },
+          },
+        },
+      },
+    }).cycles;
+    expect(cycle.events.map(event => event.phase)).toEqual(['pregnant', 'pregnant', 'prep']);
+    expect(cycle.events.map(event => event.phaseAfter)).toEqual(['pregnant', 'prep', 'prep']);
+  });
+
+  it('distinguishes ongoing, lost and never-pregnant cycles', () => {
+    const { cycles } = normalizePregnancyHistory({
+      cycles: {
+        c1: { kind: 'surrogacy', events: { e1: { type: 'transfer', at: '2020-01', outcome: 'negative' } } },
+        c2: { kind: 'surrogacy', events: { e1: { type: 'transfer', at: '2021-01', outcome: 'pregnancy' }, e2: { type: 'loss', at: '2021-03', kind: 'missed' } } },
+        c3: { kind: 'surrogacy', events: { e1: { type: 'delivery', at: '2022-02', outcome: 'neonatalDeath', weight: '680' } } },
+        c4: { kind: 'surrogacy', status: 'ongoing', events: { e1: { type: 'transfer', at: '2026-04', outcome: 'pregnancy' } } },
+      },
+    });
+    expect(cycles.map(cycle => cycle.outcome)).toEqual(['noPregnancy', 'loss', 'loss', 'ongoingPregnant']);
+  });
+
+  it('inserts a pause row with years only for a long gap', () => {
+    const rows = buildTimelineRows(normalizePregnancyHistory(SYNTHETIC_PREGNANCY_HISTORY));
+    const pauses = rows.filter(row => row.type === 'pause');
+    expect(pauses.map(row => [row.fromYear, row.toYear])).toEqual([[2008, 2013], [2013, 2019], [2021, 2025]]);
+    expect(rows.filter(row => row.type === 'cycle')).toHaveLength(5);
+  });
+
+  it('summarizes births, transfers, losses and complications', () => {
+    const summary = summarizePregnancyHistory(normalizePregnancyHistory(SYNTHETIC_PREGNANCY_HISTORY));
+    expect(summary).toMatchObject({
+      surrogacyBirths: 1,
+      ownBirths: 2,
+      transfers: 6,
+      successfulTransfers: 3,
+      failedTransfers: 3,
+      cancelledTransfers: 1,
+      losses: 1,
+      complications: 3,
+      surrogacyPrograms: 3,
+    });
+    expect(summary.ongoing.key).toBe('c05');
+  });
+});

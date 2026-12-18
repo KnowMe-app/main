@@ -1,0 +1,416 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { fetchPregnancyHistory } from './config';
+import {
+  SYNTHETIC_PREGNANCY_HISTORY,
+  buildTimelineRows,
+  isPregnancyHistoryEmpty,
+  normalizePregnancyHistory,
+  summarizePregnancyHistory,
+} from '../utils/pregnancyHistory';
+
+/**
+ * Вертикальна лінія історії вагітностей (вкладка з верхнього блоку картки).
+ *
+ * Читається згори вниз, від найдавнішого: кожен цикл (власна вагітність чи
+ * програма) — відрізок лінії. Тонкий пунктир — підготовка й невдалі спроби,
+ * суцільна кольорова лінія — вагітність, кінець — ❤ пологи або ✕ втрата.
+ * Довга перерва між циклами — окремий рядок з роками. Колір ніколи не єдиний
+ * носій змісту: кожна позначка має значок і підпис.
+ */
+
+const COLORS = {
+  text: '#1f2937',
+  muted: '#6b7280',
+  rail: '#cbd5e1',
+  pregnant: '#c2185b',
+  ongoing: '#6a1b9a',
+  success: '#2e7d32',
+  fail: '#c62828',
+  loss: '#424242',
+  warn: '#b26a00',
+  verify: '#8a4b00',
+  verifyBg: '#fff6e0',
+};
+
+const KIND_LABELS = {
+  own: 'Власна вагітність',
+  surrogacy: 'Програма СМ',
+  donation: 'Донорство',
+  other: 'Цикл',
+};
+
+const TRANSFER_OUTCOME_LABELS = {
+  pregnancy: 'прижився',
+  negative: 'не прижився',
+  biochemical: 'біохімічна',
+  ectopic: 'позаматкова',
+  miscarriage: 'викидень',
+  cancelled: 'скасовано',
+  unknown: 'результат невідомий',
+};
+
+const LOSS_LABELS = {
+  biochemical: 'біохімічна',
+  miscarriage: 'викидень',
+  missed: 'завмерла',
+  ectopic: 'позаматкова',
+  termination: 'переривання',
+  stillbirth: 'мертвонародження',
+};
+
+const Heart = ({ color, outline = false }) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.5 1.1 4.4 2.5.9-1.4 2.3-2.5 4.4-2.5 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z"
+      fill={outline ? '#fff' : color}
+      stroke={color}
+      strokeWidth="1.8"
+    />
+  </svg>
+);
+
+const Glyph = ({ children, color, background = '#fff', border = color }) => (
+  <span
+    aria-hidden="true"
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: 18,
+      height: 18,
+      borderRadius: '50%',
+      border: `1.6px solid ${border}`,
+      background,
+      color,
+      fontSize: 11,
+      fontWeight: 700,
+      lineHeight: 1,
+    }}
+  >
+    {children}
+  </span>
+);
+
+const markerFor = event => {
+  switch (event.type) {
+    case 'transfer':
+      if (event.outcome === 'pregnancy') return <Glyph color="#fff" background={COLORS.success} border={COLORS.success}>✓</Glyph>;
+      if (event.outcome === 'cancelled') return <Glyph color={COLORS.muted}>⊘</Glyph>;
+      if (event.outcome === 'unknown' || !event.outcome) return <Glyph color={COLORS.muted}>?</Glyph>;
+      return <Glyph color={COLORS.fail}>✕</Glyph>;
+    case 'delivery':
+      return event.outcome === 'neonatalDeath'
+        ? <Heart color={COLORS.loss} outline />
+        : <Heart color={COLORS.pregnant} />;
+    case 'loss':
+      return <Glyph color="#fff" background={COLORS.loss} border={COLORS.loss}>✕</Glyph>;
+    case 'complication':
+      return event.outcome === 'none'
+        ? <Glyph color={COLORS.success}>–</Glyph>
+        : <Glyph color={COLORS.warn}>!</Glyph>;
+    case 'program':
+    case 'stimulation':
+      return <Glyph color={COLORS.muted}>▸</Glyph>;
+    default:
+      return (
+        <span
+          aria-hidden="true"
+          style={{ width: 8, height: 8, borderRadius: '50%', background: event.phase === 'pregnant' ? COLORS.pregnant : COLORS.rail }}
+        />
+      );
+  }
+};
+
+const TYPE_LABELS = {
+  transfer: 'Перенос',
+  pregnancy: 'Вагітність',
+  complication: 'Ускладнення',
+  loss: 'Втрата',
+  delivery: 'Пологи',
+  program: 'Програма',
+  stimulation: 'Стимуляція',
+  note: '',
+};
+
+const describeEvent = event => {
+  const parts = [];
+  if (event.type === 'transfer') {
+    const outcome = TRANSFER_OUTCOME_LABELS[event.outcome] || '';
+    parts.push(`Перенос${event.embryos ? ` · ${event.embryos} ембр.` : ''}${outcome ? ` — ${outcome}` : ''}`);
+  } else if (event.type === 'loss') {
+    parts.push(`Втрата${LOSS_LABELS[event.kind] ? ` — ${LOSS_LABELS[event.kind]}` : ''}`);
+  } else if (event.type === 'delivery') {
+    parts.push(event.outcome === 'neonatalDeath' ? 'Пологи — дитина не вижила' : 'Пологи');
+  } else if (event.type === 'complication' && event.outcome === 'none') {
+    parts.push('Без ускладнень');
+  } else if (TYPE_LABELS[event.type]) {
+    parts.push(TYPE_LABELS[event.type]);
+  }
+  const details = [
+    event.weeks ? `${event.weeks} тиж.` : '',
+    event.weight ? `${event.weight} г` : '',
+  ].filter(Boolean).join(', ');
+  return { title: parts.join(''), details, label: event.label };
+};
+
+const CYCLE_LINE = {
+  birth: COLORS.pregnant,
+  loss: COLORS.loss,
+  ongoingPregnant: COLORS.ongoing,
+  ongoing: COLORS.ongoing,
+  unknown: COLORS.pregnant,
+  noPregnancy: COLORS.rail,
+};
+
+const railStyle = (phase, color) => (phase === 'pregnant'
+  ? { borderLeft: `3px solid ${color}` }
+  : { borderLeft: `2px dashed ${COLORS.rail}` });
+
+// Відрізок лінії під подією веде до наступної: після вдалого переносу —
+// суцільна, після старту програми, невдачі чи втрати — пунктир.
+const EventRow = ({ event, nextEvent, color }) => {
+  const { title, details, label } = describeEvent(event);
+  const linePhase = nextEvent ? event.phaseAfter : 'none';
+  return (
+    <li style={{ display: 'flex', gap: 10, position: 'relative', minHeight: 30 }} data-event-type={event.type}>
+      <div style={{ width: 20, flex: '0 0 20px', position: 'relative', display: 'flex', justifyContent: 'center' }}>
+        {linePhase !== 'none' && (
+          <span
+            aria-hidden="true"
+            style={{ position: 'absolute', top: 18, bottom: -4, left: 9, ...railStyle(linePhase, color) }}
+          />
+        )}
+        <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', height: 18, marginTop: 1 }}>
+          {markerFor(event)}
+        </span>
+      </div>
+      <div style={{ paddingBottom: 8, minWidth: 0, flex: 1 }}>
+        <div style={{ fontSize: 13, lineHeight: '18px', color: COLORS.text }}>
+          {event.at && (
+            <span style={{ color: COLORS.muted, fontVariantNumeric: 'tabular-nums', marginRight: 6 }}>{event.at.text}</span>
+          )}
+          {title && <strong style={{ fontWeight: 600 }}>{title}</strong>}
+          {details && <span style={{ color: COLORS.muted, whiteSpace: 'nowrap' }}>{title ? ' · ' : ''}{details}</span>}
+          {event.certainty === 'verify' && (
+            <span style={{ color: COLORS.verify, marginLeft: 6, fontSize: 12 }} title="Дані суперечливі — перевірити">перевірити</span>
+          )}
+        </div>
+        {label && <div style={{ fontSize: 12.5, lineHeight: '17px', color: COLORS.muted, overflowWrap: 'anywhere' }}>{label}</div>}
+      </div>
+    </li>
+  );
+};
+
+const CycleBlock = ({ cycle }) => {
+  const color = CYCLE_LINE[cycle.outcome] || COLORS.rail;
+  const meta = [cycle.clinic, cycle.agency, cycle.country].filter(Boolean).join(' · ');
+  return (
+    <section
+      data-cycle-kind={cycle.kind}
+      data-cycle-outcome={cycle.outcome}
+      data-testid={`pregnancy-cycle-${cycle.outcome}`}
+      style={{ marginBottom: 6 }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+        {!cycle.title.toLowerCase().includes(KIND_LABELS[cycle.kind].toLowerCase()) && (
+          <span style={{ fontSize: 11, letterSpacing: 0.3, textTransform: 'uppercase', color }}>
+            {KIND_LABELS[cycle.kind]}
+          </span>
+        )}
+        <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{cycle.title || KIND_LABELS[cycle.kind]}</span>
+        {meta && <span style={{ fontSize: 12, color: COLORS.muted }}>{meta}</span>}
+        {cycle.status === 'ongoing' && (
+          <span style={{ fontSize: 12, color: COLORS.ongoing, fontWeight: 600 }}>зараз</span>
+        )}
+        {cycle.certainty === 'verify' && (
+          <span style={{ fontSize: 12, color: COLORS.verify }}>перевірити</span>
+        )}
+      </div>
+      {cycle.note && <div style={{ fontSize: 12.5, color: COLORS.muted, margin: '0 0 4px 30px' }}>{cycle.note}</div>}
+      <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {cycle.events.map((event, index) => (
+          <EventRow key={event.key} event={event} nextEvent={cycle.events[index + 1]} color={color} />
+        ))}
+      </ol>
+    </section>
+  );
+};
+
+const PauseRow = ({ row }) => (
+  <div
+    data-timeline-pause
+    style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '2px 0 10px', color: COLORS.muted, fontSize: 12 }}
+  >
+    <span aria-hidden="true" style={{ width: 20, textAlign: 'center', letterSpacing: -1 }}>⋮</span>
+    <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+      {row.fromYear} – {row.toYear} · пауза {row.years} р.
+    </span>
+  </div>
+);
+
+// 1 втрата, 2 втрати, 5 втрат — підпис узгоджується з числом.
+export const plural = (count, one, few, many) => {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+};
+
+const SummaryChip = ({ icon, value, label }) => (
+  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, color: COLORS.text, whiteSpace: 'nowrap' }}>
+    {icon}
+    <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{value}</strong>
+    <span style={{ color: COLORS.muted }}>{label}</span>
+  </span>
+);
+
+const Summary = ({ summary }) => {
+  const chips = [
+    summary.surrogacyBirths > 0 && (
+      <SummaryChip key="sb" icon={<Heart color={COLORS.pregnant} />} value={summary.surrogacyBirths} label={`${plural(summary.surrogacyBirths, 'пологи', 'пологи', 'пологів')} у програмах`} />
+    ),
+    summary.ownBirths > 0 && (
+      <SummaryChip key="ob" icon={<Heart color={COLORS.pregnant} outline />} value={summary.ownBirths} label="власні" />
+    ),
+    summary.transfers > 0 && (
+      <SummaryChip
+        key="tr"
+        icon={<Glyph color="#fff" background={COLORS.success} border={COLORS.success}>✓</Glyph>}
+        value={`${summary.successfulTransfers}/${summary.transfers}`}
+        label="переносів вдалих"
+      />
+    ),
+    summary.failedTransfers > 0 && (
+      <SummaryChip key="ft" icon={<Glyph color={COLORS.fail}>✕</Glyph>} value={summary.failedTransfers} label="не прижилось" />
+    ),
+    summary.cancelledTransfers > 0 && (
+      <SummaryChip key="ct" icon={<Glyph color={COLORS.muted}>⊘</Glyph>} value={summary.cancelledTransfers} label="скасовано" />
+    ),
+    summary.losses > 0 && (
+      <SummaryChip key="ls" icon={<Glyph color="#fff" background={COLORS.loss} border={COLORS.loss}>✕</Glyph>} value={summary.losses} label={plural(summary.losses, 'втрата', 'втрати', 'втрат')} />
+    ),
+    summary.complications > 0 && (
+      <SummaryChip key="cp" icon={<Glyph color={COLORS.warn}>!</Glyph>} value={summary.complications} label={plural(summary.complications, 'ускладнення', 'ускладнення', 'ускладнень')} />
+    ),
+  ].filter(Boolean);
+  if (!chips.length) return null;
+  return (
+    <div data-timeline-summary style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', margin: '0 0 12px' }}>
+      {chips}
+    </div>
+  );
+};
+
+export const PregnancyTimelineView = ({ history, isExample = false }) => {
+  const normalized = useMemo(() => normalizePregnancyHistory(history), [history]);
+  const summary = useMemo(() => summarizePregnancyHistory(normalized), [normalized]);
+  const rows = useMemo(() => buildTimelineRows(normalized), [normalized]);
+  return (
+    <div data-pregnancy-timeline>
+      {isExample && (
+        <div style={{ fontSize: 12, color: COLORS.verify, background: COLORS.verifyBg, padding: '4px 8px', borderRadius: 6, marginBottom: 10 }}>
+          Приклад на синтетичних даних — не ця людина.
+        </div>
+      )}
+      <Summary summary={summary} />
+      {rows.map(row => (row.type === 'pause'
+        ? <PauseRow key={row.key} row={row} />
+        : <CycleBlock key={row.key} cycle={row.cycle} />))}
+      {normalized.undated.length > 0 && (
+        <>
+          <div style={{ fontSize: 12, color: COLORS.muted, margin: '8px 0 4px' }}>Без дати</div>
+          {normalized.undated.map(cycle => <CycleBlock key={cycle.key} cycle={cycle} />)}
+        </>
+      )}
+      {normalized.verify.length > 0 && (
+        <details style={{ marginTop: 8, fontSize: 12.5, color: COLORS.text }}>
+          <summary style={{ cursor: 'pointer', color: COLORS.verify }}>
+            Перевірити ({normalized.verify.length})
+          </summary>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: COLORS.muted }}>
+            {normalized.verify.map(text => <li key={text} style={{ marginBottom: 3 }}>{text}</li>)}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+};
+
+// Власна біла поверхня, а не кольоровий градієнт картки: дрібний текст і
+// значки лінії на градієнті не читаються.
+const panelStyle = {
+  background: '#fff',
+  borderRadius: 10,
+  padding: '12px 12px 10px',
+  margin: '0 0 8px',
+  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.12)',
+  boxSizing: 'border-box',
+  width: '100%',
+};
+
+const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory }) => {
+  const [state, setState] = useState({ status: 'loading', history: null });
+  const [showExample, setShowExample] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ status: 'loading', history: null });
+    setShowExample(false);
+    Promise.resolve(loadHistory(cardId))
+      .then(history => { if (!cancelled) setState({ status: 'ready', history }); })
+      .catch(error => {
+        if (cancelled) return;
+        console.error('Unable to load pregnancy history', error);
+        setState({ status: 'error', history: null });
+      });
+    return () => { cancelled = true; };
+  }, [cardId, loadHistory]);
+
+  const heading = (
+    <div style={{ fontSize: 15, fontWeight: 600, color: COLORS.text, marginBottom: 10 }}>Історія вагітностей</div>
+  );
+
+  if (state.status === 'loading') {
+    return <div data-pregnancy-timeline-state="loading" data-testid="pregnancy-timeline-loading" style={panelStyle}>{heading}<div style={{ fontSize: 13, color: COLORS.muted }}>Завантаження…</div></div>;
+  }
+  if (state.status === 'error') {
+    return (
+      <div data-pregnancy-timeline-state="error" data-testid="pregnancy-timeline-error" style={panelStyle}>
+        {heading}
+        <div style={{ fontSize: 13, color: COLORS.fail }}>Не вдалося завантажити історію.</div>
+      </div>
+    );
+  }
+  const hasHistory = state.history && !isPregnancyHistoryEmpty(normalizePregnancyHistory(state.history));
+  if (hasHistory) {
+    return <div data-pregnancy-timeline-state="ready" data-testid="pregnancy-timeline-ready" style={panelStyle}>{heading}<PregnancyTimelineView history={state.history} /></div>;
+  }
+  return (
+    <div data-pregnancy-timeline-state="empty" data-testid="pregnancy-timeline-empty" style={panelStyle}>
+      {heading}
+      <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 8 }}>
+        Історії ще немає. Її складають з нотаток адміна й інспектора.
+      </div>
+      <button
+        type="button"
+        onClick={() => setShowExample(prev => !prev)}
+        aria-pressed={showExample}
+        style={{
+          border: `1px solid ${COLORS.rail}`,
+          background: '#fff',
+          borderRadius: 6,
+          padding: '4px 10px',
+          fontSize: 13,
+          cursor: 'pointer',
+          marginBottom: showExample ? 10 : 0,
+        }}
+      >
+        {showExample ? 'Сховати приклад' : 'Показати приклад'}
+      </button>
+      {showExample && <PregnancyTimelineView history={SYNTHETIC_PREGNANCY_HISTORY} isExample />}
+    </div>
+  );
+};
+
+export default PregnancyTimeline;

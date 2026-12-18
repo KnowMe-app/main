@@ -19,7 +19,7 @@ Use this map to find the **complete relevant passages** in [knowme-contract.md](
 | Parties, /parties | `Сценарій QA: Parties — згрупований Read View`; shared browser QA, Documents Builder inspector permissions, shared navigation, existing case/variable picker code and tests |
 | Flow, /flow, exchange rates, import and group totals | Full Flow blocks (`Flow відкривається не лише адмінам` through `Поле вгорі не зберігається`), including `Сценарій QA: Flow — режим курсу окремої групи` and `Сценарій QA: Flow — іменовані складені формули`; shared live QA, owner/admin boundaries, offline writes, undo/redo, group rename/merge and import. |
 | Invoice Builder, /invoices, PDFs | `Сценарій QA: Invoice Builder` (entire section), related financial/document workflows; no edits to issued client invoices for QA |
-| AddNewProfile, admin editing | `Правки картки на` (AddNewProfile); inspector restrictions, profile schema, drafts/editor and admin matching access passages |
+| AddNewProfile, admin editing | `Правки картки на` (AddNewProfile); `Історія вагітностей — вкладка з верхнього блоку картки` (pregnancy timeline); inspector restrictions, profile schema, drafts/editor and admin matching access passages |
 | Shared navigation and layout | `На телефоні верхній рядок навігації`; relevant PrimaryNavigation, keyboard, route, role and UI blocks; mandatory visual QA |
 
 Examples from repository root:
