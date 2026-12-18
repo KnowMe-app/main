@@ -170,9 +170,11 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
   const lines = [];
   const groupLines = [];
   const joins = [];
-  const touch = (id, name, date) => {
+  const touch = (id, name, date, username = '') => {
     const sender = senders[id] || (senders[id] = { id, names: [], messages: 0, kept: 0, first: date, joined: null });
     if (name && !sender.names.includes(name)) sender.names.push(name);
+    // @username з експорту (`from_username`) — точний ключ і контакт, а не лише те, що вписано в імʼя.
+    if (username && !sender.username) sender.username = String(username).replace(/^@/, '');
     return sender;
   };
   const windows = gameWindows(asList(chat.messages), message => message.type !== 'service' && isBotMessage(message, bots));
@@ -203,7 +205,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
     if (isBotMessage(message, bots)) return;
     const previous = lastMessage;
     lastMessage = { id, text: textOf(message.text), time: Date.parse(message.date) };
-    const sender = touch(id, message.from, date);
+    const sender = touch(id, message.from, date, message.from_username);
     sender.messages += 1;
     const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
       .filter(Boolean).join(' ');
@@ -242,12 +244,15 @@ const chatHeader = ({ linkBase }) => `# лінк повідомлення: ${lin
 
 const parseUsername = name => (String(name ?? '').match(/@([A-Za-z0-9_]{4,})/) || [])[1] || '';
 
-/** Порядок ключів пошуку: display name, @username, idN. */
-const matchKeys = (name, id) => [
-  ...(name ? [['name', name]] : []),
-  ...(parseUsername(name) ? [['username', parseUsername(name)]] : []),
-  ['id', `id${id}`],
-];
+/** Порядок ключів пошуку: display name, @username (з експорту або з імені), idN. */
+const matchKeys = (name, id, username = '') => {
+  const login = username || parseUsername(name);
+  return [
+    ...(name ? [['name', name]] : []),
+    ...(login ? [['username', login]] : []),
+    ['id', `id${id}`],
+  ];
+};
 
 /** Перший ключ, що дав рівно один id, — ціль; інакше нова чернетка. */
 const pickTarget = hits => {
@@ -507,7 +512,7 @@ const runMatch = async ({ out, quiet, log, into }) => {
   for (const sender of Object.values(senders)) {
     const name = sender.names[0] || '';
     const hits = [];
-    for (const [kind, value] of matchKeys(name, sender.id)) {
+    for (const [kind, value] of matchKeys(name, sender.id, sender.username)) {
       const key = searchKeys.buildSearchIdValueKey('telegram', value);
       // eslint-disable-next-line no-await-in-loop
       const entry = key ? await read(`searchId/${key}`) : null;
@@ -548,7 +553,7 @@ const runMatch = async ({ out, quiet, log, into }) => {
       ? { kind: hit.kind, value: hit.value, count: hit.ids.length } : hit));
     const by = hits.filter(hit => hit.ids.length).map(hit => `${hit.kind}${hit.ids.length > 1 ? `×${hit.ids.length}` : ''}`).join('+') || '—';
     result[`id${sender.id}`] = {
-      name, joined: sender.joined, messages: sender.messages, kept: sender.kept, hits: compactHits, cardId, action,
+      name, username: sender.username || parseUsername(name) || undefined, joined: sender.joined, messages: sender.messages, kept: sender.kept, hits: compactHits, cardId, action,
     };
     rows.push([`id${sender.id}`, name || '—', targetId || '—', by, action, sender.kept,
       sender.joined ? sender.joined.slice(0, 10) : '']);

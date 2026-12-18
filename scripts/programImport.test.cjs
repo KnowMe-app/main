@@ -45,6 +45,9 @@ test('нетипові вимоги рахуються, а на порозі п�
   ledger.gaps['transfer-tiers'].status = 'proposed';
   assert.deepEqual(recordFormGaps(ledger, [{ cardId: 'A4', gaps: [gap] }], '2026-12-12').ready, []);
   assert.equal(recordFormGaps({}, [{ cardId: 'A1', gaps: [{ key: 'Bad Key' }] }], 'd').ledger.gaps['Bad Key'], undefined);
+  const deferred = { threshold: 3, gaps: { tiers: { title: 't', status: 'open', threshold: 6, count: 4, cards: [], examples: [] } } };
+  assert.deepEqual(recordFormGaps(deferred, [{ cardId: 'A1', gaps: [{ key: 'tiers' }] }], 'd').ready, []);
+  assert.deepEqual(recordFormGaps({ ...deferred, gaps: { tiers: { ...deferred.gaps.tiers, count: 5 } } }, [{ cardId: 'A1', gaps: [{ key: 'tiers' }] }], 'd').ready, ['tiers']);
 });
 
 test('дублікати програм: той самий тип і сума плюс місце чи щомісячна', () => {

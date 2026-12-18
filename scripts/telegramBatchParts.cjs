@@ -294,7 +294,7 @@ const buildItems = ({ spec, chat, senders, targets = {}, tag, today = todayLabel
     if (line.startsWith('- ')) { item.lines.push(line); return; }
     fail(`невідомий рядок: ${cut(line, 40)}`);
   });
-  return items.map(entry => toPlanItem({ ...entry, target: targets[targetOf(senders[entry.key])], tag, today }));
+  return items.map(entry => toPlanItem({ ...entry, sender: senders[entry.key], target: targets[targetOf(senders[entry.key])], tag, today }));
 };
 
 /** Рядок telegramId — лише коли нотатка цілі його ще не має. */
@@ -303,11 +303,13 @@ const telegramIdLine = (key, target) => {
   return (target?.note?.telegramIds || []).includes(number) ? null : `- telegramId: ${number} (у telegram як ${key}).`;
 };
 
-const toPlanItem = ({ key, cardId, fields, sources, links, lines, edits, target, tag, today }) => {
+const toPlanItem = ({ key, cardId, fields, sources, links, lines, edits, target, tag, today, sender }) => {
   const extra = [telegramIdLine(key, target)].filter(Boolean);
   const body = [...extra, ...lines];
   const note = [...sources, ...(body.length ? [`[чернетка-аналіз ${today}, ${tag}]`, ...body] : [])];
-  const changes = { ...fields, telegram: [...links, ...(fields.telegram || []), key] };
+  // Контакт людини (і агенції): імʼя в чаті, @username і idN — як у картці, яку заводять вручну.
+  const contact = [sender?.name, sender?.username].filter(Boolean);
+  const changes = { ...fields, telegram: [...new Set([...links, ...(fields.telegram || []), ...contact, key])] };
   const result = { key };
   if (cardId) result.cardId = cardId;
   result.changes = changes;
@@ -330,7 +332,7 @@ const fillMissing = ({ keys, items, senders, targets = {}, tag, today = todayLab
     if (/лише за іменем/.test(sender.action || '')) lines.push(`- Картку знайдено лише за іменем контакту (${tag}) — перевірити.`);
     return toPlanItem({
       key, cardId: sender.cardId || null, fields: {}, sources: [], links: [], lines, edits: [],
-      target: targets[targetOf(sender)], tag, today,
+      sender, target: targets[targetOf(sender)], tag, today,
     });
   });
 };
