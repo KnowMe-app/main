@@ -70,6 +70,12 @@ export const resolvePpTechnicalInputSocialTarget = rawValue => {
   const trimmed = String(rawValue || '').trim();
   if (!trimmed) return null;
 
+  // Telegram Web: only a positive, standalone user ID (not a group/channel or message).
+  const telegramWebUserMatch = trimmed.match(/^(?:https?:\/\/)?web\.telegram\.org\/(?:a|k)\/#([1-9]\d{4,14})$/i);
+  if (telegramWebUserMatch) {
+    return { fieldName: 'telegram', value: `id${telegramWebUserMatch[1]}` };
+  }
+
   const socialUrlMatchers = [
     { fieldName: 'instagram', pattern: /(?:https?:\/\/)?(?:www\.)?instagram\.com\/([^/?#]+)/i },
     { fieldName: 'ameblo', pattern: /(?:https?:\/\/)?(?:www\.)?ameblo\.jp\/([^/?#]+)/i },
