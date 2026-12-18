@@ -727,7 +727,8 @@ const main = async () => {
 };
 
 if (require.main === module) {
-  main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
+  // exit лише після того, як stdout дописано: у канал (`| grep`) вивід інакше обрізається.
+  main().then(() => process.stdout.write('', () => process.exit(0)), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
 module.exports = {
