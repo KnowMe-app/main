@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import PregnancyTimeline from './PregnancyTimeline';
 import { SYNTHETIC_PREGNANCY_HISTORY } from '../utils/pregnancyHistory';
 
-jest.mock('./config', () => ({ fetchPregnancyHistory: jest.fn() }));
+jest.mock('./config', () => ({ fetchPregnancyHistory: jest.fn(), savePregnancyHistory: jest.fn() }));
 
 describe('PregnancyTimeline', () => {
   it('draws cycles, a pause with years, hearts for births and crosses for failed transfers', async () => {
@@ -59,5 +59,64 @@ describe('PregnancyTimeline', () => {
     expect(await screen.findByTestId('pregnancy-timeline-error')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Показати приклад' })).toBeNull();
     spy.mockRestore();
+  });
+
+  it('pastes JSON with live errors and preview, then saves the whole object', async () => {
+    const saveHistory = jest.fn(() => Promise.resolve());
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(null)} saveHistory={saveHistory} />);
+    await screen.findByTestId('pregnancy-timeline-empty');
+    fireEvent.click(screen.getByRole('button', { name: 'Вставити JSON' }));
+    const input = screen.getByLabelText(/JSON історії/);
+    const save = screen.getByRole('button', { name: 'Зберегти' });
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: '{"cycles":{"c01":{"kind":"x","events":{}}}}' } });
+    expect(screen.getByTestId('pregnancy-history-errors').textContent).toContain('cycles.c01.kind');
+    expect(save.disabled).toBe(true);
+
+    const history = {
+      cycles: { c01: { kind: 'own', title: 'Власна вагітність', events: { e01: { type: 'delivery', at: '2010-03', label: 'донька' } } } },
+    };
+    fireEvent.change(input, { target: { value: JSON.stringify(history) } });
+    expect(screen.queryByTestId('pregnancy-history-errors')).toBeNull();
+    expect(screen.getByText('Попередній перегляд')).toBeTruthy();
+    expect(save.disabled).toBe(false);
+
+    fireEvent.click(save);
+    expect(await screen.findByTestId('pregnancy-timeline-ready')).toBeTruthy();
+    expect(saveHistory).toHaveBeenCalledTimes(1);
+    const [cardId, saved] = saveHistory.mock.calls[0];
+    expect(cardId).toBe('card1');
+    expect(saved.cycles).toEqual(history.cycles);
+    expect(typeof saved.updatedAt).toBe('number');
+    expect(screen.getByRole('button', { name: 'Редагувати JSON' })).toBeTruthy();
+  });
+
+  it('keeps the editor open and says so when the database refuses the write', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const saveHistory = jest.fn(() => Promise.reject(new Error('PERMISSION_DENIED')));
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} saveHistory={saveHistory} />);
+    await screen.findByTestId('pregnancy-timeline-ready');
+    fireEvent.click(screen.getByRole('button', { name: 'Редагувати JSON' }));
+    expect(screen.getByLabelText(/JSON історії/).value).toContain('"Програма 1"');
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+    expect(await screen.findByText(/Не вдалося зберегти/)).toBeTruthy();
+    expect(screen.getByTestId('pregnancy-timeline-editing')).toBeTruthy();
+    spy.mockRestore();
+  });
+
+  it('locks the JSON field while a save is pending', async () => {
+    let finish;
+    const saveHistory = jest.fn(() => new Promise(resolve => { finish = resolve; }));
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} saveHistory={saveHistory} />);
+    await screen.findByTestId('pregnancy-timeline-ready');
+    fireEvent.click(screen.getByRole('button', { name: 'Редагувати JSON' }));
+    const input = screen.getByLabelText(/JSON історії/);
+    expect(input.readOnly).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+    expect(input.readOnly).toBe(true);
+    expect(screen.getByRole('button', { name: 'Збереження…' }).disabled).toBe(true);
+    finish();
+    expect(await screen.findByTestId('pregnancy-timeline-ready')).toBeTruthy();
   });
 });

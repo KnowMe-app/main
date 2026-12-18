@@ -2640,6 +2640,18 @@ export const fetchPregnancyHistory = async cardId => {
   return snap.exists() ? snap.val() : null;
 };
 
+/**
+ * Записує історію вагітностей цілим обʼєктом (замінює попередню). Перевірку
+ * формату робить `validatePregnancyHistoryInput` до виклику; правила бази —
+ * остання перевірка й доступ (лише адміни й інспектор).
+ */
+export const savePregnancyHistory = async (cardId, history) => {
+  if (!cardId) throw new Error('cardId обовʼязковий');
+  noteRealtimeDemand();
+  await set(ref2(database, pregnancyHistoryPath(cardId)), history);
+  return history;
+};
+
 export const transferInspectorNoteBetweenCards = async ({ sourceCardId, targetCardId } = {}) => {
   if (!sourceCardId || !targetCardId || sourceCardId === targetCardId) return { moved: false, cleared: false };
   noteRealtimeDemand();
