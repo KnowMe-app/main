@@ -201,37 +201,108 @@ const EventRow = ({ event, nextEvent, color }) => {
   );
 };
 
-const CycleBlock = ({ cycle }) => {
+// Короткий підсумок згорнутого циклу: чим він закінчився — словом, не лише
+// кольором лінії.
+const CYCLE_OUTCOME_LABELS = {
+  birth: 'пологи',
+  loss: 'втрата',
+  ongoingPregnant: 'вагітність триває',
+  ongoing: 'триває',
+  unknown: 'вагітність',
+  noPregnancy: 'без вагітності',
+};
+
+const cycleRangeText = cycle => {
+  if (!cycle.from) return '';
+  const from = cycle.from.text;
+  const to = cycle.to && cycle.to.sortKey !== cycle.from.sortKey ? cycle.to.text : '';
+  return to ? `${from} – ${to}` : from;
+};
+
+// Кожен цикл згортається до одного рядка-заголовка: довга історія (кілька
+// програм з десятком подій) інакше не гортається. Заголовок — кнопка з
+// `aria-expanded`, підсумок (дати й результат) видно й у згорнутому.
+const CycleBlock = ({ cycle, expanded, onToggle }) => {
   const color = CYCLE_LINE[cycle.outcome] || COLORS.rail;
   const meta = [cycle.clinic, cycle.agency, cycle.country].filter(Boolean).join(' · ');
+  const range = cycleRangeText(cycle);
+  const bodyId = `pregnancy-cycle-body-${cycle.key}`;
   return (
     <section
       data-cycle-kind={cycle.kind}
       data-cycle-outcome={cycle.outcome}
+      data-cycle-expanded={expanded ? 'true' : 'false'}
       data-testid={`pregnancy-cycle-${cycle.outcome}`}
       style={{ marginBottom: 6 }}
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-        {!cycle.title.toLowerCase().includes(KIND_LABELS[cycle.kind].toLowerCase()) && (
-          <span style={{ fontSize: 11, letterSpacing: 0.3, textTransform: 'uppercase', color }}>
-            {KIND_LABELS[cycle.kind]}
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        aria-controls={bodyId}
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          gap: 10,
+          width: '100%',
+          margin: '0 0 4px',
+          padding: '2px 0',
+          border: 0,
+          background: 'transparent',
+          textAlign: 'left',
+          font: 'inherit',
+          cursor: 'pointer',
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{
+            width: 20,
+            flex: '0 0 20px',
+            textAlign: 'center',
+            fontSize: 11,
+            color: COLORS.muted,
+            transform: expanded ? 'rotate(90deg)' : 'none',
+            transition: 'transform 0.15s',
+          }}
+        >
+          ▶
+        </span>
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: 1 }}>
+          <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+            {!cycle.title.toLowerCase().includes(KIND_LABELS[cycle.kind].toLowerCase()) && (
+              <span style={{ fontSize: 11, letterSpacing: 0.3, textTransform: 'uppercase', color }}>
+                {KIND_LABELS[cycle.kind]}
+              </span>
+            )}
+            <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{cycle.title || KIND_LABELS[cycle.kind]}</span>
+            {meta && <span style={{ fontSize: 12, color: COLORS.muted }}>{meta}</span>}
+            {cycle.status === 'ongoing' && (
+              <span style={{ fontSize: 12, color: COLORS.ongoing, fontWeight: 600 }}>зараз</span>
+            )}
+            {cycle.certainty === 'verify' && (
+              <span style={{ fontSize: 12, color: COLORS.verify }}>перевірити</span>
+            )}
           </span>
-        )}
-        <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{cycle.title || KIND_LABELS[cycle.kind]}</span>
-        {meta && <span style={{ fontSize: 12, color: COLORS.muted }}>{meta}</span>}
-        {cycle.status === 'ongoing' && (
-          <span style={{ fontSize: 12, color: COLORS.ongoing, fontWeight: 600 }}>зараз</span>
-        )}
-        {cycle.certainty === 'verify' && (
-          <span style={{ fontSize: 12, color: COLORS.verify }}>перевірити</span>
-        )}
-      </div>
-      {cycle.note && <div style={{ fontSize: 12.5, color: COLORS.muted, margin: '0 0 4px 30px' }}>{cycle.note}</div>}
-      <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {cycle.events.map((event, index) => (
-          <EventRow key={event.key} event={event} nextEvent={cycle.events[index + 1]} color={color} />
-        ))}
-      </ol>
+          {!expanded && (
+            <span data-cycle-collapsed-summary style={{ fontSize: 12, color: COLORS.muted, fontVariantNumeric: 'tabular-nums' }}>
+              {[range, CYCLE_OUTCOME_LABELS[cycle.outcome], `${cycle.events.length} ${plural(cycle.events.length, 'подія', 'події', 'подій')}`]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          )}
+        </span>
+      </button>
+      {expanded && (
+        <div id={bodyId}>
+          {cycle.note && <div style={{ fontSize: 12.5, color: COLORS.muted, margin: '0 0 4px 30px' }}>{cycle.note}</div>}
+          <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {cycle.events.map((event, index) => (
+              <EventRow key={event.key} event={event} nextEvent={cycle.events[index + 1]} color={color} />
+            ))}
+          </ol>
+        </div>
+      )}
     </section>
   );
 };
@@ -302,10 +373,46 @@ const Summary = ({ summary }) => {
   );
 };
 
+// Відкритий за замовчуванням лише поточний цикл: решта згорнуті до рядка,
+// щоб довгу історію було зручно гортати.
+const defaultExpanded = normalized => new Set(
+  [...normalized.cycles, ...normalized.undated]
+    .filter(cycle => cycle.status === 'ongoing')
+    .map(cycle => cycle.key),
+);
+
+const linkButtonStyle = {
+  border: 0,
+  background: 'transparent',
+  padding: 0,
+  font: 'inherit',
+  fontSize: 12.5,
+  color: COLORS.muted,
+  textDecoration: 'underline',
+  cursor: 'pointer',
+};
+
 export const PregnancyTimelineView = ({ history, isExample = false }) => {
   const normalized = useMemo(() => normalizePregnancyHistory(history), [history]);
   const summary = useMemo(() => summarizePregnancyHistory(normalized), [normalized]);
   const rows = useMemo(() => buildTimelineRows(normalized), [normalized]);
+  const allKeys = useMemo(
+    () => [...normalized.cycles, ...normalized.undated].map(cycle => cycle.key),
+    [normalized],
+  );
+  const [expanded, setExpanded] = useState(() => defaultExpanded(normalized));
+  useEffect(() => { setExpanded(defaultExpanded(normalized)); }, [normalized]);
+
+  const toggle = key => setExpanded(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const allExpanded = allKeys.length > 0 && allKeys.every(key => expanded.has(key));
+  const renderCycle = cycle => (
+    <CycleBlock key={cycle.key} cycle={cycle} expanded={expanded.has(cycle.key)} onToggle={() => toggle(cycle.key)} />
+  );
+
   return (
     <div data-pregnancy-timeline>
       {isExample && (
@@ -314,13 +421,24 @@ export const PregnancyTimelineView = ({ history, isExample = false }) => {
         </div>
       )}
       <Summary summary={summary} />
+      {allKeys.length > 1 && (
+        <div style={{ margin: '-4px 0 8px' }}>
+          <button
+            type="button"
+            style={linkButtonStyle}
+            onClick={() => setExpanded(allExpanded ? new Set() : new Set(allKeys))}
+          >
+            {allExpanded ? 'Згорнути всі' : 'Розгорнути всі'}
+          </button>
+        </div>
+      )}
       {rows.map(row => (row.type === 'pause'
         ? <PauseRow key={row.key} row={row} />
-        : <CycleBlock key={row.key} cycle={row.cycle} />))}
+        : renderCycle(row.cycle)))}
       {normalized.undated.length > 0 && (
         <>
           <div style={{ fontSize: 12, color: COLORS.muted, margin: '8px 0 4px' }}>Без дати</div>
-          {normalized.undated.map(cycle => <CycleBlock key={cycle.key} cycle={cycle} />)}
+          {normalized.undated.map(renderCycle)}
         </>
       )}
       {normalized.verify.length > 0 && (
