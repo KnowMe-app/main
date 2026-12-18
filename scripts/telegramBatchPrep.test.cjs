@@ -283,6 +283,11 @@ test('isFactLine: вітання без фактів сховано, ключо�
   assert.equal(parts.isFactLine(line('Йду в ДО')), true);
   assert.equal(parts.isFactLine(line('додому їду')), false);
   assert.equal(parts.isFactLine(line('а'.repeat(250))), true);
+  ['З животом важко спати', 'Була загроза, привезли по швидкій', 'Вийшов згусток', 'Зараз на дифі',
+    'Малі приболіли', 'Я не платила нічого', 'Були на Лузанівці', 'Дніпро чи Харків', 'Завтра випишуть',
+    'Не було, щоб з першого разу'].forEach(text => assert.equal(parts.isFactLine(line(text)), true, text));
+  assert.equal(parts.isFactLine(line('Гарного вечора, дівчата')), false);
+  assert.equal(parts.isFactLine(line('б'.repeat(85))), true);
 });
 
 test('viewPerson: лише факти, контекст відповіді з позначкою чий, без фактів — один рядок', () => {
