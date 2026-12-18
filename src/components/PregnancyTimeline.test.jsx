@@ -104,4 +104,19 @@ describe('PregnancyTimeline', () => {
     expect(screen.getByTestId('pregnancy-timeline-editing')).toBeTruthy();
     spy.mockRestore();
   });
+
+  it('locks the JSON field while a save is pending', async () => {
+    let finish;
+    const saveHistory = jest.fn(() => new Promise(resolve => { finish = resolve; }));
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} saveHistory={saveHistory} />);
+    await screen.findByTestId('pregnancy-timeline-ready');
+    fireEvent.click(screen.getByRole('button', { name: 'Редагувати JSON' }));
+    const input = screen.getByLabelText(/JSON історії/);
+    expect(input.readOnly).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+    expect(input.readOnly).toBe(true);
+    expect(screen.getByRole('button', { name: 'Збереження…' }).disabled).toBe(true);
+    finish();
+    expect(await screen.findByTestId('pregnancy-timeline-ready')).toBeTruthy();
+  });
 });

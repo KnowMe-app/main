@@ -5,6 +5,7 @@ import {
   buildTimelineRows,
   isPregnancyHistoryEmpty,
   normalizePregnancyHistory,
+  pregnancyHistoryToEditorText,
   summarizePregnancyHistory,
   validatePregnancyHistoryInput,
 } from '../utils/pregnancyHistory';
@@ -534,6 +535,10 @@ const HistoryEditor = ({ initialText, onCancel, onSave }) => {
         id="pregnancy-history-json"
         value={text}
         onChange={event => setText(event.target.value)}
+        // Під час запису поле лише для читання: успіх закриває редактор, і
+        // правки, внесені після натискання «Зберегти», інакше тихо зникли б.
+        readOnly={saving}
+        aria-busy={saving}
         placeholder={EDITOR_PLACEHOLDER}
         spellCheck={false}
         rows={12}
@@ -621,7 +626,7 @@ const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory, saveHi
       <div data-pregnancy-timeline-state="editing" data-testid="pregnancy-timeline-editing" style={panelStyle}>
         {heading}
         <HistoryEditor
-          initialText={hasHistory ? JSON.stringify(state.history, null, 2) : ''}
+          initialText={hasHistory ? pregnancyHistoryToEditorText(state.history) : ''}
           onCancel={() => setEditing(false)}
           onSave={async value => {
             await saveHistory(cardId, value);

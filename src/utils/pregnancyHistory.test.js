@@ -4,6 +4,7 @@ import {
   isPregnancyHistoryEmpty,
   normalizePregnancyHistory,
   parseAt,
+  pregnancyHistoryToEditorText,
   pregnancyHistoryPath,
   summarizePregnancyHistory,
   validatePregnancyHistoryInput,
@@ -157,5 +158,33 @@ describe('pregnancyHistory', () => {
         'cycles.c01.events.e01.at: «05.2010» — не YYYY-MM-DD, YYYY-MM чи YYYY (з ~ для оцінки).',
       ]);
     });
+  });
+
+  it('rejects numeric keys that the database would turn into arrays', () => {
+    const { value, errors } = validatePregnancyHistoryInput(JSON.stringify({
+      cycles: { 0: { kind: 'own', events: { 1: { type: 'delivery' } } } },
+      verify: { 0: 'x' },
+    }));
+    expect(value).toBeNull();
+    expect(errors).toEqual([
+      expect.stringMatching(/^cycles\.0: .*лише числом/),
+      expect.stringMatching(/^cycles\.0\.events\.1: .*лише числом/),
+      expect.stringMatching(/^verify\.0: .*лише числом/),
+    ]);
+  });
+
+  it('reopens arrays returned by the database as objects the editor accepts', () => {
+    const fromDatabase = {
+      updatedAt: 1,
+      cycles: [{ kind: 'own', events: [null, { type: 'delivery', at: '2010' }] }],
+      verify: ['перевірити'],
+    };
+    const text = pregnancyHistoryToEditorText(fromDatabase);
+    expect(JSON.parse(text)).toEqual({
+      updatedAt: 1,
+      cycles: { 0: { kind: 'own', events: { 1: { type: 'delivery', at: '2010' } } } },
+      verify: { 0: 'перевірити' },
+    });
+    expect(pregnancyHistoryToEditorText(null)).toBe('');
   });
 });

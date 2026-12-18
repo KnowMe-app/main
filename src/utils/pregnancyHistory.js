@@ -295,8 +295,10 @@ const KNOWN_EVENT_FIELDS = new Set([
   'type', 'at', 'outcome', 'embryos', 'weeks', 'weight', 'kind', 'label', 'certainty',
 ]);
 const TOP_LEVEL_FIELDS = new Set(['updatedAt', 'source', 'cycles', 'verify']);
-// RTDB не приймає ці символи в ключах.
-const BAD_KEY_RE = /[.$#[\]/]/;
+// RTDB не приймає ці символи в ключах, а суто числові ключі (`"0"`, `"1"`)
+// повертає масивом — після перечитування такий обʼєкт уже не той, що вставили.
+const BAD_KEY_RE = /[.$#[\]/]|^\d+$/;
+const BAD_KEY_MESSAGE = 'ключ не може містити . $ # [ ] / чи бути лише числом (пишіть c01, e01, v01)';
 const hasEntries = value => isPlainObject(value) && Object.keys(value).length > 0;
 
 /**
@@ -328,7 +330,7 @@ export const validatePregnancyHistoryInput = (text, now = Date.now()) => {
   } else {
     Object.entries(parsed.cycles).forEach(([cycleKey, cycle]) => {
       const where = `cycles.${cycleKey}`;
-      if (BAD_KEY_RE.test(cycleKey)) errors.push(`${where}: ключ не може містити . $ # [ ] /`);
+      if (BAD_KEY_RE.test(cycleKey)) errors.push(`${where}: ${BAD_KEY_MESSAGE}`);
       if (!isPlainObject(cycle)) { errors.push(`${where}: має бути обʼєктом.`); return; }
       if (!CYCLE_KINDS.includes(cycle.kind)) errors.push(`${where}.kind: одне з ${CYCLE_KINDS.join(', ')}.`);
       Object.keys(cycle).forEach(field => {
@@ -341,7 +343,7 @@ export const validatePregnancyHistoryInput = (text, now = Date.now()) => {
       }
       Object.entries(cycle.events).forEach(([eventKey, event]) => {
         const at = `${where}.events.${eventKey}`;
-        if (BAD_KEY_RE.test(eventKey)) errors.push(`${at}: ключ не може містити . $ # [ ] /`);
+        if (BAD_KEY_RE.test(eventKey)) errors.push(`${at}: ${BAD_KEY_MESSAGE}`);
         if (!isPlainObject(event)) { errors.push(`${at}: має бути обʼєктом.`); return; }
         if (!EVENT_TYPES.includes(event.type)) errors.push(`${at}.type: одне з ${EVENT_TYPES.join(', ')}.`);
         Object.keys(event).forEach(field => {
@@ -358,10 +360,33 @@ export const validatePregnancyHistoryInput = (text, now = Date.now()) => {
       errors.push('verify — обʼєкт рядків ({ "v01": "…" }).');
     } else {
       Object.entries(parsed.verify).forEach(([key, line]) => {
-        if (BAD_KEY_RE.test(key)) errors.push(`verify.${key}: ключ не може містити . $ # [ ] /`);
+        if (BAD_KEY_RE.test(key)) errors.push(`verify.${key}: ${BAD_KEY_MESSAGE}`);
         if (typeof line !== 'string' || !line.length || line.length > 2000) errors.push(`verify.${key}: непорожній рядок до 2000 знаків.`);
       });
     }
   }
   return { value: errors.length ? null : { ...parsed, updatedAt: now }, errors, warnings };
+};
+
+const objectFromArray = value => (Array.isArray(value)
+  ? Object.fromEntries(value.map((item, index) => [String(index), item]).filter(([, item]) => item != null))
+  : value);
+
+/**
+ * Історія з бази → текст для редактора. Якщо колись записали числові ключі,
+ * RTDB віддає масиви; повертаємо їм вигляд обʼєкта, щоб збережене можна було
+ * відкрити й виправити, а не отримати помилку «cycles — обʼєкт».
+ */
+export const pregnancyHistoryToEditorText = history => {
+  if (!isPlainObject(history)) return '';
+  const cycles = objectFromArray(history.cycles);
+  const copy = { ...history };
+  if (isPlainObject(cycles)) {
+    copy.cycles = Object.fromEntries(Object.entries(cycles).map(([key, cycle]) => [
+      key,
+      isPlainObject(cycle) ? { ...cycle, events: objectFromArray(cycle.events) } : cycle,
+    ]));
+  }
+  if (history.verify !== undefined) copy.verify = objectFromArray(history.verify);
+  return JSON.stringify(copy, null, 2);
 };
