@@ -285,3 +285,83 @@ export const SYNTHETIC_PREGNANCY_HISTORY = Object.freeze({
     v01: 'Приклад: вага дітей у різних повідомленнях різниться.',
   },
 });
+
+// Поля, які знає лінія. Правила бази інші поля циклу й події пропускають, але
+// лінія їх не покаже — тож редактор попереджає про них (найчастіше це опечатка).
+const KNOWN_CYCLE_FIELDS = new Set([
+  'kind', 'title', 'clinic', 'agency', 'country', 'note', 'status', 'certainty', 'from', 'events',
+]);
+const KNOWN_EVENT_FIELDS = new Set([
+  'type', 'at', 'outcome', 'embryos', 'weeks', 'weight', 'kind', 'label', 'certainty',
+]);
+const TOP_LEVEL_FIELDS = new Set(['updatedAt', 'source', 'cycles', 'verify']);
+// RTDB не приймає ці символи в ключах.
+const BAD_KEY_RE = /[.$#[\]/]/;
+const hasEntries = value => isPlainObject(value) && Object.keys(value).length > 0;
+
+/**
+ * Перевірка вставленого JSON історії перед записом — ті самі вимоги, що
+ * `database.rules.json` (`multiData/pregnancyHistory`), щоб відмова бази не
+ * була першим повідомленням про помилку. `errors` блокують запис, `warnings`
+ * — ні (поле, якого лінія не знає, нерозпізнана дата). `value` — обʼєкт, що
+ * піде в базу, з `updatedAt` на момент перевірки.
+ */
+export const validatePregnancyHistoryInput = (text, now = Date.now()) => {
+  const errors = [];
+  const warnings = [];
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text || ''));
+  } catch (error) {
+    return { value: null, errors: [`Це не JSON: ${error.message}`], warnings };
+  }
+  if (!isPlainObject(parsed)) return { value: null, errors: ['Очікується обʼєкт { … }.'], warnings };
+
+  Object.keys(parsed).forEach(key => {
+    if (!TOP_LEVEL_FIELDS.has(key)) errors.push(`Зайве поле верхнього рівня «${key}» (дозволено: updatedAt, source, cycles, verify).`);
+  });
+  if (parsed.source !== undefined && (typeof parsed.source !== 'string' || parsed.source.length > 500)) {
+    errors.push('source — рядок до 500 знаків.');
+  }
+  if (!hasEntries(parsed.cycles)) {
+    errors.push('cycles — обʼєкт з хоча б одним циклом ({ "c01": { … } }).');
+  } else {
+    Object.entries(parsed.cycles).forEach(([cycleKey, cycle]) => {
+      const where = `cycles.${cycleKey}`;
+      if (BAD_KEY_RE.test(cycleKey)) errors.push(`${where}: ключ не може містити . $ # [ ] /`);
+      if (!isPlainObject(cycle)) { errors.push(`${where}: має бути обʼєктом.`); return; }
+      if (!CYCLE_KINDS.includes(cycle.kind)) errors.push(`${where}.kind: одне з ${CYCLE_KINDS.join(', ')}.`);
+      Object.keys(cycle).forEach(field => {
+        if (!KNOWN_CYCLE_FIELDS.has(field)) warnings.push(`${where}.${field}: лінія це поле не показує.`);
+      });
+      if (cycle.from !== undefined && !parseAt(cycle.from)) warnings.push(`${where}.from: дата не розпізнана.`);
+      if (!hasEntries(cycle.events)) {
+        errors.push(`${where}.events — обʼєкт з хоча б однією подією.`);
+        return;
+      }
+      Object.entries(cycle.events).forEach(([eventKey, event]) => {
+        const at = `${where}.events.${eventKey}`;
+        if (BAD_KEY_RE.test(eventKey)) errors.push(`${at}: ключ не може містити . $ # [ ] /`);
+        if (!isPlainObject(event)) { errors.push(`${at}: має бути обʼєктом.`); return; }
+        if (!EVENT_TYPES.includes(event.type)) errors.push(`${at}.type: одне з ${EVENT_TYPES.join(', ')}.`);
+        Object.keys(event).forEach(field => {
+          if (!KNOWN_EVENT_FIELDS.has(field)) warnings.push(`${at}.${field}: лінія це поле не показує.`);
+        });
+        if (event.at !== undefined && !parseAt(event.at)) {
+          warnings.push(`${at}.at: «${event.at}» — не YYYY-MM-DD, YYYY-MM чи YYYY (з ~ для оцінки).`);
+        }
+      });
+    });
+  }
+  if (parsed.verify !== undefined) {
+    if (!isPlainObject(parsed.verify)) {
+      errors.push('verify — обʼєкт рядків ({ "v01": "…" }).');
+    } else {
+      Object.entries(parsed.verify).forEach(([key, line]) => {
+        if (BAD_KEY_RE.test(key)) errors.push(`verify.${key}: ключ не може містити . $ # [ ] /`);
+        if (typeof line !== 'string' || !line.length || line.length > 2000) errors.push(`verify.${key}: непорожній рядок до 2000 знаків.`);
+      });
+    }
+  }
+  return { value: errors.length ? null : { ...parsed, updatedAt: now }, errors, warnings };
+};

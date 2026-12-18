@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { fetchPregnancyHistory } from './config';
+import { fetchPregnancyHistory, savePregnancyHistory } from './config';
 import {
   SYNTHETIC_PREGNANCY_HISTORY,
   buildTimelineRows,
   isPregnancyHistoryEmpty,
   normalizePregnancyHistory,
   summarizePregnancyHistory,
+  validatePregnancyHistoryInput,
 } from '../utils/pregnancyHistory';
 
 /**
@@ -467,14 +468,127 @@ const panelStyle = {
   width: '100%',
 };
 
-const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory }) => {
+const smallButtonStyle = {
+  border: `1px solid ${COLORS.rail}`,
+  background: '#fff',
+  borderRadius: 6,
+  padding: '4px 10px',
+  fontSize: 13,
+  color: COLORS.text,
+  cursor: 'pointer',
+};
+
+const EDITOR_PLACEHOLDER = `{
+  "source": "нотатки адміна й інспектора",
+  "cycles": {
+    "c01": {
+      "kind": "surrogacy",
+      "title": "Програма 1",
+      "events": {
+        "e01": { "type": "transfer", "at": "2024-09", "outcome": "pregnancy", "embryos": 1 },
+        "e02": { "type": "delivery", "at": "2025-06-05", "weeks": "39", "weight": "3400" }
+      }
+    }
+  },
+  "verify": { "v01": "Що перевірити" }
+}`;
+
+const MessageList = ({ items, color, testId }) => (
+  <ul data-testid={testId} style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12.5, color, overflowWrap: 'anywhere' }}>
+    {items.map(item => <li key={item} style={{ marginBottom: 2 }}>{item}</li>)}
+  </ul>
+);
+
+/**
+ * Вставка історії цілим JSON-обʼєктом (лише в адмінській панелі). Перевірка й
+ * попередній перегляд — одразу під час введення, тими ж вимогами, що правила
+ * бази; запис — лише кнопкою, і замінює попередню історію цілком.
+ */
+const HistoryEditor = ({ initialText, onCancel, onSave }) => {
+  const [text, setText] = useState(initialText);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const check = useMemo(() => (text.trim() ? validatePregnancyHistoryInput(text) : null), [text]);
+  const canSave = Boolean(check && check.value) && !saving;
+
+  const handleSave = async () => {
+    const fresh = validatePregnancyHistoryInput(text);
+    if (!fresh.value) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onSave(fresh.value);
+    } catch (error) {
+      console.error('Unable to save pregnancy history', error);
+      setSaveError('Не вдалося зберегти: база відхилила запис або немає доступу.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div data-testid="pregnancy-history-editor">
+      <label htmlFor="pregnancy-history-json" style={{ display: 'block', fontSize: 12.5, color: COLORS.muted, marginBottom: 4 }}>
+        JSON історії — замінює збережену цілком. Формат: utils/pregnancyHistory.js.
+      </label>
+      <textarea
+        id="pregnancy-history-json"
+        value={text}
+        onChange={event => setText(event.target.value)}
+        placeholder={EDITOR_PLACEHOLDER}
+        spellCheck={false}
+        rows={12}
+        style={{
+          width: '100%',
+          boxSizing: 'border-box',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          fontSize: 12,
+          lineHeight: 1.4,
+          padding: 8,
+          border: `1px solid ${check && check.errors.length ? COLORS.fail : COLORS.rail}`,
+          borderRadius: 6,
+          resize: 'vertical',
+        }}
+      />
+      {check && check.errors.length > 0 && <MessageList items={check.errors} color={COLORS.fail} testId="pregnancy-history-errors" />}
+      {check && check.warnings.length > 0 && <MessageList items={check.warnings} color={COLORS.verify} testId="pregnancy-history-warnings" />}
+      {saveError && <div style={{ fontSize: 12.5, color: COLORS.fail, marginTop: 6 }}>{saveError}</div>}
+      <div style={{ display: 'flex', gap: 8, margin: '8px 0 10px' }}>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={!canSave}
+          style={{
+            ...smallButtonStyle,
+            background: canSave ? COLORS.ongoing : '#f3f4f6',
+            borderColor: canSave ? COLORS.ongoing : COLORS.rail,
+            color: canSave ? '#fff' : COLORS.muted,
+            cursor: canSave ? 'pointer' : 'default',
+          }}
+        >
+          {saving ? 'Збереження…' : 'Зберегти'}
+        </button>
+        <button type="button" onClick={onCancel} disabled={saving} style={smallButtonStyle}>Скасувати</button>
+      </div>
+      {check && check.value && (
+        <>
+          <div style={{ fontSize: 12, color: COLORS.muted, margin: '0 0 6px' }}>Попередній перегляд</div>
+          <PregnancyTimelineView history={check.value} />
+        </>
+      )}
+    </div>
+  );
+};
+
+const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory, saveHistory = savePregnancyHistory }) => {
   const [state, setState] = useState({ status: 'loading', history: null });
   const [showExample, setShowExample] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: 'loading', history: null });
     setShowExample(false);
+    setEditing(false);
     Promise.resolve(loadHistory(cardId))
       .then(history => { if (!cancelled) setState({ status: 'ready', history }); })
       .catch(error => {
@@ -501,8 +615,39 @@ const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory }) => {
     );
   }
   const hasHistory = state.history && !isPregnancyHistoryEmpty(normalizePregnancyHistory(state.history));
+
+  if (editing) {
+    return (
+      <div data-pregnancy-timeline-state="editing" data-testid="pregnancy-timeline-editing" style={panelStyle}>
+        {heading}
+        <HistoryEditor
+          initialText={hasHistory ? JSON.stringify(state.history, null, 2) : ''}
+          onCancel={() => setEditing(false)}
+          onSave={async value => {
+            await saveHistory(cardId, value);
+            setState({ status: 'ready', history: value });
+            setShowExample(false);
+            setEditing(false);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const editButton = (
+    <button type="button" onClick={() => setEditing(true)} style={smallButtonStyle}>
+      {hasHistory ? 'Редагувати JSON' : 'Вставити JSON'}
+    </button>
+  );
+
   if (hasHistory) {
-    return <div data-pregnancy-timeline-state="ready" data-testid="pregnancy-timeline-ready" style={panelStyle}>{heading}<PregnancyTimelineView history={state.history} /></div>;
+    return (
+      <div data-pregnancy-timeline-state="ready" data-testid="pregnancy-timeline-ready" style={panelStyle}>
+        {heading}
+        <PregnancyTimelineView history={state.history} />
+        <div style={{ marginTop: 10 }}>{editButton}</div>
+      </div>
+    );
   }
   return (
     <div data-pregnancy-timeline-state="empty" data-testid="pregnancy-timeline-empty" style={panelStyle}>
@@ -510,22 +655,17 @@ const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory }) => {
       <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 8 }}>
         Історії ще немає. Її складають з нотаток адміна й інспектора.
       </div>
-      <button
-        type="button"
-        onClick={() => setShowExample(prev => !prev)}
-        aria-pressed={showExample}
-        style={{
-          border: `1px solid ${COLORS.rail}`,
-          background: '#fff',
-          borderRadius: 6,
-          padding: '4px 10px',
-          fontSize: 13,
-          cursor: 'pointer',
-          marginBottom: showExample ? 10 : 0,
-        }}
-      >
-        {showExample ? 'Сховати приклад' : 'Показати приклад'}
-      </button>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: showExample ? 10 : 0 }}>
+        {editButton}
+        <button
+          type="button"
+          onClick={() => setShowExample(prev => !prev)}
+          aria-pressed={showExample}
+          style={smallButtonStyle}
+        >
+          {showExample ? 'Сховати приклад' : 'Показати приклад'}
+        </button>
+      </div>
       {showExample && <PregnancyTimelineView history={SYNTHETIC_PREGNANCY_HISTORY} isExample />}
     </div>
   );

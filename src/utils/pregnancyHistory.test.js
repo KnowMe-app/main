@@ -6,6 +6,7 @@ import {
   parseAt,
   pregnancyHistoryPath,
   summarizePregnancyHistory,
+  validatePregnancyHistoryInput,
 } from './pregnancyHistory';
 
 describe('pregnancyHistory', () => {
@@ -108,5 +109,53 @@ describe('pregnancyHistory', () => {
       surrogacyPrograms: 3,
     });
     expect(summary.ongoing.key).toBe('c05');
+  });
+
+  describe('validatePregnancyHistoryInput', () => {
+    it('accepts the synthetic example and stamps updatedAt', () => {
+      const result = validatePregnancyHistoryInput(JSON.stringify(SYNTHETIC_PREGNANCY_HISTORY), 123);
+      expect(result.errors).toEqual([]);
+      expect(result.warnings).toEqual([]);
+      expect(result.value.updatedAt).toBe(123);
+      expect(result.value.cycles).toEqual(SYNTHETIC_PREGNANCY_HISTORY.cycles);
+    });
+
+    it('rejects what the database rules reject', () => {
+      expect(validatePregnancyHistoryInput('{oops').errors[0]).toMatch(/^Це не JSON/);
+      expect(validatePregnancyHistoryInput('[]').errors).toEqual(['Очікується обʼєкт { … }.']);
+      const { value, errors } = validatePregnancyHistoryInput(JSON.stringify({
+        name: 'x',
+        source: 'a'.repeat(501),
+        cycles: {
+          'c.1': { kind: 'own', events: { e01: { type: 'birth' } } },
+          c02: { kind: 'surrogacy', events: {} },
+        },
+        verify: { v01: '' },
+      }));
+      expect(value).toBeNull();
+      expect(errors).toEqual(expect.arrayContaining([
+        expect.stringContaining('«name»'),
+        'source — рядок до 500 знаків.',
+        expect.stringContaining('cycles.c.1: ключ'),
+        expect.stringContaining('cycles.c.1.events.e01.type'),
+        'cycles.c02.events — обʼєкт з хоча б однією подією.',
+        'verify.v01: непорожній рядок до 2000 знаків.',
+      ]));
+      expect(validatePregnancyHistoryInput('{"cycles":{}}').errors).toEqual([
+        'cycles — обʼєкт з хоча б одним циклом ({ "c01": { … } }).',
+      ]);
+    });
+
+    it('warns, without blocking, about fields and dates the timeline cannot show', () => {
+      const { value, warnings } = validatePregnancyHistoryInput(JSON.stringify({
+        cycles: { c01: { kind: 'own', clinik: 'A', events: { e01: { type: 'delivery', at: '05.2010', weigth: '3000' } } } },
+      }));
+      expect(value).not.toBeNull();
+      expect(warnings).toEqual([
+        'cycles.c01.clinik: лінія це поле не показує.',
+        'cycles.c01.events.e01.weigth: лінія це поле не показує.',
+        'cycles.c01.events.e01.at: «05.2010» — не YYYY-MM-DD, YYYY-MM чи YYYY (з ~ для оцінки).',
+      ]);
+    });
   });
 });
