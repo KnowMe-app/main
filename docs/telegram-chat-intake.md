@@ -354,7 +354,9 @@ and send (fill in the batch name):
    view --part K → add --part K (специфікація через stdin) →
    intake:proposals --plan <тека>/plan-K.json --log <тека>/log.json --dry →
    те саме без --dry. view показує всі повідомлення людини — читай кожне;
-   --facts не вмикай. chat.txt і notes.txt цілком не читай; повна нотатка —
+   --facts не вмикай. У кого понад 200 повідомлень, view сам показує лише
+   рядки «про себе» (лічильник прихованих у кінці) — читай їх; --all лише
+   для звірки конкретного факту. chat.txt і notes.txt цілком не читай; повна нотатка —
    view --ids idN --all або notes --ids=<cardId> (зі знаком «=»).
 3. Поля (Schema) — лише з прямої цитати; значення, яке вже є в рядку C (або
    дата пологів, що відрізняється на кілька днів), не пропонуй — лише рядок
@@ -499,6 +501,20 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    adjacent (message number one less; anything dropped or deleted in between
    breaks the link) (`↑id [idX] …?`). `--all` also shows the whole note
    (all `- …` lines and events, uncut).
+   **A very active sender** (over 200 messages in the batch — usually the
+   chat's moderator: mostly replies to others, forwards, arguments) is shown
+   self-only by default: messages with the cues ⚑вагітність / ⚑втрата /
+   ⚑ускладнення / ⚑діти, messages in the first person (я, мене, у меня, мой,
+   мы, наш…), and a possible fact that is not a reply to someone else — or
+   is a reply to a question or to a message addressed to her (ти/вы…).
+   Forwards and «Анонімне» posts (other people's stories) are hidden even
+   with a cue. The end line `(+N не про себе: …; view --ids idN --all)`
+   counts the rest; `--all` shows everything. Her messages never hold other
+   people's data (their events come from their own messages), so this only
+   saves reading. Measured on batch 014 (745 messages): 326 shown (~62 % of
+   the text); of the 28 facts taken from the full read 2 minor ones were
+   hidden (renting, a repeated injection detail), and a 40-line sample of the
+   hidden rest was chatter, forwards and anonymous posts.
    `--facts` (deliberate saving only, never the default) hides messages
    without a possible fact (cues, digits, Schema, medical, symptoms and
    medicines, money, city names, travel and reproductive keywords, a

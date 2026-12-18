@@ -114,6 +114,27 @@ const questionFor = (line, chat) => {
 };
 const isShownLine = (line, chat) => isFactLine(line) || Boolean(questionFor(line, chat));
 
+/**
+ * Активна учасниця (модераторка чату тощо): понад HEAVY_LINES повідомлень,
+ * здебільшого відповіді іншим, пересилання й суперечки. Для неї view за
+ * замовчуванням показує лише рядки «про себе» — репродуктивні позначки,
+ * перша особа, факт не у відповідь на чуже повідомлення. Чужі історії
+ * («Анонімне», переслане) — не її події. Повністю — --all.
+ */
+const HEAVY_LINES = 200;
+const SELF_FLAG_RE = /⚑(вагітність|втрата|ускладнення|діти)/;
+const FIRST_PERSON_RE = /(?<!\p{L})(я|мене|мені|меня|мне|мой|моя|моё|мое|моє|мои|мої|мій|моего|моей|моїй|мого|свою|свой|своя|своє|своего|сама|сам|мы|ми|нас|нам|наш|наша|наше|наши|наші)(?!\p{L})/iu;
+// Репліка, звернена до неї: запитання або друга особа — відповідь про себе.
+const ADDRESSED_RE = /\?|(?<!\p{L})(ти|ты|тебе|тебя|тобі|твій|твой|твоя|вы|ви|вас|вам|ваш|ваша)(?!\p{L})/iu;
+const OTHERS_STORY_RE = /^(↪переслано|аноні?мн|анонимн)/i;
+const isSelfLine = (line, chat, key) => {
+  if (OTHERS_STORY_RE.test(line.text.trim())) return false;
+  if (SELF_FLAG_RE.test(line.flags) || FIRST_PERSON_RE.test(line.text)) return true;
+  const context = line.reply && chat.byMsg[line.reply];
+  const toOther = Boolean(context) && context.sender !== key;
+  return isFactLine(line) && (!toOther || ADDRESSED_RE.test(context.text));
+};
+
 /** Відправники частини K (з 1) у порядку chat.txt. */
 const partKeys = (order, part, size = PART_SIZE) => order.slice((part - 1) * size, part * size);
 const partCount = (order, size = PART_SIZE) => Math.max(1, Math.ceil(order.length / size));
@@ -144,9 +165,13 @@ const viewPerson = ({
 }) => {
   const lines = section?.lines || [];
   const chat = { byMsg, prev };
-  // За замовчуванням — усі повідомлення (повнота важливіша за токени);
-  // фільтр «лише з фактами» — свідомий вибір через --facts.
-  const shown = facts && !all ? lines.filter(line => isShownLine(line, chat)) : lines;
+  // За замовчуванням — усі повідомлення (повнота важливіша за токени), крім
+  // дуже активних (> HEAVY_LINES): у них лише «про себе»; фільтр «лише з
+  // фактами» — свідомий вибір через --facts.
+  const heavy = !all && !facts && lines.length > HEAVY_LINES;
+  const shown = all ? lines
+    : facts ? lines.filter(line => isShownLine(line, chat))
+      : heavy ? lines.filter(line => isSelfLine(line, chat, key)) : lines;
   if (!lines.length) return `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim() + ' — без повідомлень';
   const head = `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim();
   // Короткий розділ без «фактових» рядків показуємо цілком: фільтр за словами
@@ -179,7 +204,9 @@ const viewPerson = ({
       ? `  ↩${line.reply} [${context.sender === key ? 'вона' : context.sender || 'група'}] ${cut(context.text, CONTEXT_WIDTH)}`
       : `  ↩${line.reply} (немає в chat.txt)`);
   });
-  if (shown.length < lines.length) out.push(`(+${lines.length - shown.length} без фактів)`);
+  if (heavy && shown.length < lines.length) {
+    out.push(`(+${lines.length - shown.length} не про себе: відповіді іншим, переслане, анонімне; повністю — view --ids ${key} --all)`);
+  } else if (shown.length < lines.length) out.push(`(+${lines.length - shown.length} без фактів)`);
   return out.join('\n');
 };
 
@@ -417,6 +444,6 @@ const runEval = ({ out, gold }) => {
 
 module.exports = {
   evaluatePlans, runEval,
-  PART_SIZE, FACT_RE, NOTE_REPRO_RE, parseChat, isFactLine, isShownLine, questionFor, partKeys, partCount, targetOf, hasIdOnTarget, viewPerson,
+  PART_SIZE, HEAVY_LINES, FACT_RE, NOTE_REPRO_RE, parseChat, isFactLine, isShownLine, isSelfLine, questionFor, partKeys, partCount, targetOf, hasIdOnTarget, viewPerson,
   resolveQuote, buildItems, fillMissing, mergeItems, planStats, todayLabel, runView, runAdd, runStats,
 };

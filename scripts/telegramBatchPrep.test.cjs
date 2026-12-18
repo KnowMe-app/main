@@ -489,3 +489,32 @@ test('контекст ↑ лише для справді сусіднього �
   assert.equal(parts.questionFor(chat.byMsg['3'], chat), null);
   assert.equal(parts.questionFor(chat.byMsg['5'], chat).msg, '4');
 });
+
+test('view: понад HEAVY_LINES повідомлень — лише «про себе», решта з лічильником і --all', () => {
+  const filler = Array.from({ length: parts.HEAVY_LINES }, (_, index) => `${1000 + index} 2026-06-02T10:00 ↩30 Ну його нафіг`);
+  const text = [
+    '# лінк повідомлення: https://t.me/c/123/<id> (id — перше число рядка)',
+    '',
+    '## id444 | УК СМ Марта | повідомлень багато',
+    '40 2026-06-01T10:00 У меня токсикоз ужас',
+    '41 2026-06-01T10:01 Сегодня выпила таблетку, завтра еще 4 штуки',
+    '42 2026-06-01T10:02 ↩31 По эмбриону 6 а по узи 7 недель',
+    '43 2026-06-01T10:03 ↩30 В Киеве 3 тревоги за день',
+    '44 2026-06-01T10:04 Анонімне / Зараз 32 тижні, двійня, у мене тягне живіт ⚑вагітність',
+    '45 2026-06-01T10:05 ↪переслано від channel: обстріл 5 будинків',
+    '46 2026-06-01T10:06 ↩30 Срок уже почти ⚑вагітність',
+    ...filler,
+    '',
+    '## id555 | Інна | повідомлень 2',
+    '30 2026-06-01T09:00 Новини з міста',
+    '31 2026-06-01T09:01 А какой у тебя срок',
+  ].join('\n');
+  const chat = parts.parseChat(text);
+  const view = parts.viewPerson({ key: 'id444', sender: {}, target: null, section: chat.sections.id444, byMsg: chat.byMsg, prev: chat.prev, compactCard });
+  ['40 ', '41 ', '42 ', '46 '].forEach(msg => assert.match(view, new RegExp(`^${msg}`, 'm'), msg));
+  ['43 ', '44 ', '45 ', '1000 '].forEach(msg => assert.doesNotMatch(view, new RegExp(`^${msg}`, 'm'), msg));
+  assert.match(view, /\(\+\d+ не про себе: .*view --ids id444 --all\)/);
+  const full = parts.viewPerson({ key: 'id444', sender: {}, target: null, section: chat.sections.id444, byMsg: chat.byMsg, prev: chat.prev, compactCard, all: true });
+  assert.match(full, /^1000 /m);
+  assert.match(full, /^44 /m);
+});
