@@ -337,36 +337,45 @@ Do not rebuild this by hand in a new chat.
 
 ### Batch session prompt
 
-One Claude Code session on `knowme-app/main` per batch; attach the export and
-send (fill in the batch name and, for a rerun, the earlier log):
+One Claude Code session on `knowme-app/main` per batch, the whole batch in
+that session in sequential parts (see «Sequential parts»); attach the export
+and send (fill in the batch name):
 
 ```
 Імпортуй партію Telegram batch_NNN.json за docs/telegram-chat-intake.md
-(прочитай Phase 2 повністю: Runner, Batch prep, Notes for this flow).
+(Phase 2 повністю: Runner, Batch prep, Sequential parts, Notes for this flow).
+Результат потрібен лише на бекенді: файлів і шляхів не повертай.
 
-1. Підготовка: npm run intake:prep -- flatten, потім match, у теку поза
-   репозиторієм. Якщо є log.seed.json — перенеси cardId у лог раннера до
-   першого запису.
-2. Читай chat.txt по людях. Для кожної: поля (Schema) лише з прямої цитати,
-   решта — рядки нотатки. Нотатки картки бери тільки через notes --ids,
-   одним викликом на всіх цілей партії.
-3. Репродуктивна історія — головне в цій партії. Кожен перенос, вагітність,
-   втрата, пологи, ускладнення, стимуляція чи пункція й старт або зупинка
-   програми самої авторки — окремий рядок-джерело з ключем transfer /
-   pregnancy / loss / delivery / complication / stimulation / opu / program
-   і атрибутами після цитати (at, program, clinic, agency, attempt, embryos,
-   day, outcome, kind, weeks, mode, weight, what, when — лише сказане).
-   Явна відсутність («без ускладнень», «викиднів не було») — рядок з none.
-   Рядки з ⚑вагітність, ⚑втрата, ⚑ускладнення переглянь усі; підсумок
-   розписуй по подіях лише за прямої кількості, інакше certainty=verify і
-   «перевірити». Дві події одного ключа в одному повідомленні — #2, #3.
-   Поточна вагітність ще й ставить очікувану lastDelivery (intake:prep due).
-4. Чужі історії, переслане й запитання — не її події. Нічого не домислюй.
-5. Запис — npm run intake:proposals; потім перевір, що кожен idN із
-   senders.json потрапив у картку чи чернетку.
-6. Звіт: report-таблиця, скільки репродуктивних подій записано за ключами,
-   що лишилось «перевірити», помилки. Особисті дані — тільки в теці партії,
-   не в репозиторій, не в коміт, не в чат дослівно.
+1. Тека партії — у scratchpad, поза репозиторієм. npm run intake:prep --
+   flatten, потім match --quiet --log <тека>/log.json (cardId чернеток іде в
+   лог сам). Якщо match падає на firebase-admin — спершу
+   (cd functions && npm install).
+2. Частинами по 15 людей, K = 1…N (N — у кінці першого view), одна за одною:
+   view --part K → add --part K (специфікація через stdin) →
+   intake:proposals --plan <тека>/plan-K.json --log <тека>/log.json --dry →
+   те саме без --dry. chat.txt і notes.txt цілком не читай; більше про
+   людину — view --ids idN --all або notes --ids=<cardId> (зі знаком «=»).
+3. Поля (Schema) — лише з прямої цитати; значення, яке вже є в рядку C (або
+   дата пологів, що відрізняється на кілька днів), не пропонуй — лише рядок
+   нотатки. Цитати не переписуй: L <msg>|<ключ>|<фрагмент або початок…кінець>|<атрибути>.
+4. Репродуктивна історія — головне. Кожен перенос, вагітність, втрата,
+   пологи, ускладнення, стимуляція чи пункція й старт або зупинка програми
+   самої авторки — окремий L з ключем transfer / pregnancy / loss / delivery /
+   complication / stimulation / opu / program і атрибутами (at, program,
+   clinic, agency, attempt, embryos, day, outcome, kind, weeks, mode, weight,
+   what, when — лише сказане). Явна відсутність — рядок з none. Рядки з
+   ⚑вагітність, ⚑втрата, ⚑ускладнення переглянь усі; підсумок по подіях лише
+   за прямої кількості, інакше certainty=verify і «перевірити». Дві події
+   одного ключа в одному повідомленні — #2, #3. Поточна вагітність ставить
+   очікувану lastDelivery (intake:prep due). attempt і outcome звіряй з
+   рядками N («другий перенос» може рахуватися з попередньої програми).
+5. Чужі історії, переслане й запитання — не її події; контекст ↩ з позначкою
+   [idX] — чужий. Нічого не домислюй.
+6. Після останньої частини: verify --out <тека> — має бути «усі … idN
+   знайдено»; інакше add для відсутніх у їхній частині й запис.
+7. Звіт у чаті коротко: report --log <тека>/log.json --brief і stats --out
+   <тека> — скільки пунктів записано, репродуктивні рядки за ключами, скільки
+   «перевірити», помилки. Без таблиць по людях і без особистих даних.
 ```
 
 ### Batch prep (`npm run intake:prep`)
@@ -376,8 +385,12 @@ batch session used to rewrite by hand. Output stays in `<dir>` outside the
 repository (personal data).
 
     npm run intake:prep -- flatten --export <batch_NNN.json> --out <dir>
-    npm run intake:prep -- match --out <dir>
-    npm run intake:prep -- report --log <log.json>
+    npm run intake:prep -- match --out <dir> [--quiet] [--log <log.json>]
+    npm run intake:prep -- view --out <dir> --part K [--size 15] | --ids idA,idB [--all]
+    npm run intake:prep -- add --out <dir> --part K [--size 15] < spec
+    npm run intake:prep -- verify --out <dir>
+    npm run intake:prep -- report --log <log.json> [--brief]
+    npm run intake:prep -- stats --out <dir>
     npm run intake:prep -- phone <number or name> […]
 
 - `flatten` (no database): `<dir>/chat.txt` starts with the message link
@@ -430,10 +443,68 @@ repository (personal data).
   need to count them in the database. `notes.txt` holds only this batch's
   targets and their duplicates; accepted / rejected message links are shown
   as a count. The console table also shows the join date.
-- `notes --out <dir> --ids A,B [--width 200]`: the blocks of `notes.txt` for
-  those targets only, lines cut to the width — read notes this way, one call
-  per batch for all targets with new facts, never the whole file.
-- `report`: one table from the runner's log (card, action, fields, errors).
+- `match --quiet` prints only the rows that need attention (name-only
+  overlay, duplicates, new drafts) and the counts per action; `--log <log.json>`
+  merges `log.seed.json` into the runner's log (only keys it lacks), so no
+  manual copy step. `senders.json` also keeps `batch` (the export's file name)
+  for the note header.
+- `notes --out <dir> --ids=A,B [--width 200]`: the blocks of `notes.txt` for
+  those targets only, lines cut to the width — on demand only (a target's full
+  note, or an uncut line for `noteEdits`), never the whole file.
+- `report`: one table from the runner's log (card, action, fields, errors);
+  `--brief` prints only rows with errors or pending values.
+- `verify --out <dir>` (read-only): after writing, runs `match` again into
+  `<dir>/verify` and prints only the `idN` of `senders.json` that no card or
+  draft holds yet (a draft counts by its id).
+- `stats --out <dir>`: one JSON line over all `plan-K.json` — items,
+  reproductive source lines per key, fields proposed, «перевірити» lines.
+
+### Sequential parts (`view` / `add`, `scripts/telegramBatchParts.cjs`)
+
+A whole batch is done in one session, part after part (15 people by default,
+in `chat.txt` order), so the context stays small and nothing is read twice:
+
+1. `view --part K` per person: `## head → target action`; `C` — card or
+   draft fields, `links N/10`, overlay, rejected values; `N` — the last 6
+   reproductive lines of the inspector's note (cut to 130 characters, with a
+   count of the rest and the `notes --ids=` call for them); then only the
+   messages that may carry a fact (cues `⚑…`, digits, Schema, medical,
+   travel and reproductive keywords, a preposition before a capitalised
+   name — «з Полтави», every message of 200+ characters), each reply with
+   its context right below: `↩id [вона]`, `[idX]` (someone else's — not her
+   fact) or `(немає в chat.txt)`; `(+N без фактів)` counts the hidden rest.
+   A person without such messages: up to 5 messages are shown in full
+   (`— без ключових слів, усі N:`), otherwise one line `— без фактів (N
+   повідомлень; view --ids idN --all)` — open it when the count or the
+   context suggests more. Measured on a
+   93-person batch: ~40 % of the lines, every recorded fact but one long
+   message (now covered by the 200-character rule). If a person looks
+   incomplete, `view --ids idN --all` shows everything.
+2. `add --part K` reads a spec from stdin and writes `<dir>/plan-K.json`
+   (items merged by key, a later spec replaces the item):
+
+       KEY idN                  target from match.json (CARD <id> only to override)
+       F field=value            Schema field from a direct quote
+       L msg|key|fragment|attrs source line: the quote is taken from chat.txt —
+                                an exact fragment, «start…end», or empty for
+                                the whole message (≤300 characters)
+       E from=>to               noteEdits (copy `from` from an uncut notes line)
+       - line                   note line after the header
+
+   The message must be in that person's own section and the fragment must
+   exist in it, otherwise nothing is written (no invented quotes, no someone
+   else's fact). Each `L` link goes into `telegram` with `idN`; the header
+   `[чернетка-аналіз <today>, <batch>]` and `- telegramId: N (у telegram як
+   idN).` (only when the target's note lacks it) are added automatically.
+   Everyone of the part without an item and without `idN` on the target gets
+   a minimal item (`idN`, telegramId line, «лише вступ» / «лише за іменем —
+   перевірити»), so `verify` normally finds nothing missing.
+3. `intake:proposals --plan <dir>/plan-K.json --log <dir>/log.json --dry`,
+   then the same without `--dry`; then the next part. One log for the whole
+   batch.
+4. After the last part: `verify`, `report --brief`, `stats`; the chat report
+   is these numbers only. Data lives in the backend; the batch folder is
+   scratch.
 - `phone <number or name> […]` (read-only, inspector's rules, like `match`):
   a third-party contact in searchId under every spelling of the number (as
   written, digits only; `380…`, `+380…`, `0…` only for a Ukrainian number,

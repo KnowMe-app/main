@@ -244,3 +244,141 @@ test('phoneSearchVariants: every spelling of a third-party number', () => {
   assert.deepEqual(phoneSearchVariants('Агенція'), ['Агенція']);
   assert.deepEqual(phoneSearchVariants(''), []);
 });
+
+// ---------- послідовні частини: view / add / stats (вигадані дані) ----------
+const parts = require('./telegramBatchParts.cjs');
+const { mergeSeed, missingIds, needsAttention, compactCard } = require('./telegramBatchPrep.cjs');
+
+const chatFixture = [
+  '# лінк повідомлення: https://t.me/c/123/<id> (id — перше число рядка)',
+  '',
+  '## id111 | УК СМ Оля | повідомлень 3, змістовних 3',
+  '10 2026-06-01T10:00 Привіт усім',
+  '11 2026-06-01T10:05 ↩20 Перенос був 2 тижні тому, тест позитивний ⚑вагітність',
+  '12 2026-06-01T10:06 ↩11 Чекаю УЗД',
+  '',
+  '## id222 | Ліна | повідомлень 1, змістовних 1',
+  '20 2026-06-01T09:00 Як у вас пройшов перенос?',
+  '',
+  '## id333 | Таня | повідомлень 0, змістовних 0 | вступ 2026-06-02',
+  '(немає змістовних повідомлень)',
+].join('\n');
+
+test('parseChat: розділи, дати, відповіді й мітки окремо від тексту', () => {
+  const chat = parts.parseChat(chatFixture);
+  assert.equal(chat.linkBase, 'https://t.me/c/123/');
+  assert.deepEqual(chat.order, ['id111', 'id222', 'id333']);
+  assert.equal(chat.byMsg['11'].reply, '20');
+  assert.equal(chat.byMsg['11'].date, '01.06.2026');
+  assert.equal(chat.byMsg['11'].flags, '⚑вагітність');
+  assert.equal(chat.byMsg['11'].text, 'Перенос був 2 тижні тому, тест позитивний');
+  assert.equal(chat.byMsg['20'].sender, 'id222');
+});
+
+test('isFactLine: вітання без фактів сховано, ключові слова й довгі тексти — ні', () => {
+  const line = text => ({ text, flags: '' });
+  assert.equal(parts.isFactLine(line('Привіт усім')), false);
+  assert.equal(parts.isFactLine(line('Чекаю УЗД')), true);
+  assert.equal(parts.isFactLine(line('Знову проліт')), true);
+  assert.equal(parts.isFactLine(line('Йду в ДО')), true);
+  assert.equal(parts.isFactLine(line('додому їду')), false);
+  assert.equal(parts.isFactLine(line('а'.repeat(250))), true);
+});
+
+test('viewPerson: лише факти, контекст відповіді з позначкою чий, без фактів — один рядок', () => {
+  const chat = parts.parseChat(chatFixture);
+  const sender = { cardId: 'C1', action: 'overlay', hits: [] };
+  const target = { kind: 'card', card: { name: 'Оля' }, links: 2, note: { telegramIds: [], lines: ['- Перенос 01.05.2026', '- Любить море'] } };
+  const view = parts.viewPerson({ key: 'id111', sender, target, section: chat.sections.id111, byMsg: chat.byMsg, compactCard });
+  assert.match(view, /↩20 \[id222\] Як у вас/);
+  assert.match(view, /↩11 \[вона, вище\]/);
+  assert.match(view, /N - Перенос 01\.05\.2026/);
+  assert.doesNotMatch(view, /Любить море/);
+  assert.match(view, /\+1 рядків нотатки: notes --ids=C1/);
+  assert.match(view, /\(\+1 без фактів\)/);
+  assert.doesNotMatch(view, /Привіт усім/);
+  const empty = parts.viewPerson({ key: 'id333', sender: {}, target: null, section: chat.sections.id333, byMsg: chat.byMsg, compactCard });
+  assert.match(empty, /без фактів \(0 повідомлень; view --ids id333 --all\)$/);
+});
+
+test('view: короткий факт без ключового слова не губиться (місто, діагноз, короткий розділ)', () => {
+  const data = { chats: [{ id: -1001234567890, messages: [
+    { id: 1, type: 'message', date: '2026-06-01T10:00:00', text: 'Я з Полтави. Маю ендометріоз.', from: 'Оля', from_id: 'user111' },
+    { id: 2, type: 'message', date: '2026-06-01T10:01:00', text: 'Гарного всім вечора', from: 'Ліна', from_id: 'user222' },
+  ] }] };
+  const flat = flattenExport(data);
+  const chat = parts.parseChat(`${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
+  const view = key => parts.viewPerson({ key, sender: {}, target: null, section: chat.sections[key], byMsg: chat.byMsg, compactCard });
+  assert.match(view('id111'), /1 01\.06\.2026 Я з Полтави\. Маю ендометріоз\./);
+  assert.match(view('id222'), /без ключових слів, усі 1:\n2 01\.06\.2026 Гарного всім вечора/);
+});
+
+test('resolveQuote: підрядок, «початок…кінець», весь текст; вигадана цитата — помилка', () => {
+  const text = 'Перенос був 2 тижні тому, тест позитивний';
+  assert.equal(parts.resolveQuote(text, 'тест позитивний'), 'тест позитивний');
+  assert.equal(parts.resolveQuote(text, 'Перенос…тому'), 'Перенос був 2 тижні тому');
+  assert.equal(parts.resolveQuote(text, ''), text);
+  assert.throws(() => parts.resolveQuote(text, 'тест негативний'), /не знайдено/);
+  assert.throws(() => parts.resolveQuote('б'.repeat(400), ''), /дай фрагмент/);
+});
+
+test('buildItems: цитата з chat.txt, лінк у telegram, telegramId лише без нього в нотатці, чуже повідомлення — помилка', () => {
+  const chat = parts.parseChat(chatFixture);
+  const senders = { id111: { cardId: 'C1', action: 'overlay' }, id222: { cardId: null, action: 'draft-extend D2' } };
+  const targets = { C1: { note: { telegramIds: [] } }, D2: { note: { telegramIds: ['222'] } } };
+  const [item] = parts.buildItems({
+    spec: 'KEY id111\nF lastDelivery=2027-01-10\nL 11|transfer|Перенос…тому|outcome=pregnancy\n- Чекає УЗД.',
+    chat, senders, targets, tag: 'batch_001', today: '18.12.2026',
+  });
+  assert.equal(item.cardId, 'C1');
+  assert.deepEqual(item.changes.lastDelivery, ['2027-01-10']);
+  assert.deepEqual(item.changes.telegram, ['https://t.me/c/123/11', 'id111']);
+  assert.equal(item.note, [
+    '01.06.2026 | https://t.me/c/123/11 | transfer | «Перенос був 2 тижні тому» | outcome=pregnancy',
+    '[чернетка-аналіз 18.12.2026, batch_001]',
+    '- telegramId: 111 (у telegram як id111).',
+    '- Чекає УЗД.',
+  ].join('\n'));
+  const [draft] = parts.buildItems({ spec: 'KEY id222\n- Питала про перенос.', chat, senders, targets, tag: 't', today: 'd' });
+  assert.equal(draft.cardId, undefined);
+  assert.doesNotMatch(draft.note, /telegramId/);
+  assert.throws(() => parts.buildItems({ spec: 'KEY id111\nL 20|transfer||', chat, senders, targets, tag: 't' }), /не її \(id222\)/);
+  assert.throws(() => parts.buildItems({ spec: 'KEY id999', chat, senders, targets, tag: 't' }), /немає в match\.json/);
+});
+
+test('fillMissing: idN-пункт лише для тих, у кого idN ще немає на цілі', () => {
+  const senders = {
+    id111: { cardId: 'C1', action: 'overlay', hits: [{ kind: 'id', value: 'id111', ids: ['C1'] }] },
+    id222: { cardId: 'C2', action: 'overlay (лише за іменем — перевірити)', hits: [{ kind: 'name', value: 'Ліна', ids: ['C2'] }], messages: 1 },
+    id333: { cardId: null, action: 'new draft (none)', hits: [], messages: 0, joined: '2026-06-02T10:00' },
+  };
+  const filled = parts.fillMissing({ keys: ['id111', 'id222', 'id333'], items: [], senders, targets: {}, tag: 'b', today: 'd' });
+  assert.deepEqual(filled.map(item => item.key), ['id222', 'id333']);
+  assert.match(filled[0].note, /лише за іменем контакту \(b\) — перевірити/);
+  assert.equal(filled[0].cardId, 'C2');
+  assert.match(filled[1].note, /лише вступ до чату 02\.06\.2026/);
+  assert.deepEqual(filled[1].changes, { telegram: ['id333'] });
+});
+
+test('mergeItems, partKeys, planStats', () => {
+  assert.deepEqual(parts.mergeItems([{ key: 'a', v: 1 }, { key: 'b' }], [{ key: 'a', v: 2 }]), [{ key: 'a', v: 2 }, { key: 'b' }]);
+  assert.deepEqual(parts.partKeys(['a', 'b', 'c', 'd'], 2, 3), ['d']);
+  assert.equal(parts.partCount(['a', 'b', 'c', 'd'], 3), 2);
+  const stats = parts.planStats([{ changes: { telegram: [], lastDelivery: ['x'] }, note: '01.06.2026 | l | transfer | «x»\n01.06.2026 | l | transfer#2 | «y» | certainty=verify\n- перевірити дату' }]);
+  assert.equal(stats.keys.transfer, 2);
+  assert.equal(stats.verify, 2);
+  assert.deepEqual(stats.fields, { lastDelivery: 1 });
+});
+
+test('mergeSeed, missingIds, needsAttention', () => {
+  assert.deepEqual(mergeSeed({ id1: { cardId: 'X' } }, { id1: { cardId: 'Y' }, id2: { cardId: 'Z' } }),
+    { merged: { id1: { cardId: 'X' }, id2: { cardId: 'Z' } }, added: 1 });
+  assert.deepEqual(missingIds({
+    id1: { hits: [{ kind: 'id', value: 'id1', ids: ['C'] }] },
+    id2: { hits: [{ kind: 'name', value: 'id2', ids: ['C'] }, { kind: 'id', value: 'id2', ids: [] }] },
+  }), ['id2']);
+  assert.equal(needsAttention('overlay'), false);
+  assert.equal(needsAttention('draft-extend D1'), false);
+  assert.equal(needsAttention('overlay (лише за іменем — перевірити)'), true);
+  assert.equal(needsAttention('new draft (none)'), true);
+});
