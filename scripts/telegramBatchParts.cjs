@@ -15,7 +15,9 @@ const QUOTE_MAX = 300;
 const NOTE_WIDTH = 130;
 const NOTE_LAST = 6;
 const SHORT_SECTION = 5;
-const CONTEXT_WIDTH = 80;
+const CONTEXT_WIDTH = 120;
+const EVENTS_LAST = 12;
+const SHORT_ANSWER = 40;
 
 /**
  * Повідомлення з можливим фактом: цифри або ключові слова Schema й
@@ -62,7 +64,7 @@ const FLAGS_RE = /(?: ⚑[^\s⚑]+)+$/;
 
 /** chat.txt → { linkBase, order: [idN], sections: {idN: {head, lines}}, byMsg: {msg: {...}} }. */
 const parseChat = text => {
-  const out = { linkBase: '', order: [], sections: {}, byMsg: {} };
+  const out = { linkBase: '', order: [], sections: {}, byMsg: {}, prev: {} };
   let current = null;
   String(text).split('\n').forEach(raw => {
     const base = raw.match(/^# лінк повідомлення: (https:\/\/t\.me\/c\/\d+\/)/);
@@ -84,6 +86,9 @@ const parseChat = text => {
     out.byMsg[msg] = line;
     if (current) out.sections[current].lines.push(line);
   });
+  // Попереднє повідомлення чату (за номером): контекст для відповіді без ↩.
+  const ids = Object.keys(out.byMsg).map(Number).sort((a, b) => a - b);
+  ids.forEach((id, index) => { if (index) out.prev[id] = String(ids[index - 1]); });
   return out;
 };
 
@@ -92,6 +97,19 @@ const cut = (value, width) => (String(value).length > width ? `${String(value).s
 /** Довге повідомлення — зазвичай розповідь: показуємо завжди. */
 const LONG_LINE = 80;
 const isFactLine = line => Boolean(line.flags) || line.text.length >= LONG_LINE || FACT_RE.test(line.text) || PLACE_RE.test(line.text);
+
+/**
+ * Коротка відповідь на чуже запитання («Два», «Так», «Ні») — факт лише разом
+ * із запитанням: показуємо її, якщо запитання — та репліка, на яку вона
+ * відповідає (↩), або (без ↩) попереднє повідомлення чату.
+ */
+const questionFor = (line, chat) => {
+  if (line.text.length > SHORT_ANSWER) return null;
+  const id = line.reply || chat.prev?.[line.msg];
+  const context = id && chat.byMsg[id];
+  return context && context.sender !== line.sender && context.text.includes('?') ? context : null;
+};
+const isShownLine = (line, chat) => isFactLine(line) || Boolean(questionFor(line, chat));
 
 /** Відправники частини K (з 1) у порядку chat.txt. */
 const partKeys = (order, part, size = PART_SIZE) => order.slice((part - 1) * size, part * size);
@@ -118,9 +136,10 @@ const compactTarget = (target, compactCard) => {
  * (і нотатку не показуємо). Контекст відповіді — одразу під рядком, з
  * позначкою, чий він: [вона] або [idX] (не її факт).
  */
-const viewPerson = ({ key, sender, target, section, byMsg, compactCard, all = false }) => {
+const viewPerson = ({ key, sender, target, section, byMsg, prev = {}, compactCard, all = false }) => {
   const lines = section?.lines || [];
-  const shown = all ? lines : lines.filter(isFactLine);
+  const chat = { byMsg, prev };
+  const shown = all ? lines : lines.filter(line => isShownLine(line, chat));
   const head = `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim();
   // Короткий розділ без «фактових» рядків показуємо цілком: фільтр за словами
   // може пропустити факт без ключового слова, а таких розділів мало.
@@ -132,11 +151,20 @@ const viewPerson = ({ key, sender, target, section, byMsg, compactCard, all = fa
   // Останні NOTE_LAST репродуктивних рядків: свіжа історія для звірки attempt / outcome.
   const noteShown = all ? note : note.filter(line => NOTE_REPRO_RE.test(line)).slice(-NOTE_LAST);
   const out = [head, `C ${compactTarget(target, compactCard)}`];
+  // Попередні репродуктивні події з рядків-джерел нотатки: дата, ключ, атрибути.
+  const events = target?.note?.events || [];
+  const eventsShown = all ? events : events.slice(-EVENTS_LAST);
+  if (events.length > eventsShown.length) out.push(`H (+${events.length - eventsShown.length} раніших подій)`);
+  eventsShown.forEach(event => out.push(`H ${event}`));
   noteShown.forEach(line => out.push(`N ${cut(line, all ? 1000 : NOTE_WIDTH)}`));
   if (noteShown.length < note.length) out.push(`N (+${note.length - noteShown.length} рядків нотатки: notes --ids=${targetOf(sender)})`);
   shown.forEach(line => {
     out.push(`${line.msg} ${line.date} ${line.text}${line.flags ? ` ${line.flags}` : ''}`);
-    if (!line.reply) return;
+    if (!line.reply) {
+      const question = questionFor(line, chat);
+      if (question) out.push(`  ↑${question.msg} [${question.sender || 'група'}] ${cut(question.text, CONTEXT_WIDTH)}`);
+      return;
+    }
     const context = byMsg[line.reply];
     if (context && !all && shown.includes(context)) { out.push(`  ↩${line.reply} [вона, вище]`); return; }
     out.push(context
@@ -258,7 +286,8 @@ const toPlanItem = ({ key, cardId, fields, sources, links, lines, edits, target,
  */
 const fillMissing = ({ keys, items, senders, targets = {}, tag, today = todayLabel() }) => {
   const have = new Set(items.map(item => item.key));
-  return keys.filter(key => !have.has(key) && senders[key] && !hasIdOnTarget(senders[key], key)).map(key => {
+  const joinedOnly = sender => !sender.messages && !sender.cardId && !/^draft-extend /.test(String(sender.action || ''));
+  return keys.filter(key => !have.has(key) && senders[key] && !joinedOnly(senders[key]) && !hasIdOnTarget(senders[key], key)).map(key => {
     const sender = senders[key];
     const lines = [];
     if (!sender.messages && sender.joined) lines.push(`- У партії лише вступ до чату ${sender.joined.slice(0, 10).split('-').reverse().join('.')}, повідомлень немає.`);
@@ -295,6 +324,30 @@ const planStats = items => {
   return { items: items.length, keys, fields, verify };
 };
 
+/**
+ * Еталонна оцінка: gold = { people: [idN], facts: [{ msg, key }] } — вручну
+ * перевірені рядки-джерела (ключ поля чи події) для цих людей. Порівнюємо з
+ * рядками-джерелами планів за парою «повідомлення + ключ» (суфікс #N не
+ * рахуємо). Друкує лише номери повідомлень і ключі, без тексту.
+ */
+const evaluatePlans = (gold, items) => {
+  const people = new Set(gold.people || []);
+  const pair = (msg, key) => `${msg}|${String(key).replace(/#\d+$/, '')}`;
+  const expected = new Set((gold.facts || []).map(fact => pair(fact.msg, fact.key)));
+  const found = new Set();
+  items.filter(item => people.has(item.key)).forEach(item => String(item.note || '').split('\n').forEach(line => {
+    const match = line.match(/^\d\d\.\d\d\.\d{4} \| \S*\/(\d+) \| ([a-zA-Z]+(?:#\d+)?) \|/);
+    if (match) found.add(pair(match[1], match[2]));
+  }));
+  const hit = [...expected].filter(value => found.has(value));
+  const ratio = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
+  return {
+    expected: expected.size, found: found.size, matched: hit.length,
+    recall: ratio(hit.length, expected.size), precision: ratio(hit.length, found.size),
+    missed: [...expected].filter(value => !found.has(value)), extra: [...found].filter(value => !expected.has(value)),
+  };
+};
+
 // ---------- команди (обгортки над файлами <dir>) ----------
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -316,7 +369,7 @@ const runView = ({ out, part, size, ids, all }, { compactCard }) => {
   const keys = ids ? String(ids).split(',').map(id => id.trim()).filter(Boolean) : partKeys(order, Number(part), partSize);
   keys.forEach(key => console.log(`${viewPerson({
     key, sender: batch.senders[key], target: batch.targets[targetOf(batch.senders[key])], section: batch.chat.sections[key],
-    byMsg: batch.chat.byMsg, compactCard, all: Boolean(all),
+    byMsg: batch.chat.byMsg, prev: batch.chat.prev, compactCard, all: Boolean(all),
   })}\n`));
   if (part) console.log(`частина ${part}/${partCount(order, partSize)} (${keys.length} людей)`);
 };
@@ -346,7 +399,14 @@ const runStats = ({ out }) => {
   console.log(JSON.stringify({ parts: plans.length, ...stats }));
 };
 
+const runEval = ({ out, gold }) => {
+  if (!out || !gold) throw new Error('Usage: eval --out <dir> --gold <gold.json>');
+  const plans = fs.readdirSync(out).filter(name => /^plan(-\d+)?\.json$/.test(name));
+  console.log(JSON.stringify(evaluatePlans(readJson(gold), plans.flatMap(name => readJson(path.join(out, name))))));
+};
+
 module.exports = {
-  PART_SIZE, FACT_RE, NOTE_REPRO_RE, parseChat, isFactLine, partKeys, partCount, targetOf, hasIdOnTarget, viewPerson,
+  evaluatePlans, runEval,
+  PART_SIZE, FACT_RE, NOTE_REPRO_RE, parseChat, isFactLine, isShownLine, questionFor, partKeys, partCount, targetOf, hasIdOnTarget, viewPerson,
   resolveQuote, buildItems, fillMissing, mergeItems, planStats, todayLabel, runView, runAdd, runStats,
 };

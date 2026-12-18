@@ -5,7 +5,7 @@ const {
   historyDecisions, noteDigest, overlaySummary, reportRows, telegramLinkCount,
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
-  phoneSearchVariants,
+  phoneSearchVariants, isReplyNoise, strongNameLabel, compactSourceLine, onlyJoined,
 } = require('./telegramBatchPrep.cjs');
 
 // Вигадані дані: жодних реальних профілів.
@@ -88,8 +88,8 @@ test('historyDecisions: чекає / прийняте / відхилене, ли
 
 test('noteDigest: лише рядки «- » і записані telegramId', () => {
   const note = '01.05.2023 | #1 | city | «Полтава»\n[чернетка-аналіз]\n- telegramId: 111 (у telegram як id111).\n- city: Полтава';
-  assert.deepEqual(noteDigest(note), { telegramIds: ['111'], lines: ['- telegramId: 111 (у telegram як id111).', '- city: Полтава'] });
-  assert.deepEqual(noteDigest(undefined), { telegramIds: [], lines: [] });
+  assert.deepEqual(noteDigest(note), { telegramIds: ['111'], lines: ['- telegramId: 111 (у telegram як id111).', '- city: Полтава'], events: [] });
+  assert.deepEqual(noteDigest(undefined), { telegramIds: [], lines: [], events: [] });
 });
 
 test('overlaySummary ховає лінки повідомлень', () => {
@@ -168,7 +168,86 @@ test('decideTarget: імʼя з 1–2 літер — не ідентифікац
   assert.deepEqual(decision.nameCandidates, ['AA9']);
   assert.equal(nameLetters('УК СМ Оля @olya_test'), 3);
   assert.equal(nameLetters('🌹 S 🥰'), 1);
-  assert.equal(decideTarget([{ kind: 'name', value: 'УК СМ Оля', ids: ['AA2'] }], { AA2: 'card' }).action, 'overlay');
+  assert.equal(decideTarget([{ kind: 'name', value: 'УК СМ Оля 12.05.2025', ids: ['AA2'] }], { AA2: 'card' }).action, 'overlay');
+  assert.equal(decideTarget([{ kind: 'name', value: 'УК СМ Оля Коваль', ids: ['AA2'] }], { AA2: 'card' }).action, 'overlay');
+});
+
+test('decideTarget: одне імʼя без дати — не ідентифікація картки (чернетка з кандидатом)', () => {
+  const decision = decideTarget([{ kind: 'name', value: 'УК СМ Оля', ids: ['AA2'] }], { AA2: 'card' });
+  assert.equal(decision.action, 'new');
+  assert.deepEqual(decision.nameCandidates, ['AA2']);
+  assert.match(decision.reason, /кандидат AA2/);
+  assert.deepEqual(decideTarget([{ kind: 'name', value: 'Оля', ids: ['AA2', '-D1'] }], { AA2: 'card', '-D1': 'draft' }),
+    { action: 'draft-extend', draftId: '-D1', by: 'name', nameCandidates: ['AA2'] });
+  assert.equal(strongNameLabel('УК СМ Оля 12.05.2025'), true);
+  assert.equal(strongNameLabel('КМСД Оля 28 Коваль'), true);
+  assert.equal(strongNameLabel('УК СМ Оля @olya_test'), false);
+});
+
+test('flatten: коротка відповідь «Два» / «Так» лишається, подяка-відповідь — ні', () => {
+  const data = { chats: [{ id: -1001, messages: [
+    { id: 1, type: 'message', date: '2026-06-01T10:00:00', text: 'Скільки в тебе було кесаревих?', from: 'Ліна', from_id: 'user222' },
+    { id: 2, type: 'message', date: '2026-06-01T10:01:00', text: 'Два', from: 'Оля', from_id: 'user111', reply_to_message_id: 1 },
+    { id: 3, type: 'message', date: '2026-06-01T10:02:00', text: 'Дякую', from: 'Ліна', from_id: 'user222', reply_to_message_id: 2 },
+    { id: 4, type: 'message', date: '2026-06-01T10:03:00', text: 'Ти заміжня?', from: 'Ліна', from_id: 'user222' },
+    { id: 5, type: 'message', date: '2026-06-01T10:04:00', text: 'Так', from: 'Оля', from_id: 'user111' },
+  ] }] };
+  const flat = flattenExport(data);
+  assert.deepEqual(flat.lines.map(line => line.msg), [1, 2, 4]);
+  assert.equal(isReplyNoise('Два'), false);
+  assert.equal(isReplyNoise('Ахаха 😂'), true);
+  const chat = parts.parseChat(`${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
+  const view = parts.viewPerson({ key: 'id111', sender: {}, target: null, section: chat.sections.id111, byMsg: chat.byMsg, prev: chat.prev, compactCard });
+  assert.match(view, /2 01\.06\.2026 Два\n {2}↩1 \[id222\] Скільки в тебе було кесаревих\?/);
+});
+
+test('view: відповідь без ↩ на попереднє запитання — з контекстом ↑', () => {
+  const chat = parts.parseChat([
+    '# лінк повідомлення: https://t.me/c/1/<id>', '',
+    '## id111 | Оля | повідомлень 1, змістовних 1', '5 2026-06-01T10:04 Так', '',
+    '## id222 | Ліна | повідомлень 1, змістовних 1', '4 2026-06-01T10:03 Ти заміжня?',
+  ].join('\n'));
+  const view = parts.viewPerson({ key: 'id111', sender: {}, target: null, section: chat.sections.id111, byMsg: chat.byMsg, prev: chat.prev, compactCard });
+  assert.match(view, /5 01\.06\.2026 Так\n {2}↑4 \[id222\] Ти заміжня\?/);
+});
+
+test('noteDigest: попередні репродуктивні події стисло (без цитати й лінка)', () => {
+  const digest = noteDigest([
+    '01.06.2026 | https://t.me/c/1/2 | transfer | «перенос | вдруге» | attempt=2; outcome=negative',
+    '01.06.2026 | https://t.me/c/1/3 | city | «Київ»',
+    '02.06.2026 | https://t.me/c/1/4 | loss#2 | «завмерла»',
+    '- Рядок',
+  ].join('\n'));
+  assert.deepEqual(digest.events, ['01.06.2026 transfer attempt=2; outcome=negative', '02.06.2026 loss']);
+  assert.equal(compactSourceLine('- Рядок'), null);
+  const view = parts.viewPerson({
+    key: 'id1', sender: {}, target: { kind: 'card', card: {}, note: { lines: [], events: digest.events, telegramIds: [] } },
+    section: { head: 'id1', lines: [{ msg: '9', date: '01.06.2026', text: 'Перенос завтра', flags: '', sender: 'id1' }] }, byMsg: {}, compactCard,
+  });
+  assert.match(view, /H 01\.06\.2026 transfer attempt=2; outcome=negative\nH 02\.06\.2026 loss/);
+});
+
+test('лише вступ без цілі: без нової чернетки й без idN-пункту, verify не рахує відсутнім', () => {
+  const senders = {
+    id1: { messages: 0, joined: '2026-06-01T10:00', cardId: null, action: 'skip (лише вступ, без цілі)', hits: [] },
+    id2: { messages: 0, joined: '2026-06-01T10:00', cardId: 'C2', action: 'overlay', hits: [] },
+  };
+  assert.deepEqual(missingIds(senders), ['id2']);
+  assert.equal(onlyJoined(senders.id1), true);
+  const filled = parts.fillMissing({ keys: ['id1', 'id2'], items: [], senders, targets: {}, tag: 'b', today: 'd' });
+  assert.deepEqual(filled.map(item => item.key), ['id2']);
+  assert.match(filled[0].note, /лише вступ до чату 01\.06\.2026/);
+});
+
+test('evaluatePlans: повнота й точність за парою повідомлення + ключ, лише для людей еталону', () => {
+  const items = [
+    { key: 'id1', note: '01.06.2026 | https://t.me/c/1/10 | transfer | «a»\n01.06.2026 | https://t.me/c/1/10 | transfer#2 | «b»\n01.06.2026 | https://t.me/c/1/11 | city | «c»' },
+    { key: 'id9', note: '01.06.2026 | https://t.me/c/1/20 | loss | «d»' },
+  ];
+  const result = parts.evaluatePlans({ people: ['id1'], facts: [{ msg: '10', key: 'transfer' }, { msg: '12', key: 'pregnancy' }] }, items);
+  assert.deepEqual(result, {
+    expected: 2, found: 2, matched: 1, recall: 50, precision: 50, missed: ['12|pregnancy'], extra: ['11|city'],
+  });
 });
 
 test('контакти не губляться: контакт-картка, @нік і телефон у грі', () => {
@@ -355,13 +434,13 @@ test('fillMissing: idN-пункт лише для тих, у кого idN ще �
   const senders = {
     id111: { cardId: 'C1', action: 'overlay', hits: [{ kind: 'id', value: 'id111', ids: ['C1'] }] },
     id222: { cardId: 'C2', action: 'overlay (лише за іменем — перевірити)', hits: [{ kind: 'name', value: 'Ліна', ids: ['C2'] }], messages: 1 },
-    id333: { cardId: null, action: 'new draft (none)', hits: [], messages: 0, joined: '2026-06-02T10:00' },
+    id333: { cardId: null, action: 'new draft (none)', hits: [], messages: 2 },
   };
   const filled = parts.fillMissing({ keys: ['id111', 'id222', 'id333'], items: [], senders, targets: {}, tag: 'b', today: 'd' });
   assert.deepEqual(filled.map(item => item.key), ['id222', 'id333']);
   assert.match(filled[0].note, /лише за іменем контакту \(b\) — перевірити/);
   assert.equal(filled[0].cardId, 'C2');
-  assert.match(filled[1].note, /лише вступ до чату 02\.06\.2026/);
+  assert.match(filled[1].note, /telegramId: 333/);
   assert.deepEqual(filled[1].changes, { telegram: ['id333'] });
 });
 
@@ -379,8 +458,8 @@ test('mergeSeed, missingIds, needsAttention', () => {
   assert.deepEqual(mergeSeed({ id1: { cardId: 'X' } }, { id1: { cardId: 'Y' }, id2: { cardId: 'Z' } }),
     { merged: { id1: { cardId: 'X' }, id2: { cardId: 'Z' } }, added: 1 });
   assert.deepEqual(missingIds({
-    id1: { hits: [{ kind: 'id', value: 'id1', ids: ['C'] }] },
-    id2: { hits: [{ kind: 'name', value: 'id2', ids: ['C'] }, { kind: 'id', value: 'id2', ids: [] }] },
+    id1: { messages: 1, hits: [{ kind: 'id', value: 'id1', ids: ['C'] }] },
+    id2: { messages: 1, hits: [{ kind: 'name', value: 'id2', ids: ['C'] }, { kind: 'id', value: 'id2', ids: [] }] },
   }), ['id2']);
   assert.equal(needsAttention('overlay'), false);
   assert.equal(needsAttention('draft-extend D1'), false);
