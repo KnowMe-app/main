@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import PregnancyTimeline from './PregnancyTimeline';
 import { SYNTHETIC_PREGNANCY_HISTORY } from '../utils/pregnancyHistory';
 
@@ -18,6 +18,18 @@ describe('PregnancyTimeline', () => {
     expect(screen.getByText('пологи у програмах')).toBeTruthy();
     expect(screen.getByText('ускладнення')).toBeTruthy();
     expect(screen.queryByText(/синтетичних даних/)).toBeNull();
+  });
+
+  it('colours failed transfers and cycle results so they do not read as births', async () => {
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} />);
+    await screen.findByTestId('pregnancy-timeline-ready');
+    const program1 = screen.getByRole('button', { name: /Програма 1/ });
+    expect(within(program1).getByText('пологи').style.color).toBe('rgb(194, 24, 91)');
+    fireEvent.click(screen.getByRole('button', { name: 'Розгорнути всі' }));
+    const failed = screen.getAllByText(/Перенос.*не прижився/)[0];
+    expect(failed.style.color).toBe('rgb(198, 40, 40)');
+    const success = screen.getAllByText(/Перенос.*прижився$/).find(node => !/не прижився/.test(node.textContent));
+    expect(success.style.color).toBe('rgb(46, 125, 50)');
   });
 
   it('collapses every cycle except the ongoing one and toggles each separately', async () => {
