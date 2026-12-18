@@ -511,8 +511,9 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    with a cue. The end line `(+N не про себе: …; view --ids idN --all)`
    counts the rest; `--all` shows everything. Her messages never hold other
    people's data (their events come from their own messages), so this only
-   saves reading. Measured on batch 014 (745 messages): 326 shown (~62 % of
-   the text); of the 28 facts taken from the full read 2 minor ones were
+   saves reading. A short answer («Так») to a question addressed to her is
+   kept, as in `--facts`. Measured on batch 014 (745 messages): 350 shown
+   (~66 % of the text); of the 28 facts taken from the full read 2 minor ones were
    hidden (renting, a repeated injection detail), and a 40-line sample of the
    hidden rest was chatter, forwards and anonymous posts.
    `--facts` (deliberate saving only, never the default) hides messages

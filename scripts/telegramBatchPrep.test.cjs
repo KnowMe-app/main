@@ -503,15 +503,19 @@ test('view: понад HEAVY_LINES повідомлень — лише «про 
     '44 2026-06-01T10:04 Анонімне / Зараз 32 тижні, двійня, у мене тягне живіт ⚑вагітність',
     '45 2026-06-01T10:05 ↪переслано від channel: обстріл 5 будинків',
     '46 2026-06-01T10:06 ↩30 Срок уже почти ⚑вагітність',
+    '47 2026-06-01T10:07 ↩32 Так',
+    '34 2026-06-01T10:08 Так',
     ...filler,
     '',
     '## id555 | Інна | повідомлень 2',
     '30 2026-06-01T09:00 Новини з міста',
     '31 2026-06-01T09:01 А какой у тебя срок',
+    '32 2026-06-01T09:02 Ти заміжня?',
+    '33 2026-06-01T10:07 Діти є?',
   ].join('\n');
   const chat = parts.parseChat(text);
   const view = parts.viewPerson({ key: 'id444', sender: {}, target: null, section: chat.sections.id444, byMsg: chat.byMsg, prev: chat.prev, compactCard });
-  ['40 ', '41 ', '42 ', '46 '].forEach(msg => assert.match(view, new RegExp(`^${msg}`, 'm'), msg));
+  ['40 ', '41 ', '42 ', '46 ', '47 ', '34 '].forEach(msg => assert.match(view, new RegExp(`^${msg}`, 'm'), msg));
   ['43 ', '44 ', '45 ', '1000 '].forEach(msg => assert.doesNotMatch(view, new RegExp(`^${msg}`, 'm'), msg));
   assert.match(view, /\(\+\d+ не про себе: .*view --ids id444 --all\)/);
   const full = parts.viewPerson({ key: 'id444', sender: {}, target: null, section: chat.sections.id444, byMsg: chat.byMsg, prev: chat.prev, compactCard, all: true });

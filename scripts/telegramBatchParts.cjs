@@ -132,7 +132,8 @@ const isSelfLine = (line, chat, key) => {
   if (SELF_FLAG_RE.test(line.flags) || FIRST_PERSON_RE.test(line.text)) return true;
   const context = line.reply && chat.byMsg[line.reply];
   const toOther = Boolean(context) && context.sender !== key;
-  return isFactLine(line) && (!toOther || ADDRESSED_RE.test(context.text));
+  // isShownLine: і коротка відповідь («Так») на запитання — з ↩ чи сусіднє.
+  return isShownLine(line, chat) && (!toOther || ADDRESSED_RE.test(context.text));
 };
 
 /** Відправники частини K (з 1) у порядку chat.txt. */
