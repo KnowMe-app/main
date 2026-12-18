@@ -94,7 +94,8 @@ const recordFormGaps = (ledger, items, date) => {
       const example = String(gap.example || '').trim().slice(0, 120);
       const examples = example && !current.examples.includes(example) ? [...current.examples, example].slice(-5) : current.examples;
       next.gaps[key] = { ...current, title: current.title || gap.title || key, count: current.count + 1, cards, examples, lastSeen: date };
-      if (next.gaps[key].status === 'open' && next.gaps[key].count >= next.threshold && !ready.includes(key)) ready.push(key);
+      const limit = Number(next.gaps[key].threshold) || next.threshold; // власний поріг виду, якщо власниця відклала
+      if (next.gaps[key].status === 'open' && next.gaps[key].count >= limit && !ready.includes(key)) ready.push(key);
     });
   });
   return { ledger: next, ready };

@@ -67,6 +67,7 @@ test('matchKeys: display name → @username → idN', () => {
   assert.equal(parseUsername('УК СМ Оля @olya_test 02.09.24'), 'olya_test');
   assert.deepEqual(matchKeys('УК СМ Оля @olya_test', '111'), [['name', 'УК СМ Оля @olya_test'], ['username', 'olya_test'], ['id', 'id111']]);
   assert.deepEqual(matchKeys('', '444'), [['id', 'id444']]);
+  assert.deepEqual(matchKeys('Таміла', '555', 'Tamila1003'), [['name', 'Таміла'], ['username', 'Tamila1003'], ['id', 'id555']]);
 });
 
 test('pickTarget: перший однозначний ключ, інакше нова чернетка', () => {
@@ -436,6 +437,18 @@ test('buildItems: цитата з chat.txt, лінк у telegram, telegramId л�
   assert.doesNotMatch(draft.note, /telegramId/);
   assert.throws(() => parts.buildItems({ spec: 'KEY id111\nL 20|transfer||', chat, senders, targets, tag: 't' }), /не її \(id222\)/);
   assert.throws(() => parts.buildItems({ spec: 'KEY id999', chat, senders, targets, tag: 't' }), /немає в match\.json/);
+});
+
+test('buildItems і flattenExport: імʼя в чаті й @username з експорту йдуть у telegram разом з idN', () => {
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    { id: 1, type: 'message', date: '2026-10-12T10:00:00', from: 'Таміла', from_id: 'user555', from_username: 'Tamila1003', text: 'Шукаємо сурмам, тел 0689434824' },
+  ] }] });
+  assert.equal(flat.senders['555'].username, 'Tamila1003');
+  const chat = parts.parseChat(chatFixture);
+  const senders = { id111: { cardId: 'C1', action: 'overlay', name: 'Агенція Мрія', username: 'mriya_ag' } };
+  const [item] = parts.buildItems({ spec: 'KEY id111\nF agencyName=Мрія', chat, senders, targets: {}, tag: 't', today: 'd' });
+  assert.deepEqual(item.changes.telegram, ['Агенція Мрія', 'mriya_ag', 'id111']);
+  assert.deepEqual(item.changes.agencyName, ['Мрія']);
 });
 
 test('fillMissing: idN-пункт лише для тих, у кого idN ще немає на цілі', () => {

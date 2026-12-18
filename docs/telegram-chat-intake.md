@@ -208,6 +208,16 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
    procedures, communication and support expectations.
 9. **Multiple roles.** One person in several program types → all roles in
    `userRole`, terms for each role on separate lines; drop nothing secondary.
+9a. **Agencies and agents are people too (18.12).** A sender who posts
+    programs is parsed like a surrogate: the item gets `F name=<contact
+    person>` and, when the ad names it, `F agencyName=<agency>` (also as a
+    `name` value, as admins do); the phone from the ad goes to `phone` of
+    that card. The sender's chat name, `@username` and `idN` are added to
+    `telegram` automatically (below). A former surrogate who now posts
+    programs is an agent: add the `ag` role and import her programs
+    (docs/program-intake.md). An anonymous post ("Admin", no sender) has no
+    author — the contact is whatever the ad shows (phone, @username, site
+    name, looked up with `phone`).
 10. **Contacts.** Every channel, username, number and restriction ("Telegram
     only", "no calls") once, no duplicates. Never lose a contact: an own phone
     → `phone`; a third-party one (clinic, curator, agency, ad) is always
@@ -538,7 +548,8 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
 
    The message must be in that person's own section and the fragment must
    exist in it, otherwise nothing is written (no invented quotes, no someone
-   else's fact). Each `L` link goes into `telegram` with `idN`; the header
+   else's fact). Each `L` link goes into `telegram` with the sender's chat
+   name, `@username` (export `from_username`, kept by `flatten`) and `idN`; the header
    `[чернетка-аналіз <today>, <batch>]` and `- telegramId: N (у telegram як
    idN).` (only when the target's note lacks it) are added automatically.
    Everyone of the part without an item and without `idN` on the target gets
