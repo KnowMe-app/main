@@ -139,10 +139,15 @@ const compactTarget = (target, compactCard) => {
  * (і нотатку не показуємо). Контекст відповіді — одразу під рядком, з
  * позначкою, чий він: [вона] або [idX] (не її факт).
  */
-const viewPerson = ({ key, sender, target, section, byMsg, prev = {}, compactCard, all = false }) => {
+const viewPerson = ({
+  key, sender, target, section, byMsg, prev = {}, compactCard, all = false, facts = false,
+}) => {
   const lines = section?.lines || [];
   const chat = { byMsg, prev };
-  const shown = all ? lines : lines.filter(line => isShownLine(line, chat));
+  // За замовчуванням — усі повідомлення (повнота важливіша за токени);
+  // фільтр «лише з фактами» — свідомий вибір через --facts.
+  const shown = facts && !all ? lines.filter(line => isShownLine(line, chat)) : lines;
+  if (!lines.length) return `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim() + ' — без повідомлень';
   const head = `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim();
   // Короткий розділ без «фактових» рядків показуємо цілком: фільтр за словами
   // може пропустити факт без ключового слова, а таких розділів мало.
@@ -364,15 +369,17 @@ const loadBatch = out => {
 
 const partOrder = ({ chat, senders }) => [...new Set([...chat.order, ...Object.keys(senders)])];
 
-const runView = ({ out, part, size, ids, all }, { compactCard }) => {
-  if (!out || (!part && !ids)) throw new Error('Usage: view --out <dir> --part K [--size 15] | --ids idA,idB [--all]');
+const runView = ({
+  out, part, size, ids, all, facts,
+}, { compactCard }) => {
+  if (!out || (!part && !ids)) throw new Error('Usage: view --out <dir> --part K [--size 15] | --ids idA,idB [--all] [--facts]');
   const batch = loadBatch(out);
   const order = partOrder(batch);
   const partSize = Number(size) || PART_SIZE;
   const keys = ids ? String(ids).split(',').map(id => id.trim()).filter(Boolean) : partKeys(order, Number(part), partSize);
   keys.forEach(key => console.log(`${viewPerson({
     key, sender: batch.senders[key], target: batch.targets[targetOf(batch.senders[key])], section: batch.chat.sections[key],
-    byMsg: batch.chat.byMsg, prev: batch.chat.prev, compactCard, all: Boolean(all),
+    byMsg: batch.chat.byMsg, prev: batch.chat.prev, compactCard, all: Boolean(all), facts: Boolean(facts),
   })}\n`));
   if (part) console.log(`частина ${part}/${partCount(order, partSize)} (${keys.length} людей)`);
 };

@@ -353,8 +353,9 @@ and send (fill in the batch name):
 2. Частинами по 15 людей, K = 1…N (N — у кінці першого view), одна за одною:
    view --part K → add --part K (специфікація через stdin) →
    intake:proposals --plan <тека>/plan-K.json --log <тека>/log.json --dry →
-   те саме без --dry. chat.txt і notes.txt цілком не читай; більше про
-   людину — view --ids idN --all або notes --ids=<cardId> (зі знаком «=»).
+   те саме без --dry. view показує всі повідомлення людини — читай кожне;
+   --facts не вмикай. chat.txt і notes.txt цілком не читай; повна нотатка —
+   view --ids idN --all або notes --ids=<cardId> (зі знаком «=»).
 3. Поля (Schema) — лише з прямої цитати; значення, яке вже є в рядку C (або
    дата пологів, що відрізняється на кілька днів), не пропонуй — лише рядок
    нотатки. Цитати не переписуй: L <msg>|<ключ>|<фрагмент або початок…кінець>|<атрибути>.
@@ -386,7 +387,7 @@ repository (personal data).
 
     npm run intake:prep -- flatten --export <batch_NNN.json> --out <dir>
     npm run intake:prep -- match --out <dir> [--quiet] [--log <log.json>]
-    npm run intake:prep -- view --out <dir> --part K [--size 15] | --ids idA,idB [--all]
+    npm run intake:prep -- view --out <dir> --part K [--size 15] | --ids idA,idB [--all] [--facts]
     npm run intake:prep -- add --out <dir> --part K [--size 15] < spec
     npm run intake:prep -- verify --out <dir>
     npm run intake:prep -- report --log <log.json> [--brief]
@@ -488,28 +489,25 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    (`date key attributes`, no quote or link) — the base for `attempt` /
    `outcome`; `N` — the last 6
    reproductive lines of the inspector's note (cut to 130 characters, with a
-   count of the rest and the `notes --ids=` call for them); then only the
-   messages that may carry a fact (cues `⚑…`, digits, Schema, medical,
-   symptoms and medicines, money, city names, travel and reproductive
-   keywords, a preposition before a capitalised name — «з Полтави», «на
-   Лузанівці», every message of 80+ characters), each reply with
-   its context right below (120 characters): `↩id [вона]`, `[idX]` (someone
-   else's — not her fact) or `(немає в chat.txt)`. A short answer (≤40
-   characters) to someone else's question is always shown with the question:
-   the replied message, or — without ↩ — the previous message of the chat
-   only when it is truly adjacent (message number one less; anything dropped
-   or deleted in between breaks the link) (`↑id [idX] …?`). `(+N без фактів)` counts the hidden rest.
-   A person without such messages: up to 5 messages are shown in full
-   (`— без ключових слів, усі N:`), otherwise one line `— без фактів (N
-   повідомлень; view --ids idN --all)` — open it when the count or the
-   context suggests more. Measured on a
-   93-person batch: ~55 % of the lines (~75 % of the text); a random sample of
-   the hidden rest was greetings, support and small talk. The first version
-   (keywords only, 200+ characters) hid about one in five longer messages
-   with a fact («з животом», «загроза, по швидкій», «згусток», medicines,
-   «на дифі») — when a part of a batch shows such a miss, add the word to
-   `FACT_RE` with a test rather than reading `chat.txt` whole. If a person looks
-   incomplete, `view --ids idN --all` shows everything.
+   count of the rest and the `notes --ids=` call for them); then **every
+   message** of the person (completeness first: a keyword filter cannot know
+   which short message is a fact), cues `⚑…` marking what to read closely,
+   each reply with its context right below (120 characters): `↩id [вона]`,
+   `[idX]` (someone else's — not her fact) or `(немає в chat.txt)`. A short
+   answer (≤40 characters) to someone else's question also gets the question
+   when it has no ↩: the previous message of the chat, only when truly
+   adjacent (message number one less; anything dropped or deleted in between
+   breaks the link) (`↑id [idX] …?`). `--all` also shows the whole note
+   (all `- …` lines and events, uncut).
+   `--facts` (deliberate saving only, never the default) hides messages
+   without a possible fact (cues, digits, Schema, medical, symptoms and
+   medicines, money, city names, travel and reproductive keywords, a
+   preposition before a capitalised name, 80+ characters, a short answer to
+   a question): `(+N без фактів)` counts the rest, a section of up to 5
+   messages is shown whole. Measured on a 93-person batch it shows ~60 % of
+   the lines (~75 % of the text, ~10–15 % of a session's tokens saved), and a
+   sample of the hidden rest still held about one minor fact in 30 — that is
+   why it is off by default. Measure it with `eval` before relying on it.
 2. `add --part K` reads a spec from stdin and writes `<dir>/plan-K.json`
    (items merged by key, a later spec replaces the item):
 

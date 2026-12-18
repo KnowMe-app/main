@@ -373,7 +373,7 @@ test('viewPerson: лише факти, контекст відповіді з п
   const chat = parts.parseChat(chatFixture);
   const sender = { cardId: 'C1', action: 'overlay', hits: [] };
   const target = { kind: 'card', card: { name: 'Оля' }, links: 2, note: { telegramIds: [], lines: ['- Перенос 01.05.2026', '- Любить море'] } };
-  const view = parts.viewPerson({ key: 'id111', sender, target, section: chat.sections.id111, byMsg: chat.byMsg, compactCard });
+  const view = parts.viewPerson({ key: 'id111', sender, target, section: chat.sections.id111, byMsg: chat.byMsg, compactCard, facts: true });
   assert.match(view, /↩20 \[id222\] Як у вас/);
   assert.match(view, /↩11 \[вона, вище\]/);
   assert.match(view, /N - Перенос 01\.05\.2026/);
@@ -381,8 +381,16 @@ test('viewPerson: лише факти, контекст відповіді з п
   assert.match(view, /\+1 рядків нотатки: notes --ids=C1/);
   assert.match(view, /\(\+1 без фактів\)/);
   assert.doesNotMatch(view, /Привіт усім/);
-  const empty = parts.viewPerson({ key: 'id333', sender: {}, target: null, section: chat.sections.id333, byMsg: chat.byMsg, compactCard });
-  assert.match(empty, /без фактів \(0 повідомлень; view --ids id333 --all\)$/);
+  const empty = parts.viewPerson({ key: 'id333', sender: {}, target: null, section: chat.sections.id333, byMsg: chat.byMsg, compactCard, facts: true });
+  assert.match(empty, /— без повідомлень$/);
+});
+
+test('view за замовчуванням показує всі повідомлення, фільтр — лише з --facts', () => {
+  const chat = parts.parseChat(chatFixture);
+  const view = parts.viewPerson({ key: 'id111', sender: {}, target: null, section: chat.sections.id111, byMsg: chat.byMsg, compactCard });
+  assert.match(view, /10 01\.06\.2026 Привіт усім/);
+  assert.match(view, /12 01\.06\.2026 Чекаю УЗД/);
+  assert.doesNotMatch(view, /без фактів/);
 });
 
 test('view: короткий факт без ключового слова не губиться (місто, діагноз, короткий розділ)', () => {
@@ -392,7 +400,7 @@ test('view: короткий факт без ключового слова не 
   ] }] };
   const flat = flattenExport(data);
   const chat = parts.parseChat(`${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
-  const view = key => parts.viewPerson({ key, sender: {}, target: null, section: chat.sections[key], byMsg: chat.byMsg, compactCard });
+  const view = key => parts.viewPerson({ key, sender: {}, target: null, section: chat.sections[key], byMsg: chat.byMsg, compactCard, facts: true });
   assert.match(view('id111'), /1 01\.06\.2026 Я з Полтави\. Маю ендометріоз\./);
   assert.match(view('id222'), /без ключових слів, усі 1:\n2 01\.06\.2026 Гарного всім вечора/);
 });

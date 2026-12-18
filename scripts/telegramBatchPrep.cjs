@@ -6,7 +6,7 @@
  *
  *   node scripts/telegramBatchPrep.cjs flatten --export <batch.json> --out <dir> [--bot <id>,…]
  *   node scripts/telegramBatchPrep.cjs match   --out <dir> [--quiet] [--log <log.json>]
- *   node scripts/telegramBatchPrep.cjs view    --out <dir> --part K [--size 15] | --ids idA,idB [--all]
+ *   node scripts/telegramBatchPrep.cjs view    --out <dir> --part K [--size 15] | --ids idA,idB [--all] [--facts]
  *   node scripts/telegramBatchPrep.cjs add     --out <dir> --part K [--size 15] < spec
  *   node scripts/telegramBatchPrep.cjs verify  --out <dir>
  *   node scripts/telegramBatchPrep.cjs stats   --out <dir>
@@ -710,7 +710,7 @@ const main = async () => {
       ids: { type: 'string' }, width: { type: 'string' },
       at: { type: 'string' }, weeks: { type: 'string' }, days: { type: 'string' }, transfer: { type: 'string' },
       'embryo-day': { type: 'string' }, quiet: { type: 'boolean' }, brief: { type: 'boolean' },
-      part: { type: 'string' }, size: { type: 'string' }, all: { type: 'boolean' }, gold: { type: 'string' },
+      part: { type: 'string' }, size: { type: 'string' }, all: { type: 'boolean' }, facts: { type: 'boolean' }, gold: { type: 'string' },
     },
   });
   if (command === 'flatten') return runFlatten(values);
