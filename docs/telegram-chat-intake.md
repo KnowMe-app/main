@@ -422,10 +422,16 @@ repository (personal data).
   `joined`; those who only joined appear with no lines. A forwarded message
   (`forwarded_from`) starts with «↪переслано від <автор>:» («прихованого
   автора» when the export hides it): its facts are not the sender's. Contacts are never
-  dropped: a contact card (`contact_information`) becomes «[контакт: імʼя,
+  dropped: a contact card (`contact_information`, or `media_type: contact`
+  with `first_name`/`phone_number` on the message) becomes «[контакт: імʼя,
   телефон]», lines with @username, t.me, phone or messenger survive the noise
-  and game filters, and posts sent as the group (no `user…` id) that carry a
-  contact go to a closing block «## група (без відправника)». Lines end with
+  and game filters, and posts sent as the group (no `user…` id, e.g. «Admin»)
+  that carry a contact **or a photo** go to a closing block «## група (без
+  відправника)» with «[фото <path>]». Read every such photo: phones, e-mail,
+  sites and @usernames on it are third-party contacts (rule 10) — look them
+  up with `phone`, then a plan item on the found card (`cardId`, message
+  link in `telegram`, new phones, note: what was posted, where, when) or a
+  new draft. Programs from it still go through docs/program-intake.md. Lines end with
   cues `⚑контакт`, `⚑вагітність` (→ expected `lastDelivery`), `⚑діти`
   (→ `ownKids`/`lastDelivery`) — hints, not facts. `senders.json` keeps
   the chat id (link base `https://t.me/c/<id without -100>/`) and message dates.

@@ -439,6 +439,16 @@ test('buildItems: цитата з chat.txt, лінк у telegram, telegramId л�
   assert.throws(() => parts.buildItems({ spec: 'KEY id999', chat, senders, targets, tag: 't' }), /немає в match\.json/);
 });
 
+test('flattenExport: фото адміна без відправника і картка-контакт з полями в повідомленні не губляться', () => {
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    { id: 1, type: 'message', date: '2026-12-18T00:06:47', post_author: 'Admin', photo: 'photos/m1/582.jpg', text: 'За питайте!' },
+    { id: 2, type: 'message', date: '2026-12-15T08:12:21', from: 'Олена', from_id: 'user7', media_type: 'contact', first_name: 'Наталі', last_name: 'Палата', phone_number: '+380638986035', text: '' },
+  ] }] });
+  assert.equal(flat.groupLines.length, 1);
+  assert.match(flat.groupLines[0].text, /\[фото photos\/m1\/582\.jpg\] За питайте!/);
+  assert.match(flat.lines.map(line => line.text).join(' '), /\[контакт: Наталі Палата, \+380638986035\]/);
+});
+
 test('buildItems і flattenExport: імʼя в чаті й @username з експорту йдуть у telegram разом з idN', () => {
   const flat = flattenExport({ chats: [{ id: -1001, messages: [
     { id: 1, type: 'message', date: '2026-10-12T10:00:00', from: 'Таміла', from_id: 'user555', from_username: 'Tamila1003', text: 'Шукаємо сурмам, тел 0689434824' },
