@@ -1,0 +1,329 @@
+/*
+ * Послідовні етапи партії Telegram в одній сесії (`npm run intake:prep`):
+ * view — стислий перегляд частини людей (лише повідомлення з фактами + контекст
+ * відповідей, поля картки й репродуктивні рядки нотатки); add — пункти плану
+ * з короткої специфікації (цитата береться з chat.txt за номером повідомлення,
+ * не переписується); stats — підсумок частин для короткого звіту.
+ * Правила — docs/telegram-chat-intake.md («Batch prep», «Sequential parts»).
+ * Персональні дані — лише у <dir> поза репозиторієм.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PART_SIZE = 15;
+const QUOTE_MAX = 300;
+const NOTE_WIDTH = 130;
+const NOTE_LAST = 6;
+const CONTEXT_WIDTH = 80;
+
+/**
+ * Повідомлення з можливим фактом: цифри або ключові слова Schema й
+ * репродуктивної історії. Широко навмисно: краще показати зайве, ніж
+ * сховати факт. Решта — лише лічильник «+N без фактів».
+ */
+const FACT_RE = new RegExp(`\\d|(?<!\\p{L})(до|см|кс|эко|еко)(?!\\p{L})|(?<!\\p{L})(${[
+  'програм', 'прогр', 'клінік', 'клиник', 'агенц', 'агентств', 'куратор', 'перенос', 'підсад', 'подсад', 'ембр', 'эмбр',
+  'протокол', 'стимул', 'пункц', 'ооцит', 'фолік', 'фоллик', 'донор', 'сур', 'вагітн', 'беремен', 'тест',
+  'смужк', 'полоск', 'хгч', 'хгл', 'дпп', 'полог', 'род', 'народ', 'кесар', 'викид', 'выкид', 'завмер', 'замер',
+  'втрат', 'біохім', 'биохим', 'ускладн', 'осложн', 'гематом', 'відшар', 'отслой', 'шийк', 'шейк', 'шов', 'тиск',
+  'давлен', 'лікарн', 'больниц', 'госпітал', 'госпитал', 'стаціонар', 'зберег', 'сохран', 'заміж', 'замуж', 'чолов',
+  'муж', 'розлуч', 'развед', 'розвед', 'діт', 'дит', 'дет', 'ребен', 'ребён', 'син', 'сын', 'доч', 'донь',
+  'живу', 'жила', 'живем', 'живём', 'мешка', 'переїх', 'переех', 'місто', 'город', 'област', 'район', 'село', 'рок',
+  'рік', 'лет', 'вага', 'вес', 'кг', 'зріст', 'рост', 'кров', 'резус', 'алерг', 'операц', 'лапаро', 'кіст', 'кист',
+  'освіт', 'образов', 'працю', 'работа', 'профес', 'імт', 'имт', 'місячн', 'месячн', 'цикл', 'амг', 'диферел',
+  'золадекс', 'утрож', 'дюфаст', 'дуфаст', 'прогин', 'інжест', 'инжест', 'біо', 'био', 'договір', 'договор', 'виплат',
+  'выплат', 'компенс', 'анкет', 'документ', 'прог', 'пролет', 'пролёт', 'проліт', 'прольот', 'льоп', 'удвоил',
+  'подвоїл', 'подвоєн', 'овуляц', 'токс', 'узд', 'узи', 'плід', 'плод', 'раст', 'двійн', 'двойн', 'близн', 'ковид', 'covid',
+  'для себе', 'для себя',
+].join('|')})`, 'iu');
+/** Рядки нотатки про репродуктивну історію — для звірки attempt / outcome. */
+const NOTE_REPRO_RE = /перенос|підсад|подсад|вагітн|беремен|полог|народ|родил|викид|выкид|завмер|замер|втрат|біохім|биохим|ускладн|осложн|гематом|стимул|пункц|\bДО\b|програм|клінік|клиник|агенц|ембр|эмбр|хгч|тиж|нед|дпп|кесар|\bкс\b|спроб|попыт/i;
+
+const LINE_RE = /^(\d+) (\d{4})-(\d\d)-(\d\d)T\d\d:\d\d(?: ↩(\d+))? (.*)$/;
+const FLAGS_RE = /(?: ⚑[^\s⚑]+)+$/;
+
+/** chat.txt → { linkBase, order: [idN], sections: {idN: {head, lines}}, byMsg: {msg: {...}} }. */
+const parseChat = text => {
+  const out = { linkBase: '', order: [], sections: {}, byMsg: {} };
+  let current = null;
+  String(text).split('\n').forEach(raw => {
+    const base = raw.match(/^# лінк повідомлення: (https:\/\/t\.me\/c\/\d+\/)/);
+    if (base) { out.linkBase = base[1]; return; }
+    if (raw.startsWith('## ')) {
+      const key = raw.slice(3).split(' | ')[0].trim();
+      current = /^id\d+$/.test(key) ? key : null;
+      if (current) { out.order.push(current); out.sections[current] = { head: raw.slice(3), lines: [] }; }
+      return;
+    }
+    const match = raw.match(LINE_RE);
+    if (!match) return;
+    const [, msg, year, month, day, reply, rest] = match;
+    const flags = (rest.match(FLAGS_RE) || [''])[0].trim();
+    const line = {
+      msg, sender: current, date: `${day}.${month}.${year}`, reply: reply || null,
+      text: rest.replace(FLAGS_RE, ''), flags, raw,
+    };
+    out.byMsg[msg] = line;
+    if (current) out.sections[current].lines.push(line);
+  });
+  return out;
+};
+
+const cut = (value, width) => (String(value).length > width ? `${String(value).slice(0, width)}…` : String(value));
+
+/** Довге повідомлення — зазвичай розповідь: показуємо завжди. */
+const LONG_LINE = 200;
+const isFactLine = line => Boolean(line.flags) || line.text.length >= LONG_LINE || FACT_RE.test(line.text);
+
+/** Відправники частини K (з 1) у порядку chat.txt. */
+const partKeys = (order, part, size = PART_SIZE) => order.slice((part - 1) * size, part * size);
+const partCount = (order, size = PART_SIZE) => Math.max(1, Math.ceil(order.length / size));
+
+const targetOf = sender => sender?.cardId || (String(sender?.action || '').match(/^draft-extend (\S+)/) || [])[1] || null;
+
+const hasIdOnTarget = (sender, key) => {
+  const target = targetOf(sender);
+  return Boolean(target) && (sender?.hits || []).some(hit => hit.kind === 'id' && hit.value === key && (hit.ids || []).includes(target));
+};
+
+const compactTarget = (target, compactCard) => {
+  if (!target || target.kind === 'unreadable') return '(ціль не прочитано)';
+  const fields = target.kind === 'card' ? target.card : compactCard(target.data);
+  const parts = [`${target.kind} ${JSON.stringify(fields)}`, `links ${target.links ?? 0}/10`];
+  if (target.overlay && Object.keys(target.overlay).length) parts.push(`overlay ${JSON.stringify(target.overlay)}`);
+  if (target.decisions?.rejected?.length) parts.push(`REJECTED ${target.decisions.rejected.filter(value => !/t\.me\/c\//.test(value)).join(', ')}`);
+  return parts.join(' | ');
+};
+
+/**
+ * Стислий перегляд однієї людини. Без повідомлень з фактами — один рядок
+ * (і нотатку не показуємо). Контекст відповіді — одразу під рядком, з
+ * позначкою, чий він: [вона] або [idX] (не її факт).
+ */
+const viewPerson = ({ key, sender, target, section, byMsg, compactCard, all = false }) => {
+  const lines = section?.lines || [];
+  const shown = all ? lines : lines.filter(isFactLine);
+  const head = `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim();
+  if (!shown.length) return `${head} — без фактів (${lines.length} повідомлень)`;
+  const note = target?.note?.lines || [];
+  // Останні NOTE_LAST репродуктивних рядків: свіжа історія для звірки attempt / outcome.
+  const noteShown = all ? note : note.filter(line => NOTE_REPRO_RE.test(line)).slice(-NOTE_LAST);
+  const out = [head, `C ${compactTarget(target, compactCard)}`];
+  noteShown.forEach(line => out.push(`N ${cut(line, all ? 1000 : NOTE_WIDTH)}`));
+  if (noteShown.length < note.length) out.push(`N (+${note.length - noteShown.length} рядків нотатки: notes --ids=${targetOf(sender)})`);
+  shown.forEach(line => {
+    out.push(`${line.msg} ${line.date} ${line.text}${line.flags ? ` ${line.flags}` : ''}`);
+    if (!line.reply) return;
+    const context = byMsg[line.reply];
+    if (context && !all && shown.includes(context)) { out.push(`  ↩${line.reply} [вона, вище]`); return; }
+    out.push(context
+      ? `  ↩${line.reply} [${context.sender === key ? 'вона' : context.sender || 'група'}] ${cut(context.text, CONTEXT_WIDTH)}`
+      : `  ↩${line.reply} (немає в chat.txt)`);
+  });
+  if (shown.length < lines.length) out.push(`(+${lines.length - shown.length} без фактів)`);
+  return out.join('\n');
+};
+
+const normalize = value => String(value).replace(/\s+/g, ' ').trim();
+
+/**
+ * Цитата з повідомлення: порожньо — весь текст (до QUOTE_MAX); «початок…кінець» —
+ * точний відрізок між ними; інакше — точний підрядок. Не знайдено — помилка:
+ * цитата ніколи не домислюється.
+ */
+const resolveQuote = (text, fragment) => {
+  const source = normalize(text);
+  const wanted = normalize(String(fragment ?? '').replace(/^«|»$/g, ''));
+  if (!wanted) {
+    if (source.length > QUOTE_MAX) throw new Error(`повідомлення довше за ${QUOTE_MAX} символів — дай фрагмент`);
+    return source;
+  }
+  const split = wanted.split(/…|\.\.\./);
+  if (split.length === 2 && split[0] && split[1]) {
+    const start = source.indexOf(split[0].trim());
+    const end = start < 0 ? -1 : source.indexOf(split[1].trim(), start + split[0].trim().length);
+    if (start < 0 || end < 0) throw new Error(`фрагмент «${cut(wanted, 40)}» не знайдено`);
+    return source.slice(start, end + split[1].trim().length);
+  }
+  if (!source.includes(wanted)) throw new Error(`фрагмент «${cut(wanted, 40)}» не знайдено`);
+  return wanted;
+};
+
+const todayLabel = (now = new Date()) => {
+  const iso = now.toISOString().slice(0, 10);
+  return iso.split('-').reverse().join('.');
+};
+
+/**
+ * Специфікація (stdin) → пункти плану.
+ *   KEY idN            — людина (ціль — з match.json; CARD <id> лише щоб змінити)
+ *   F поле=значення    — поле Schema з прямої цитати
+ *   L msg|ключ|фрагмент|атрибути — рядок-джерело (фрагмент: підрядок, «початок…кінець» або порожньо)
+ *   E з=>на            — noteEdits
+ *   - рядок            — рядок нотатки після заголовка
+ * Повідомлення L має бути з розділу цієї людини.
+ */
+const buildItems = ({ spec, chat, senders, targets = {}, tag, today = todayLabel() }) => {
+  const items = [];
+  let item = null;
+  const fail = message => { throw new Error(`${item ? `${item.key}: ` : ''}${message}`); };
+  String(spec).split('\n').forEach(raw => {
+    const line = raw.replace(/\s+$/, '');
+    if (!line.trim()) return;
+    if (line.startsWith('KEY ')) {
+      const key = line.slice(4).trim();
+      if (!senders[key]) fail(`${key} немає в match.json`);
+      item = { key, cardId: senders[key].cardId || null, fields: {}, sources: [], links: [], lines: [], edits: [] };
+      items.push(item);
+      return;
+    }
+    if (!item) fail(`рядок до KEY: ${cut(line, 40)}`);
+    if (line.startsWith('CARD ')) { item.cardId = line.slice(5).trim() || null; return; }
+    if (line.startsWith('F ')) {
+      const at = line.indexOf('=');
+      if (at < 0) fail(`F без «=»: ${cut(line, 40)}`);
+      const field = line.slice(2, at).trim();
+      (item.fields[field] = item.fields[field] || []).push(line.slice(at + 1).trim());
+      return;
+    }
+    if (line.startsWith('L ')) {
+      const [msg = '', key = '', fragment = '', ...attrs] = line.slice(2).split('|');
+      const message = chat.byMsg[msg.trim()];
+      if (!message) fail(`повідомлення ${msg.trim()} немає в chat.txt`);
+      if (message.sender !== item.key) fail(`повідомлення ${msg.trim()} не її (${message.sender || 'група'})`);
+      let quote;
+      try { quote = resolveQuote(message.text, fragment); } catch (error) { fail(`${msg.trim()}: ${error.message}`); }
+      const attr = attrs.join('|').trim();
+      const link = `${chat.linkBase}${message.msg}`;
+      item.sources.push(`${message.date} | ${link} | ${key.trim()} | «${quote}»${attr ? ` | ${attr}` : ''}`);
+      if (!item.links.includes(link)) item.links.push(link);
+      return;
+    }
+    if (line.startsWith('E ')) {
+      const [from, to = ''] = line.slice(2).split('=>');
+      item.edits.push({ from: from.trim(), to: to.trim() });
+      return;
+    }
+    if (line.startsWith('- ')) { item.lines.push(line); return; }
+    fail(`невідомий рядок: ${cut(line, 40)}`);
+  });
+  return items.map(entry => toPlanItem({ ...entry, target: targets[targetOf(senders[entry.key])], tag, today }));
+};
+
+/** Рядок telegramId — лише коли нотатка цілі його ще не має. */
+const telegramIdLine = (key, target) => {
+  const number = key.replace(/^id/, '');
+  return (target?.note?.telegramIds || []).includes(number) ? null : `- telegramId: ${number} (у telegram як ${key}).`;
+};
+
+const toPlanItem = ({ key, cardId, fields, sources, links, lines, edits, target, tag, today }) => {
+  const extra = [telegramIdLine(key, target)].filter(Boolean);
+  const body = [...extra, ...lines];
+  const note = [...sources, ...(body.length ? [`[чернетка-аналіз ${today}, ${tag}]`, ...body] : [])];
+  const changes = { ...fields, telegram: [...links, ...(fields.telegram || []), key] };
+  const result = { key };
+  if (cardId) result.cardId = cardId;
+  result.changes = changes;
+  if (note.length) result.note = note.join('\n');
+  if (edits.length) result.noteEdits = edits;
+  return result;
+};
+
+/**
+ * Хто з частини лишився без пункту й без idN на цілі — мінімальний пункт:
+ * idN + рядок telegramId (+ «лише вступ» або «лише за іменем — перевірити»).
+ */
+const fillMissing = ({ keys, items, senders, targets = {}, tag, today = todayLabel() }) => {
+  const have = new Set(items.map(item => item.key));
+  return keys.filter(key => !have.has(key) && senders[key] && !hasIdOnTarget(senders[key], key)).map(key => {
+    const sender = senders[key];
+    const lines = [];
+    if (!sender.messages && sender.joined) lines.push(`- У партії лише вступ до чату ${sender.joined.slice(0, 10).split('-').reverse().join('.')}, повідомлень немає.`);
+    if (/лише за іменем/.test(sender.action || '')) lines.push(`- Картку знайдено лише за іменем контакту (${tag}) — перевірити.`);
+    return toPlanItem({
+      key, cardId: sender.cardId || null, fields: {}, sources: [], links: [], lines, edits: [],
+      target: targets[targetOf(sender)], tag, today,
+    });
+  });
+};
+
+/** Злиття за key: новий пункт замінює старий. */
+const mergeItems = (existing, incoming) => {
+  const byKey = new Map(existing.map(item => [item.key, item]));
+  incoming.forEach(item => byKey.set(item.key, item));
+  return [...byKey.values()];
+};
+
+const REPRO_KEYS = ['transfer', 'pregnancy', 'loss', 'delivery', 'complication', 'stimulation', 'opu', 'program'];
+
+/** Підсумок планів: рядки-джерела за ключами, поля, «перевірити». */
+const planStats = items => {
+  const keys = Object.fromEntries(REPRO_KEYS.map(key => [key, 0]));
+  const fields = {};
+  let verify = 0;
+  items.forEach(item => {
+    Object.keys(item.changes || {}).filter(field => field !== 'telegram').forEach(field => { fields[field] = (fields[field] || 0) + 1; });
+    String(item.note || '').split('\n').forEach(line => {
+      const match = line.match(/^\d\d\.\d\d\.\d{4} \| \S+ \| ([a-z]+)(?:#\d+)? \|/);
+      if (match && match[1] in keys) keys[match[1]] += 1;
+      if (/перевірити|certainty=verify/.test(line)) verify += 1;
+    });
+  });
+  return { items: items.length, keys, fields, verify };
+};
+
+// ---------- команди (обгортки над файлами <dir>) ----------
+
+const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+const loadBatch = out => {
+  const chat = parseChat(fs.readFileSync(path.join(out, 'chat.txt'), 'utf8'));
+  const match = readJson(path.join(out, 'match.json'));
+  const meta = fs.existsSync(path.join(out, 'senders.json')) ? readJson(path.join(out, 'senders.json')) : {};
+  return { chat, senders: match.senders || {}, targets: match.targets || {}, tag: meta.batch || path.basename(path.resolve(out)) };
+};
+
+const partOrder = ({ chat, senders }) => [...new Set([...chat.order, ...Object.keys(senders)])];
+
+const runView = ({ out, part, size, ids, all }, { compactCard }) => {
+  if (!out || (!part && !ids)) throw new Error('Usage: view --out <dir> --part K [--size 15] | --ids idA,idB [--all]');
+  const batch = loadBatch(out);
+  const order = partOrder(batch);
+  const partSize = Number(size) || PART_SIZE;
+  const keys = ids ? String(ids).split(',').map(id => id.trim()).filter(Boolean) : partKeys(order, Number(part), partSize);
+  keys.forEach(key => console.log(`${viewPerson({
+    key, sender: batch.senders[key], target: batch.targets[targetOf(batch.senders[key])], section: batch.chat.sections[key],
+    byMsg: batch.chat.byMsg, compactCard, all: Boolean(all),
+  })}\n`));
+  if (part) console.log(`частина ${part}/${partCount(order, partSize)} (${keys.length} людей)`);
+};
+
+const runAdd = ({ out, part, size }) => {
+  if (!out || !part) throw new Error('Usage: add --out <dir> --part K [--size 15] < spec');
+  const batch = loadBatch(out);
+  const order = partOrder(batch);
+  const keys = partKeys(order, Number(part), Number(size) || PART_SIZE);
+  const file = path.join(out, `plan-${part}.json`);
+  const existing = fs.existsSync(file) ? readJson(file) : [];
+  const spec = fs.readFileSync(0, 'utf8');
+  const items = buildItems({ spec, chat: batch.chat, senders: batch.senders, targets: batch.targets, tag: batch.tag });
+  const outside = items.filter(item => !keys.includes(item.key)).map(item => item.key);
+  if (outside.length) throw new Error(`не з частини ${part}: ${outside.join(',')}`);
+  const merged = mergeItems(existing, items);
+  const filled = fillMissing({ keys, items: merged, senders: batch.senders, targets: batch.targets, tag: batch.tag });
+  const plan = [...merged, ...filled];
+  fs.writeFileSync(file, JSON.stringify(plan, null, 1));
+  console.log(`plan-${part}.json: ${plan.length} пунктів (нових ${items.length}, лише idN ${filled.length})`);
+};
+
+const runStats = ({ out }) => {
+  if (!out) throw new Error('Usage: stats --out <dir>');
+  const plans = fs.readdirSync(out).filter(name => /^plan-\d+\.json$/.test(name));
+  const stats = planStats(plans.flatMap(name => readJson(path.join(out, name))));
+  console.log(JSON.stringify({ parts: plans.length, ...stats }));
+};
+
+module.exports = {
+  PART_SIZE, FACT_RE, NOTE_REPRO_RE, parseChat, isFactLine, partKeys, partCount, targetOf, hasIdOnTarget, viewPerson,
+  resolveQuote, buildItems, fillMissing, mergeItems, planStats, todayLabel, runView, runAdd, runStats,
+};

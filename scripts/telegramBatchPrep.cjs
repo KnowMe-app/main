@@ -5,9 +5,13 @@
  * писала заново: зведення чату, зіставлення відправників і звіт.
  *
  *   node scripts/telegramBatchPrep.cjs flatten --export <batch.json> --out <dir> [--bot <id>,…]
- *   node scripts/telegramBatchPrep.cjs match   --out <dir>
+ *   node scripts/telegramBatchPrep.cjs match   --out <dir> [--quiet] [--log <log.json>]
+ *   node scripts/telegramBatchPrep.cjs view    --out <dir> --part K [--size 15] | --ids idA,idB [--all]
+ *   node scripts/telegramBatchPrep.cjs add     --out <dir> --part K [--size 15] < spec
+ *   node scripts/telegramBatchPrep.cjs verify  --out <dir>
+ *   node scripts/telegramBatchPrep.cjs stats   --out <dir>
  *   node scripts/telegramBatchPrep.cjs notes   --out <dir> [--ids A,B] [--width 200]
- *   node scripts/telegramBatchPrep.cjs report  --log <log.json>
+ *   node scripts/telegramBatchPrep.cjs report  --log <log.json> [--brief]
  *   node scripts/telegramBatchPrep.cjs due     --at <YYYY-MM-DD> --weeks N | --transfer <YYYY-MM-DD>
  *   node scripts/telegramBatchPrep.cjs phone   <номер або назва> […]
  *
@@ -23,6 +27,8 @@
  *   Пріоритет ключів: idN і @username → імʼя; збіги за іменем понад
  *   NAME_DESCRIBE_LIMIT не розкриваються (лише кількість).
  * notes — блоки notes.txt лише для вказаних цілей, рядки обрізані.
+ * view / add / stats — послідовні частини партії (scripts/telegramBatchParts.cjs).
+ * verify — після запису: повторний match у <dir>/verify, лише idN без цілі.
  * due — очікувана дата пологів: `--at <дата> --weeks N [--days D]` (термін на
  *   дату повідомлення) або `--transfer <дата> [--embryo-day 5]` (від переносу).
  * report — таблиця з логу раннера після запису.
@@ -39,6 +45,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
+const parts = require('./telegramBatchParts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_BOT_IDS = ['1232884816']; // «Крокодил» — ігровий бот чату
@@ -379,7 +386,7 @@ const runFlatten = ({ export: file, out, bot }) => {
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'chat.txt'), `${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
   fs.writeFileSync(path.join(out, 'senders.json'), JSON.stringify({
-    chatId: flat.chatId, linkBase: flat.linkBase, senders: flat.senders, joins: flat.joins,
+    batch: path.basename(file).replace(/\.json$/i, ''), chatId: flat.chatId, linkBase: flat.linkBase, senders: flat.senders, joins: flat.joins,
     dates: Object.fromEntries(flat.lines.map(line => [line.msg, line.date])),
   }, null, 1));
   const rows = Object.values(flat.senders).map(sender => [`id${sender.id}`, sender.names.join(' / ') || '—',
@@ -388,8 +395,33 @@ const runFlatten = ({ export: file, out, bot }) => {
   console.log(`chat ${flat.chatId}: ${rows.length} контактів, ${flat.lines.length} рядків → ${path.join(out, 'chat.txt')}`);
 };
 
-const runMatch = async ({ out }) => {
-  if (!out) throw new Error('Usage: match --out <dir>');
+/**
+ * log.seed.json → лог раннера: лише ключі, яких у лозі ще немає (cardId
+ * чернеток, щоб раннер розширював їх, а не створював дублікати).
+ */
+const mergeSeed = (log, seed) => {
+  const merged = { ...(log || {}) };
+  let added = 0;
+  Object.entries(seed || {}).forEach(([key, entry]) => {
+    if (merged[key]) return;
+    merged[key] = entry;
+    added += 1;
+  });
+  return { merged, added };
+};
+
+/** Чи стоїть idN на картці/чернетці (searchId за ключем idN знаходить ціль). */
+const missingIds = senders => Object.entries(senders || {})
+  .filter(([key, sender]) => !(sender.hits || []).some(hit => hit.kind === 'id' && hit.value === key && hit.ids?.length))
+  .map(([key]) => key);
+
+/** Тихий режим: лише рядки, що потребують уваги (не просте overlay / draft-extend). */
+const needsAttention = action => !/^(overlay|draft-extend \S+)$/.test(String(action || ''));
+
+const runMatch = async ({ out, quiet, log, into }) => {
+  if (!out) throw new Error('Usage: match --out <dir> [--quiet] [--log <log.json>]');
+  const dest = into || out;
+  fs.mkdirSync(dest, { recursive: true });
   const { bootstrap, INSPECTOR_UID, inspectorNotePath } = require('./proposalIntake.cjs');
   const ctx = bootstrap();
   const searchKeys = require(path.join(ROOT, 'src/utils/searchKeyUtils'));
@@ -469,8 +501,14 @@ const runMatch = async ({ out }) => {
   }
   // У notes.txt — лише цілі цієї партії та їхні дублі, а не всі кандидати за іменем.
   Object.keys(targets).forEach(id => { if (!used.has(id)) delete targets[id]; });
-  fs.writeFileSync(path.join(out, 'match.json'), JSON.stringify({ senders: result, targets }, null, 1));
-  fs.writeFileSync(path.join(out, 'log.seed.json'), JSON.stringify(seed, null, 1));
+  fs.writeFileSync(path.join(dest, 'match.json'), JSON.stringify({ senders: result, targets }, null, 1));
+  fs.writeFileSync(path.join(dest, 'log.seed.json'), JSON.stringify(seed, null, 1));
+  if (into) return result;
+  if (log) {
+    const { merged, added } = mergeSeed(fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, 'utf8')) : {}, seed);
+    fs.writeFileSync(log, JSON.stringify(merged, null, 1));
+    console.log(`log: +${added} cardId чернеток з log.seed.json`);
+  }
   const notes = Object.entries(targets).filter(([, target]) => target.kind !== 'unreadable').map(([id, target]) => [
     `== ${id} (${target.kind})`,
     target.kind === 'card' ? `card ${JSON.stringify(target.card)} tg ${JSON.stringify(target.telegram.filter(value => !/t\.me\/c\//.test(value)))}`
@@ -483,10 +521,18 @@ const runMatch = async ({ out }) => {
     ...target.note.lines,
   ].filter(Boolean).join('\n')).join('\n\n');
   fs.writeFileSync(path.join(out, 'notes.txt'), `${notes}\n`);
-  console.log(table(['id', 'імʼя', 'картка/чернетка', 'збіг за', 'дія', 'змістовних', 'вступ'], rows));
+  const shownRows = quiet ? rows.filter(row => needsAttention(row[4])) : rows;
+  if (shownRows.length) console.log(table(['id', 'імʼя', 'картка/чернетка', 'збіг за', 'дія', 'змістовних', 'вступ'], shownRows));
+  if (quiet) {
+    const counts = rows.reduce((acc, row) => {
+      const kind = String(row[4]).split(/[ ;(]/)[0];
+      return { ...acc, [kind]: (acc[kind] || 0) + 1 };
+    }, {});
+    console.log(`${rows.length} контактів: ${JSON.stringify(counts)}; вище — лише ті, що потребують уваги`);
+  }
   const decided = Object.entries(targets).filter(([, target]) => target.decisions
     && (target.decisions.accepted.length || target.decisions.rejected.length));
-  console.log(decided.length
+  if (!quiet) console.log(decided.length
     ? decided.map(([id, target]) => `${id}: прийнято ${compactDecisions(target.decisions.accepted)}; відхилено ${compactDecisions(target.decisions.rejected)}`).join('\n')
     : 'Адмін нічого з пропозицій інспектора ще не прийняв і не відхилив.');
   console.log(`→ ${path.join(out, 'match.json')}, notes.txt, log.seed.json (${Object.keys(seed).length} чернеток)`);
@@ -579,10 +625,20 @@ const runPhone = async values => {
   console.log(table(['запит', 'ключів', 'знайдено', 'дія'], rows));
 };
 
-const runReport = ({ log }) => {
-  if (!log) throw new Error('Usage: report --log <log.json>');
+/** Після запису: повторний match у <dir>/verify, друкує лише idN без картки/чернетки. */
+const runVerify = async ({ out }) => {
+  if (!out) throw new Error('Usage: verify --out <dir>');
+  const result = await runMatch({ out, into: path.join(out, 'verify') });
+  const missing = missingIds(result);
+  console.log(missing.length ? `без idN на картці/чернетці: ${missing.join(', ')}` : `усі ${Object.keys(result).length} idN знайдено`);
+};
+
+const runReport = ({ log, brief }) => {
+  if (!log) throw new Error('Usage: report --log <log.json> [--brief]');
   const rows = reportRows(JSON.parse(fs.readFileSync(log, 'utf8')));
-  console.log(table(['key', 'картка', 'дія', 'поля', 'помилки'], rows));
+  const shown = brief ? rows.filter(row => row[4]) : rows;
+  if (shown.length) console.log(table(['key', 'картка', 'дія', 'поля', 'помилки'], shown));
+  else if (brief) console.log('помилок немає');
   const summary = rows.reduce((acc, [, , action]) => ({ ...acc, [action]: (acc[action] || 0) + 1 }), {});
   console.log(JSON.stringify(summary));
 };
@@ -596,7 +652,8 @@ const main = async () => {
       export: { type: 'string' }, out: { type: 'string' }, bot: { type: 'string' }, log: { type: 'string' },
       ids: { type: 'string' }, width: { type: 'string' },
       at: { type: 'string' }, weeks: { type: 'string' }, days: { type: 'string' }, transfer: { type: 'string' },
-      'embryo-day': { type: 'string' },
+      'embryo-day': { type: 'string' }, quiet: { type: 'boolean' }, brief: { type: 'boolean' },
+      part: { type: 'string' }, size: { type: 'string' }, all: { type: 'boolean' },
     },
   });
   if (command === 'flatten') return runFlatten(values);
@@ -604,7 +661,11 @@ const main = async () => {
   if (command === 'report') return runReport(values);
   if (command === 'notes') return runNotes(values);
   if (command === 'due') return runDue(values);
-  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|notes|report|due|phone …');
+  if (command === 'view') return parts.runView(values, { compactCard });
+  if (command === 'add') return parts.runAdd(values);
+  if (command === 'stats') return parts.runStats(values);
+  if (command === 'verify') return runVerify(values);
+  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|view|add|notes|verify|report|stats|due|phone …');
 };
 
 if (require.main === module) {
@@ -617,5 +678,5 @@ module.exports = {
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
   hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
-  phoneSearchVariants,
+  phoneSearchVariants, mergeSeed, missingIds, needsAttention,
 };
