@@ -298,7 +298,19 @@ test('viewPerson: лише факти, контекст відповіді з п
   assert.match(view, /\(\+1 без фактів\)/);
   assert.doesNotMatch(view, /Привіт усім/);
   const empty = parts.viewPerson({ key: 'id333', sender: {}, target: null, section: chat.sections.id333, byMsg: chat.byMsg, compactCard });
-  assert.match(empty, /без фактів \(0 повідомлень\)$/);
+  assert.match(empty, /без фактів \(0 повідомлень; view --ids id333 --all\)$/);
+});
+
+test('view: короткий факт без ключового слова не губиться (місто, діагноз, короткий розділ)', () => {
+  const data = { chats: [{ id: -1001234567890, messages: [
+    { id: 1, type: 'message', date: '2026-06-01T10:00:00', text: 'Я з Полтави. Маю ендометріоз.', from: 'Оля', from_id: 'user111' },
+    { id: 2, type: 'message', date: '2026-06-01T10:01:00', text: 'Гарного всім вечора', from: 'Ліна', from_id: 'user222' },
+  ] }] };
+  const flat = flattenExport(data);
+  const chat = parts.parseChat(`${chatHeader(flat)}\n\n${groupBySender(flat)}\n`);
+  const view = key => parts.viewPerson({ key, sender: {}, target: null, section: chat.sections[key], byMsg: chat.byMsg, compactCard });
+  assert.match(view('id111'), /1 01\.06\.2026 Я з Полтави\. Маю ендометріоз\./);
+  assert.match(view('id222'), /без ключових слів, усі 1:\n2 01\.06\.2026 Гарного всім вечора/);
 });
 
 test('resolveQuote: підрядок, «початок…кінець», весь текст; вигадана цитата — помилка', () => {

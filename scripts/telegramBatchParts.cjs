@@ -14,6 +14,7 @@ const PART_SIZE = 15;
 const QUOTE_MAX = 300;
 const NOTE_WIDTH = 130;
 const NOTE_LAST = 6;
+const SHORT_SECTION = 5;
 const CONTEXT_WIDTH = 80;
 
 /**
@@ -34,8 +35,14 @@ const FACT_RE = new RegExp(`\\d|(?<!\\p{L})(до|см|кс|эко|еко)(?!\\p{
   'золадекс', 'утрож', 'дюфаст', 'дуфаст', 'прогин', 'інжест', 'инжест', 'біо', 'био', 'договір', 'договор', 'виплат',
   'выплат', 'компенс', 'анкет', 'документ', 'прог', 'пролет', 'пролёт', 'проліт', 'прольот', 'льоп', 'удвоил',
   'подвоїл', 'подвоєн', 'овуляц', 'токс', 'узд', 'узи', 'плід', 'плод', 'раст', 'двійн', 'двойн', 'близн', 'ковид', 'covid',
-  'для себе', 'для себя',
+  'для себе', 'для себя', 'ендометр', 'эндометр', 'міом', 'миом', 'поліп', 'полип', 'щитовид', 'тироїд', 'тиреоид', 'діабет',
+  'диабет', 'гіпертон', 'гипертон', 'анемі', 'гемоглоб', 'хвор', 'болез', 'діагноз', 'диагноз', 'лікуван', 'лечен', 'ліки',
+  'таблет', 'антибіот', 'антибиот', 'хронічн', 'хронич', 'запал', 'воспал', 'інфекц', 'инфекц', 'вірус', 'вирус', 'гепат',
+  'вич', 'віл', 'курю', 'курил', 'палю', 'алког', 'спорт', 'груп', 'карант', 'кордон', 'границ', 'виїзд', 'выезд',
+  'закордон', 'загран', 'польщ', 'польш', 'європ', 'европ', 'україн', 'украин', 'чех', 'німеч', 'герман',
 ].join('|')})`, 'iu');
+/** Прийменник + назва з великої («з Полтави», «в Одесі») — місто чи країна. */
+const PLACE_RE = /(?<!\p{L})(з|із|зі|зо|из|с|в|у|до)\s+\p{Lu}\p{Ll}/u;
 /** Рядки нотатки про репродуктивну історію — для звірки attempt / outcome. */
 const NOTE_REPRO_RE = /перенос|підсад|подсад|вагітн|беремен|полог|народ|родил|викид|выкид|завмер|замер|втрат|біохім|биохим|ускладн|осложн|гематом|стимул|пункц|\bДО\b|програм|клінік|клиник|агенц|ембр|эмбр|хгч|тиж|нед|дпп|кесар|\bкс\b|спроб|попыт/i;
 
@@ -73,7 +80,7 @@ const cut = (value, width) => (String(value).length > width ? `${String(value).s
 
 /** Довге повідомлення — зазвичай розповідь: показуємо завжди. */
 const LONG_LINE = 200;
-const isFactLine = line => Boolean(line.flags) || line.text.length >= LONG_LINE || FACT_RE.test(line.text);
+const isFactLine = line => Boolean(line.flags) || line.text.length >= LONG_LINE || FACT_RE.test(line.text) || PLACE_RE.test(line.text);
 
 /** Відправники частини K (з 1) у порядку chat.txt. */
 const partKeys = (order, part, size = PART_SIZE) => order.slice((part - 1) * size, part * size);
@@ -104,7 +111,12 @@ const viewPerson = ({ key, sender, target, section, byMsg, compactCard, all = fa
   const lines = section?.lines || [];
   const shown = all ? lines : lines.filter(isFactLine);
   const head = `## ${section?.head || key} → ${targetOf(sender) || '—'} ${sender?.action || ''}`.trim();
-  if (!shown.length) return `${head} — без фактів (${lines.length} повідомлень)`;
+  // Короткий розділ без «фактових» рядків показуємо цілком: фільтр за словами
+  // може пропустити факт без ключового слова, а таких розділів мало.
+  if (!shown.length && lines.length && lines.length <= SHORT_SECTION) {
+    return [`${head} — без ключових слів, усі ${lines.length}:`, ...lines.map(line => `${line.msg} ${line.date} ${line.text}`)].join('\n');
+  }
+  if (!shown.length) return `${head} — без фактів (${lines.length} повідомлень; view --ids ${key} --all)`;
   const note = target?.note?.lines || [];
   // Останні NOTE_LAST репродуктивних рядків: свіжа історія для звірки attempt / outcome.
   const noteShown = all ? note : note.filter(line => NOTE_REPRO_RE.test(line)).slice(-NOTE_LAST);

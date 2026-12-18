@@ -468,11 +468,15 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    draft fields, `links N/10`, overlay, rejected values; `N` — the last 6
    reproductive lines of the inspector's note (cut to 130 characters, with a
    count of the rest and the `notes --ids=` call for them); then only the
-   messages that may carry a fact (cues `⚑…`, digits, Schema and
-   reproductive keywords, every message of 200+ characters), each reply with
+   messages that may carry a fact (cues `⚑…`, digits, Schema, medical,
+   travel and reproductive keywords, a preposition before a capitalised
+   name — «з Полтави», every message of 200+ characters), each reply with
    its context right below: `↩id [вона]`, `[idX]` (someone else's — not her
    fact) or `(немає в chat.txt)`; `(+N без фактів)` counts the hidden rest.
-   A person without such messages is one line `— без фактів`. Measured on a
+   A person without such messages: up to 5 messages are shown in full
+   (`— без ключових слів, усі N:`), otherwise one line `— без фактів (N
+   повідомлень; view --ids idN --all)` — open it when the count or the
+   context suggests more. Measured on a
    93-person batch: ~40 % of the lines, every recorded fact but one long
    message (now covered by the 200-character rule). If a person looks
    incomplete, `view --ids idN --all` shows everything.
