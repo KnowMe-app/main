@@ -353,8 +353,9 @@ and send (fill in the batch name):
 2. Частинами по 15 людей, K = 1…N (N — у кінці першого view), одна за одною:
    view --part K → add --part K (специфікація через stdin) →
    intake:proposals --plan <тека>/plan-K.json --log <тека>/log.json --dry →
-   те саме без --dry. chat.txt і notes.txt цілком не читай; більше про
-   людину — view --ids idN --all або notes --ids=<cardId> (зі знаком «=»).
+   те саме без --dry. view показує всі повідомлення людини — читай кожне;
+   --facts не вмикай. chat.txt і notes.txt цілком не читай; повна нотатка —
+   view --ids idN --all або notes --ids=<cardId> (зі знаком «=»).
 3. Поля (Schema) — лише з прямої цитати; значення, яке вже є в рядку C (або
    дата пологів, що відрізняється на кілька днів), не пропонуй — лише рядок
    нотатки. Цитати не переписуй: L <msg>|<ключ>|<фрагмент або початок…кінець>|<атрибути>.
@@ -368,7 +369,7 @@ and send (fill in the batch name):
    за прямої кількості, інакше certainty=verify і «перевірити». Дві події
    одного ключа в одному повідомленні — #2, #3. Поточна вагітність ставить
    очікувану lastDelivery (intake:prep due). attempt і outcome звіряй з
-   рядками N («другий перенос» може рахуватися з попередньої програми).
+   рядками H і N («другий перенос» може рахуватися з попередньої програми).
 5. Чужі історії, переслане й запитання — не її події; контекст ↩ з позначкою
    [idX] — чужий. Нічого не домислюй.
 6. Після останньої частини: verify --out <тека> — має бути «усі … idN
@@ -386,7 +387,7 @@ repository (personal data).
 
     npm run intake:prep -- flatten --export <batch_NNN.json> --out <dir>
     npm run intake:prep -- match --out <dir> [--quiet] [--log <log.json>]
-    npm run intake:prep -- view --out <dir> --part K [--size 15] | --ids idA,idB [--all]
+    npm run intake:prep -- view --out <dir> --part K [--size 15] | --ids idA,idB [--all] [--facts]
     npm run intake:prep -- add --out <dir> --part K [--size 15] < spec
     npm run intake:prep -- verify --out <dir>
     npm run intake:prep -- report --log <log.json> [--brief]
@@ -401,6 +402,10 @@ repository (personal data).
   text, bare reactions («))», «Дякую»), and inside game windows (≥3 bot
   messages, 5 min before to 10 min after) chatter under 100 characters without
   digits. Short answers outside the game («Я Полтава») are kept: they are facts.
+  A reply (`reply_to_message_id`) is never noise unless it is only thanks,
+  laughter or emoji: «Два», «Так», «Ні» to a question are facts. The same
+  holds for a message without ↩ that directly follows someone else's question
+  within 10 minutes.
   Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
   `joined`; those who only joined appear with no lines. A forwarded message
   (`forwarded_from`) starts with «↪переслано від <автор>:» («прихованого
@@ -425,9 +430,15 @@ repository (personal data).
   One card by an exact key → overlay; otherwise one inspector draft by an
   exact key → `draft-extend` (a card that matched only by name is shown as
   «не ціль, перевірити» and is not written); otherwise exactly one card by
-  name → overlay marked «лише за іменем — перевірити», but a name of 1–2
-  letters (after `УК СМ`/`КМСД` prefixes, @username, emoji) is no
-  identification → new draft with the candidate in the reason. Inspector
+  name → overlay marked «лише за іменем — перевірити» only when the label
+  identifies a person: it holds a save date («УК СМ Оля 12.05.2025») or at
+  least two name words («Оля Коваль»; `strongNameLabel`). A single first name
+  without a date, or a name of 1–2 letters (after `УК СМ`/`КМСД` prefixes,
+  @username, emoji), is no identification → one inspector draft by that name
+  is extended, otherwise a new draft with the candidate in the reason (a wrong
+  `idN` on someone else's card would follow every later batch). A contact
+  that only joined (no messages) and has no target by an exact key gets no
+  draft at all (`skip (лише вступ, без цілі)`): joining is not candidacy. Inspector
   drafts next to the chosen card → duplicates (mark once in the card's note,
   leave the draft unchanged); otherwise one inspector draft by name →
   `draft-extend`. A `draft-extend` target's
@@ -458,6 +469,14 @@ repository (personal data).
   draft holds yet (a draft counts by its id).
 - `stats --out <dir>`: one JSON line over all `plan-K.json` — items,
   reproductive source lines per key, fields proposed, «перевірити» lines.
+- `eval --out <dir> --gold <gold.json>`: quality check against a hand-checked
+  sample, `{ "people": ["idN", …], "facts": [{ "msg": "123", "key": "transfer" }, …] }`
+  — every source line (field or event key) a careful reader would write for
+  those people. Compares the plans' source lines by message + key (`#N`
+  ignored) and prints recall, precision and the missed / extra pairs (numbers
+  and keys only). Keep gold files with the batch data outside the repository;
+  run the same batch and gold before and after a change of the filter, the
+  prompt or the model, and compare.
 
 ### Sequential parts (`view` / `add`, `scripts/telegramBatchParts.cjs`)
 
@@ -465,26 +484,30 @@ A whole batch is done in one session, part after part (15 people by default,
 in `chat.txt` order), so the context stays small and nothing is read twice:
 
 1. `view --part K` per person: `## head → target action`; `C` — card or
-   draft fields, `links N/10`, overlay, rejected values; `N` — the last 6
+   draft fields, `links N/10`, overlay, rejected values; `H` — the last 12
+   reproductive events already in the note's source lines, compact
+   (`date key attributes`, no quote or link) — the base for `attempt` /
+   `outcome`; `N` — the last 6
    reproductive lines of the inspector's note (cut to 130 characters, with a
-   count of the rest and the `notes --ids=` call for them); then only the
-   messages that may carry a fact (cues `⚑…`, digits, Schema, medical,
-   symptoms and medicines, money, city names, travel and reproductive
-   keywords, a preposition before a capitalised name — «з Полтави», «на
-   Лузанівці», every message of 80+ characters), each reply with
-   its context right below: `↩id [вона]`, `[idX]` (someone else's — not her
-   fact) or `(немає в chat.txt)`; `(+N без фактів)` counts the hidden rest.
-   A person without such messages: up to 5 messages are shown in full
-   (`— без ключових слів, усі N:`), otherwise one line `— без фактів (N
-   повідомлень; view --ids idN --all)` — open it when the count or the
-   context suggests more. Measured on a
-   93-person batch: ~55 % of the lines (~75 % of the text); a random sample of
-   the hidden rest was greetings, support and small talk. The first version
-   (keywords only, 200+ characters) hid about one in five longer messages
-   with a fact («з животом», «загроза, по швидкій», «згусток», medicines,
-   «на дифі») — when a part of a batch shows such a miss, add the word to
-   `FACT_RE` with a test rather than reading `chat.txt` whole. If a person looks
-   incomplete, `view --ids idN --all` shows everything.
+   count of the rest and the `notes --ids=` call for them); then **every
+   message** of the person (completeness first: a keyword filter cannot know
+   which short message is a fact), cues `⚑…` marking what to read closely,
+   each reply with its context right below (120 characters): `↩id [вона]`,
+   `[idX]` (someone else's — not her fact) or `(немає в chat.txt)`. A short
+   answer (≤40 characters) to someone else's question also gets the question
+   when it has no ↩: the previous message of the chat, only when truly
+   adjacent (message number one less; anything dropped or deleted in between
+   breaks the link) (`↑id [idX] …?`). `--all` also shows the whole note
+   (all `- …` lines and events, uncut).
+   `--facts` (deliberate saving only, never the default) hides messages
+   without a possible fact (cues, digits, Schema, medical, symptoms and
+   medicines, money, city names, travel and reproductive keywords, a
+   preposition before a capitalised name, 80+ characters, a short answer to
+   a question): `(+N без фактів)` counts the rest, a section of up to 5
+   messages is shown whole. Measured on a 93-person batch it shows ~60 % of
+   the lines (~75 % of the text, ~10–15 % of a session's tokens saved), and a
+   sample of the hidden rest still held about one minor fact in 30 — that is
+   why it is off by default. Measure it with `eval` before relying on it.
 2. `add --part K` reads a spec from stdin and writes `<dir>/plan-K.json`
    (items merged by key, a later spec replaces the item):
 
@@ -503,11 +526,13 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
    idN).` (only when the target's note lacks it) are added automatically.
    Everyone of the part without an item and without `idN` on the target gets
    a minimal item (`idN`, telegramId line, «лише вступ» / «лише за іменем —
-   перевірити»), so `verify` normally finds nothing missing.
+   перевірити»), so `verify` normally finds nothing missing; only-joined
+   contacts without a target get none.
 3. `intake:proposals --plan <dir>/plan-K.json --log <dir>/log.json --dry`,
    then the same without `--dry`; then the next part. One log for the whole
    batch.
-4. After the last part: `verify`, `report --brief`, `stats`; the chat report
+4. After the last part: `verify` (only-joined contacts without a target are
+   counted apart, not as missing), `report --brief`, `stats`; the chat report
    is these numbers only. Data lives in the backend; the batch folder is
    scratch.
 - `phone <number or name> […]` (read-only, inspector's rules, like `match`):
@@ -521,10 +546,11 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
   Prints only card/draft ids with the matched field and the action: one → proposal,
   none → new draft, several → «перевірити». No custom database scripts for
   this.
-- Every participant of a batch (a sender or one who only joined) ends up
-  with at least `idN` in `telegram` of a card or draft: after writing,
-  compare all `idN` of `senders.json` with the targets in `match.json` and
-  the plan, and write the missing ones (`idN` + `telegramId` note line).
+- Every sender of a batch, and everyone who only joined but already has a
+  card or draft by an exact key, ends up with at least `idN` in `telegram`
+  of a card or draft: after writing, `verify` lists the missing ones; write
+  them (`idN` + `telegramId` note line). A contact that only joined and has
+  no target is not written (no draft for joining alone).
   Spam or a contact without facts is no exception — a draft with `idN` and
   a note line on what it posted.
 - `due --at <YYYY-MM-DD> --weeks N [--days D]` or `due --transfer
@@ -603,7 +629,7 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
   from a direct quote (also conflicting ones, see Runner), guesses only in the
   note with «перевірити»;
   `- telegramId: N (у telegram як idN).` only when the note lacks it;
-  only-joined contacts also get `- У партії лише вступ до чату ДД.ММ.РРРР,
+  only-joined contacts with a target also get `- У партії лише вступ до чату ДД.ММ.РРРР,
   повідомлень немає.`; no note when nothing is new.
 - Keep earlier notes lean (`noteEdits`, see Runner), only for targets of the
   batch and only from their `notes` block (a line ending in `…` was cut by

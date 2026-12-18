@@ -6,10 +6,11 @@
  *
  *   node scripts/telegramBatchPrep.cjs flatten --export <batch.json> --out <dir> [--bot <id>,…]
  *   node scripts/telegramBatchPrep.cjs match   --out <dir> [--quiet] [--log <log.json>]
- *   node scripts/telegramBatchPrep.cjs view    --out <dir> --part K [--size 15] | --ids idA,idB [--all]
+ *   node scripts/telegramBatchPrep.cjs view    --out <dir> --part K [--size 15] | --ids idA,idB [--all] [--facts]
  *   node scripts/telegramBatchPrep.cjs add     --out <dir> --part K [--size 15] < spec
  *   node scripts/telegramBatchPrep.cjs verify  --out <dir>
  *   node scripts/telegramBatchPrep.cjs stats   --out <dir>
+ *   node scripts/telegramBatchPrep.cjs eval    --out <dir> --gold <gold.json>
  *   node scripts/telegramBatchPrep.cjs notes   --out <dir> [--ids A,B] [--width 200]
  *   node scripts/telegramBatchPrep.cjs report  --log <log.json> [--brief]
  *   node scripts/telegramBatchPrep.cjs due     --at <YYYY-MM-DD> --weeks N | --transfer <YYYY-MM-DD>
@@ -67,6 +68,14 @@ const textOf = text => (Array.isArray(text)
  * Поза грою: вигук, смайл чи «дякую» без змісту. Короткі відповіді на кшталт
  * «Я Полтава» чи «Дніпро» — факти, їх лишаємо.
  */
+/**
+ * Відповідь на репліку — не шум, навіть коротка: «Два», «Так», «Ні», «Є» на
+ * запитання — факт. Шум серед відповідей — лише подяка, сміх і смайли.
+ */
+const isReplyNoise = text => {
+  const letters = String(text).replace(/[^\p{L}\p{N}]/gu, '');
+  return !letters || /^(дякую|дякуюю|спасибі|спасибо|ахах\p{L}*|хаха\p{L}*|аха\p{L}*|хех\p{L}*)$/iu.test(letters);
+};
 const isNoise = text => {
   const letters = String(text).replace(/[^\p{L}\p{N}]/gu, '');
   return letters.length <= 3 || /^(дякую|спасибі|спасибо|дякуюю|ок|окей|ага|ахах\p{L}*|хаха\p{L}*|аха\p{L}*)$/iu.test(letters);
@@ -83,6 +92,7 @@ const userNumber = fromId => {
  * цифр — загадки й підказки, а не факти.
  */
 const GAME_GAP_MS = 30 * 60000;
+const ANSWER_GAP_MS = 10 * 60000;
 const gameWindows = (messages, isBot) => {
   const times = messages.filter(isBot).map(message => Date.parse(message.date)).filter(Number.isFinite).sort((a, b) => a - b);
   const series = [];
@@ -166,6 +176,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
     return sender;
   };
   const windows = gameWindows(asList(chat.messages), message => message.type !== 'service' && isBotMessage(message, bots));
+  let lastMessage = null;
   asList(chat.messages).forEach(message => {
     const date = String(message.date ?? '').slice(0, 16);
     if (message.type === 'service') {
@@ -190,11 +201,17 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       return;
     }
     if (isBotMessage(message, bots)) return;
+    const previous = lastMessage;
+    lastMessage = { id, text: textOf(message.text), time: Date.parse(message.date) };
     const sender = touch(id, message.from, date);
     sender.messages += 1;
     const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
       .filter(Boolean).join(' ');
-    if (!text || (!hasContact(text) && isNoise(text)) || (inGame(windows, message.date) && isGameChatter(text))) return;
+    // Коротка відповідь без ↩ одразу після чужого запитання (≤10 хв) — теж відповідь.
+    const answers = message.reply_to_message_id || (previous && previous.id !== id
+      && previous.text.includes('?') && Date.parse(message.date) - previous.time <= ANSWER_GAP_MS);
+    const noise = answers ? isReplyNoise(text) : isNoise(text);
+    if (!text || (!hasContact(text) && noise) || (inGame(windows, message.date) && isGameChatter(text))) return;
     sender.kept += 1;
     lines.push({ msg: message.id, date, id, reply: message.reply_to_message_id || null, text: withForward(message, text) });
   });
@@ -255,6 +272,19 @@ const nameLetters = name => String(name ?? '')
   .replace(/^\s*(УК\s*СМ|КМСД|КМД|КМ)(?=\s|$)/iu, '')
   .replace(/[^\p{L}]/gu, '').length;
 const WEAK_NAME_LETTERS = 2;
+/**
+ * Мітка контакту ідентифікує людину лише тоді, коли в ній є дата збереження
+ * («УК СМ Оля 12.05.2025») або щонайменше два слова імені («Оля Коваль»).
+ * Одне імʼя без дати («УК СМ Наталя») збігається з чужими картками.
+ */
+const strongNameLabel = name => {
+  const value = String(name ?? '');
+  if (/\d{1,2}\.\d{1,2}\.\d{2,4}/.test(value)) return true;
+  const words = value.replace(/@[A-Za-z0-9_]+/g, ' ')
+    .replace(/^\s*(УК\s*СМ|КМСД|КМД|КМ)(?=\s|$)/iu, ' ')
+    .split(/[^\p{L}'ʼ’-]+/u).filter(word => (word.match(/\p{L}/gu) || []).length >= 2);
+  return words.length >= 2;
+};
 
 /** Збіги за іменем понад цю кількість не розкриваємо: це не ідентифікація, лише шум і токени. */
 const NAME_DESCRIBE_LIMIT = 3;
@@ -309,6 +339,10 @@ const decideTarget = (hits, kinds) => {
     if (nameValue != null && nameLetters(nameValue) <= WEAK_NAME_LETTERS) {
       return { action: 'new', reason: `лише ${nameLetters(nameValue)} літер(и) імені; кандидат ${nameCards[0]} — перевірити`, nameCandidates: nameCards };
     }
+    if (nameValue != null && !strongNameLabel(nameValue)) {
+      if (nameDrafts.length === 1) return { action: 'draft-extend', draftId: nameDrafts[0], by: 'name', nameCandidates: nameCards };
+      return { action: 'new', reason: `лише одне імʼя без дати; кандидат ${nameCards[0]} — перевірити`, nameCandidates: nameCards };
+    }
     return { action: 'overlay', cardId: nameCards[0], duplicates: drafts, by: 'name' };
   }
   if (!nameCards.length && nameDrafts.length === 1 && !strongDrafts.length) {
@@ -344,11 +378,22 @@ const historyDecisions = (history, overlayFields, card, uid) => {
 };
 
 /** Із нотатки — лише аналітичні рядки «- …» і вже записані telegramId. */
+const REPRO_SOURCE_KEYS = new Set(['transfer', 'pregnancy', 'loss', 'delivery', 'complication', 'stimulation', 'opu', 'program']);
+/**
+ * Рядок-джерело репродуктивної події → «дата ключ атрибути» без цитати й
+ * лінка: щоб звіряти attempt / outcome з попередніми партіями за кілька токенів.
+ */
+const compactSourceLine = line => {
+  const match = String(line).match(/^(\d\d\.\d\d\.\d{4}) \| \S+ \| ([a-z]+)(#\d+)? \| «.*» ?(?:\| (.*))?$/);
+  if (!match || !REPRO_SOURCE_KEYS.has(match[2])) return null;
+  return [match[1], match[2], match[4] || ''].join(' ').trim();
+};
 const noteDigest = text => {
   const lines = String(text ?? '').split('\n');
   return {
     telegramIds: [...new Set(lines.flatMap(line => [...line.matchAll(/telegramId: (\d+)/g)].map(match => match[1])))],
     lines: lines.filter(line => line.startsWith('- ')),
+    events: lines.map(compactSourceLine).filter(Boolean),
   };
 };
 
@@ -410,8 +455,13 @@ const mergeSeed = (log, seed) => {
   return { merged, added };
 };
 
+/** Лише вступ без повідомлень і без цілі — не записуємо (див. match). */
+const onlyJoined = sender => !sender?.messages && !sender?.cardId
+  && !/^draft-extend /.test(String(sender?.action || ''));
+
 /** Чи стоїть idN на картці/чернетці (searchId за ключем idN знаходить ціль). */
 const missingIds = senders => Object.entries(senders || {})
+  .filter(([, sender]) => !onlyJoined(sender))
   .filter(([key, sender]) => !(sender.hits || []).some(hit => hit.kind === 'id' && hit.value === key && hit.ids?.length))
   .map(([key]) => key);
 
@@ -485,6 +535,10 @@ const runMatch = async ({ out, quiet, log, into }) => {
         action += ` (дубль-картки ${decision.duplicateCards.join(',')} — не ціль, перевірити)`;
       }
       seed[`id${sender.id}`] = { cardId: decision.draftId };
+    } else if (!sender.messages) {
+      // Лише вступ до чату без жодного повідомлення — ще не кандидатка: нову
+      // чернетку не створюємо, idN дописуємо лише на вже наявну ціль.
+      action = 'skip (лише вступ, без цілі)';
     } else {
       action = `new draft (${decision.reason})`;
     }
@@ -630,7 +684,10 @@ const runVerify = async ({ out }) => {
   if (!out) throw new Error('Usage: verify --out <dir>');
   const result = await runMatch({ out, into: path.join(out, 'verify') });
   const missing = missingIds(result);
-  console.log(missing.length ? `без idN на картці/чернетці: ${missing.join(', ')}` : `усі ${Object.keys(result).length} idN знайдено`);
+  const skipped = Object.values(result).filter(onlyJoined).length;
+  const total = Object.keys(result).length - skipped;
+  console.log(`${missing.length ? `без idN на картці/чернетці: ${missing.join(', ')}` : `усі ${total} idN знайдено`}`
+    + `${skipped ? `; лише вступ без цілі (не записуються): ${skipped}` : ''}`);
 };
 
 const runReport = ({ log, brief }) => {
@@ -653,7 +710,7 @@ const main = async () => {
       ids: { type: 'string' }, width: { type: 'string' },
       at: { type: 'string' }, weeks: { type: 'string' }, days: { type: 'string' }, transfer: { type: 'string' },
       'embryo-day': { type: 'string' }, quiet: { type: 'boolean' }, brief: { type: 'boolean' },
-      part: { type: 'string' }, size: { type: 'string' }, all: { type: 'boolean' },
+      part: { type: 'string' }, size: { type: 'string' }, all: { type: 'boolean' }, facts: { type: 'boolean' }, gold: { type: 'string' },
     },
   });
   if (command === 'flatten') return runFlatten(values);
@@ -665,7 +722,8 @@ const main = async () => {
   if (command === 'add') return parts.runAdd(values);
   if (command === 'stats') return parts.runStats(values);
   if (command === 'verify') return runVerify(values);
-  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|view|add|notes|verify|report|stats|due|phone …');
+  if (command === 'eval') return parts.runEval(values);
+  throw new Error('Usage: telegramBatchPrep.cjs flatten|match|view|add|notes|verify|report|stats|eval|due|phone …');
 };
 
 if (require.main === module) {
@@ -678,5 +736,6 @@ module.exports = {
   idsToDescribe, decideTarget, compactDecisions, notesBlocks, NAME_DESCRIBE_LIMIT,
   historyDecisions, noteDigest, compactCard, overlaySummary, reportRows,
   hasContact, lineFlags, contactText, nameLetters, estimateDue, forwardedPrefix, chatHeader,
-  phoneSearchVariants, mergeSeed, missingIds, needsAttention,
+  phoneSearchVariants, mergeSeed, missingIds, needsAttention, isReplyNoise, strongNameLabel, compactSourceLine,
+  onlyJoined,
 };
