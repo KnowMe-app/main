@@ -163,6 +163,7 @@ import {
   planOwnerMarksTransfer,
 } from '../utils/ownerMarksTransfer';
 import { inspectorNotePath, inspectorNoteText, planInspectorNoteTransfer } from '../utils/inspectorNotes';
+import { pregnancyHistoryPath } from '../utils/pregnancyHistory';
 import {
   configureWriteOutbox,
   enqueueOutboxWrite,
@@ -2625,6 +2626,18 @@ export const saveInspectorNote = async (cardId, text) => {
   const value = { text: trimmed, updatedAt: Date.now() };
   await set(ref2(database, inspectorNotePath(cardId)), value);
   return value;
+};
+
+/**
+ * Історія вагітностей картки (`multiData/pregnancyHistory/{cardId}`) — сирий
+ * обʼєкт або `null`. Читають лише адміни (правила), тож виклик — тільки з
+ * адмінського блоку картки, на явне відкриття вкладки.
+ */
+export const fetchPregnancyHistory = async cardId => {
+  if (!cardId) return null;
+  noteRealtimeDemand();
+  const snap = await get(ref2(database, pregnancyHistoryPath(cardId)));
+  return snap.exists() ? snap.val() : null;
 };
 
 export const transferInspectorNoteBetweenCards = async ({ sourceCardId, targetCardId } = {}) => {

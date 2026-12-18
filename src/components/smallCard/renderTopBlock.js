@@ -1479,6 +1479,9 @@ export const TopBlock = ({
   overlayFieldAdditions = {},
   onSubmitHistorySnapshot = null,
   stimulationScheduleToggle = null,
+  // Вкладка «Історія вагітностей»: та сама форма, що й stimulationScheduleToggle
+  // ({ visible, onToggle, disabled }); AddNewProfile передає її лише адмінам.
+  pregnancyHistoryToggle = null,
   // Batch 26 §8: shows FieldComment's backend-navigation arrow
   // (multiData/comments/{ownerId}/{cardId}) when
   // on - off by default so a caller that hasn't wired up the toggle (no regression) keeps today's
@@ -2205,6 +2208,43 @@ export const TopBlock = ({
     </>
   );
 
+  const pregnancyHistoryToggleTitle = pregnancyHistoryToggle?.visible
+    ? 'Приховати історію вагітностей'
+    : 'Показати історію вагітностей';
+
+  // Іконка — вертикальна лінія з позначками й сердечком унизу: та сама мова,
+  // що й у самій лінії історії. Кнопка в рядку дій, а не в тілі картки, щоб
+  // історія не відволікала від загальної інформації, поки її не відкрили.
+  const pregnancyHistoryToggleButton = pregnancyHistoryToggle ? (
+    <button
+      type="button"
+      onClick={event => {
+        event.stopPropagation();
+        if (typeof pregnancyHistoryToggle.onToggle === 'function') {
+          pregnancyHistoryToggle.onToggle(cardData);
+        }
+      }}
+      style={{
+        ...detailsToggleStyle,
+        backgroundColor: pregnancyHistoryToggle.visible ? '#c2185b' : '#455a64',
+      }}
+      disabled={pregnancyHistoryToggle.disabled}
+      title={pregnancyHistoryToggleTitle}
+      aria-label={pregnancyHistoryToggleTitle}
+      aria-pressed={Boolean(pregnancyHistoryToggle.visible)}
+      data-pregnancy-history-toggle
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 2.5V13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="0.1 3.6" />
+        <path d="M9.6 5.4L14.4 10.2M14.4 5.4L9.6 10.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        <path
+          d="M12 21.5s-5-3-6.4-6.2c-.9-2.3.5-4.8 2.9-4.8 1.4 0 2.4.7 3.5 1.8 1.1-1.1 2.1-1.8 3.5-1.8 2.4 0 3.8 2.5 2.9 4.8C17 18.5 12 21.5 12 21.5z"
+          fill="currentColor"
+        />
+      </svg>
+    </button>
+  ) : null;
+
   const stimulationScheduleToggleTitle = stimulationScheduleToggle?.visible
     ? 'Приховати графік стимуляції'
     : 'Показати графік стимуляції';
@@ -2395,6 +2435,7 @@ export const TopBlock = ({
               )}
               {additionalActions}
               {stimulationScheduleToggleButton}
+              {pregnancyHistoryToggleButton}
               <button
                 type="button"
                 onClick={handleDetailsRefresh}
@@ -2796,6 +2837,7 @@ export const renderTopBlock = ({
   overlayFieldAdditions = {},
   onSubmitHistorySnapshot = null,
   stimulationScheduleToggle = null,
+  pregnancyHistoryToggle = null,
 }) => (
   <TopBlock
     userData={userData}
@@ -2817,5 +2859,6 @@ export const renderTopBlock = ({
     overlayFieldAdditions={overlayFieldAdditions}
     onSubmitHistorySnapshot={onSubmitHistorySnapshot}
     stimulationScheduleToggle={stimulationScheduleToggle}
+    pregnancyHistoryToggle={pregnancyHistoryToggle}
   />
 );

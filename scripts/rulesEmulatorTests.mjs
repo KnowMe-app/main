@@ -767,6 +767,40 @@ await it('власниця картки й чужі НЕ читають і НЕ 
   await assertFails(set(ref(db(MATCHING_VIEWER), `multiData/inspectorNotes/${CARD}`), { text: 'x', updatedAt: 1 }));
 });
 
+// Історія вагітностей — один обʼєкт під карткою (`multiData/pregnancyHistory`),
+// складений з нотаток адміна й інспектора: видимість та сама, що в нотатки
+// інспектора — лише адміни; людина, про яку історія, її не читає.
+const PREGNANCY_HISTORY = {
+  updatedAt: 1797600000000,
+  cycles: {
+    c01: { kind: 'surrogacy', title: 'Програма 1', events: { e01: { type: 'transfer', at: '2024-09', outcome: 'pregnancy' }, e02: { type: 'delivery', at: '2025-06' } } },
+  },
+  verify: { v01: 'вага дитини розходиться' },
+};
+await it('повний адмін і інспектор пишуть і читають історію вагітностей', async () => {
+  await assertSucceeds(set(ref(db(SUPERADMIN), `multiData/pregnancyHistory/${CARD}`), PREGNANCY_HISTORY));
+  await assertSucceeds(get(ref(db(SUPERADMIN), `multiData/pregnancyHistory/${CARD}`)));
+  await assertSucceeds(set(ref(db(INSPECTOR_NOTE_AUTHOR), `multiData/pregnancyHistory/${HIDDEN_CARD}`), PREGNANCY_HISTORY));
+  await assertSucceeds(get(ref(db(INSPECTOR_NOTE_AUTHOR), 'multiData/pregnancyHistory')));
+});
+
+await it('історія вагітностей — лише відомі поля, типи подій і види циклів', async () => {
+  const path = `multiData/pregnancyHistory/${CARD}`;
+  await assertFails(set(ref(db(SUPERADMIN), path), { ...PREGNANCY_HISTORY, ownerId: 'a' }));
+  await assertFails(set(ref(db(SUPERADMIN), path), { cycles: PREGNANCY_HISTORY.cycles }));
+  await assertFails(set(ref(db(SUPERADMIN), path), { ...PREGNANCY_HISTORY, cycles: { c01: { kind: 'party', events: { e01: { type: 'transfer' } } } } }));
+  await assertFails(set(ref(db(SUPERADMIN), path), { ...PREGNANCY_HISTORY, cycles: { c01: { kind: 'own', events: { e01: { type: 'birthday' } } } } }));
+  await assertFails(set(ref(db(SUPERADMIN), path), 'текст'));
+});
+
+await it('власниця картки й чужі НЕ читають і НЕ пишуть історію вагітностей', async () => {
+  await assertFails(get(ref(db(PROFILE_OWNER), `multiData/pregnancyHistory/${HIDDEN_CARD}`)));
+  await assertFails(get(ref(db(OUTSIDER), 'multiData/pregnancyHistory')));
+  await assertFails(set(ref(db(OUTSIDER), `multiData/pregnancyHistory/${CARD}`), PREGNANCY_HISTORY));
+  await assertFails(get(ref(db(DELEGATED_READER), `multiData/pregnancyHistory/${HIDDEN_CARD}`)));
+  await assertFails(set(ref(db(MATCHING_VIEWER), `multiData/pregnancyHistory/${CARD}`), PREGNANCY_HISTORY));
+});
+
 // Сховані програми (вкладка «Програми» на /matching): окремо від дизлайку
 // картки — `programDislikes/{власниця}/{картка}/{програма}` = коли сховано.
 await it('власниця ховає програму', () =>

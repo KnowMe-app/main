@@ -184,6 +184,7 @@ import {
 import { saveToContact, saveToContactCsv } from './ExportContact';
 import { TopBlock } from './smallCard/renderTopBlock';
 import StimulationSchedule from './StimulationSchedule';
+import PregnancyTimeline from './PregnancyTimeline';
 import { getEffectiveCycleStatus } from 'utils/cycleStatus';
 // import { UploadJson } from './topBtns/uploadNewJSON';
 import { btnMerge } from './smallCard/btnMerge';
@@ -5248,6 +5249,12 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   useEffect(() => {
     setIsStimulationScheduleVisible(false);
   }, [state?.userId, shouldShowSchedule]);
+  // Історія вагітностей — адмінська вкладка (правила читання лише для адмінів);
+  // закрита за замовчуванням і закривається при переході на іншу картку.
+  const [isPregnancyHistoryVisible, setIsPregnancyHistoryVisible] = useState(false);
+  useEffect(() => {
+    setIsPregnancyHistoryVisible(false);
+  }, [state?.userId]);
 
 
   // const fieldsToRender = [
@@ -6060,8 +6067,17 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                       onToggle: () => setIsStimulationScheduleVisible(prev => !prev),
                     }
                   : null}
+                pregnancyHistoryToggle={isAdmin && state?.userId
+                  ? {
+                      visible: isPregnancyHistoryVisible,
+                      onToggle: () => setIsPregnancyHistoryVisible(prev => !prev),
+                    }
+                  : null}
               />
             </div>
+            {isAdmin && isPregnancyHistoryVisible && state?.userId && (
+              <PregnancyTimeline cardId={state.userId} />
+            )}
             {shouldShowSchedule && isStimulationScheduleVisible && state && (
               <div style={{ ...coloredCard(), marginBottom: '8px' }}>
               <StimulationSchedule

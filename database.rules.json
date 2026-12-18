@@ -379,6 +379,31 @@
           "$other": { ".validate": false }
         }
       },
+      "pregnancyHistory": {
+        ".read": "auth != null && (auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
+        "$cardId": {
+          ".write": "auth != null && (auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
+          ".validate": "!newData.exists() || (newData.hasChildren(['cycles', 'updatedAt']) && newData.child('updatedAt').isNumber() && $cardId.length <= 64)",
+          "cycles": {
+            "$cycleId": {
+              ".validate": "newData.hasChildren(['kind', 'events']) && newData.child('kind').isString() && newData.child('kind').val().matches(/^(own|surrogacy|donation|other)$/)",
+              "events": {
+                "$eventId": {
+                  ".validate": "newData.hasChildren(['type']) && newData.child('type').isString() && newData.child('type').val().matches(/^(program|stimulation|transfer|pregnancy|complication|loss|delivery|note)$/)"
+                }
+              }
+            }
+          },
+          "verify": {
+            "$verifyId": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000"
+            }
+          },
+          "updatedAt": { ".validate": true },
+          "source": { ".validate": "newData.isString() && newData.val().length <= 500" },
+          "$other": { ".validate": false }
+        }
+      },
       "programDislikes": {
         "$ownerId": {
           ".read": "auth != null && (auth.uid == $ownerId || auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",

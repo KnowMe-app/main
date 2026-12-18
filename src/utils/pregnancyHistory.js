@@ -1,0 +1,287 @@
+/**
+ * Історія вагітностей кандидатки — один обʼєкт під карткою.
+ *
+ * Чому окремий ключ, а не ще одне поле анкети: історію складає адмін (або
+ * раннер) з нотаток — особистої нотатки адміна й нотатки інспектора, де кожен
+ * перенос, вагітність, втрата, пологи чи ускладнення вже лежать рядками-
+ * джерелами (`transfer`, `pregnancy`, `loss`, `delivery`, `complication`,
+ * `program`). Видимість та сама, що в нотатки інспектора: лише адміни. Тому
+ * сховище — `multiData/pregnancyHistory/{cardId}`, поруч із
+ * `multiData/inspectorNotes/{cardId}`, а не в анкеті, яку читає сама людина.
+ *
+ * Формат — обʼєкт із ключами замість масивів (як `stimulationSchedule`): RTDB
+ * масиви зберігає як обʼєкти з числовими ключами, і вставка в середину
+ * переписувала б усі наступні елементи.
+ *
+ *   {
+ *     updatedAt: 1797600000000,
+ *     cycles: {
+ *       c01: {
+ *         kind: 'own' | 'surrogacy' | 'donation' | 'other',
+ *         title: 'Програма 1 — Клініка А',
+ *         clinic, agency, country, note,             // необовʼязкові
+ *         status: 'ongoing',                          // лише для поточної
+ *         certainty: 'verify',                        // дані суперечливі
+ *         events: {
+ *           e01: { type: 'transfer', at: '2024-09', outcome: 'pregnancy', embryos: 1 },
+ *           e02: { type: 'complication', at: '~2024-11', label: 'кровотеча, 8 днів у лікарні' },
+ *           e03: { type: 'delivery', at: '2025-06-05', weight: '4200', label: 'хлопчик' },
+ *         },
+ *       },
+ *     },
+ *     verify: { v01: 'Що перевірити' },
+ *   }
+ *
+ * `at` — `YYYY-MM-DD`, `YYYY-MM` або `YYYY`, з `~` для оцінки; цикл без
+ * жодної дати показується окремо в кінці («Без дати»).
+ */
+
+export const PREGNANCY_HISTORY_ROOT = 'multiData/pregnancyHistory';
+export const pregnancyHistoryPath = cardId => `${PREGNANCY_HISTORY_ROOT}/${cardId}`;
+
+export const EVENT_TYPES = Object.freeze([
+  'program', 'stimulation', 'transfer', 'pregnancy', 'complication', 'loss', 'delivery', 'note',
+]);
+export const CYCLE_KINDS = Object.freeze(['own', 'surrogacy', 'donation', 'other']);
+export const TRANSFER_SUCCESS = 'pregnancy';
+const TRANSFER_FAILED = new Set(['negative', 'biochemical', 'ectopic', 'miscarriage']);
+
+// Пауза між циклами від стількох місяців показується окремим рядком з роками,
+// щоб довга перерва була видна на лінії, а не губилась між двома датами.
+// Рахуємо місяці, а не різницю років: грудень → березень через рік — це
+// 15 місяців, а не «пауза 2 р.».
+export const LONG_PAUSE_MONTHS = 24;
+
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const cleanString = value => (typeof value === 'string' || typeof value === 'number'
+  ? String(value).trim()
+  : '');
+
+const AT_RE = /^~?\d{4}(-\d{2}(-\d{2})?)?$/;
+
+/** `'~2023-06'` → `{ sortKey: 20230600, approx: true, text: '≈06.2023' }`. */
+export const parseAt = raw => {
+  const value = cleanString(raw);
+  if (!AT_RE.test(value)) return null;
+  const approx = value.startsWith('~');
+  const [year, month, day] = value.replace('~', '').split('-');
+  const sortKey = Number(year) * 10000 + Number(month || 0) * 100 + Number(day || 0);
+  const text = day ? `${day}.${month}.${year}` : month ? `${month}.${year}` : year;
+  const monthIndex = Number(year) * 12 + Math.max(Number(month || 1), 1) - 1;
+  return { sortKey, approx, year: Number(year), monthIndex, text: `${approx ? '≈' : ''}${text}` };
+};
+
+/** Обʼєкт або масив → упорядкований за ключем масив `[key, value]`. */
+const entriesOf = value => {
+  if (Array.isArray(value)) return value.map((item, index) => [String(index), item]);
+  if (!isPlainObject(value)) return [];
+  return Object.entries(value).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+};
+
+const normalizeEvent = (key, raw) => {
+  if (!isPlainObject(raw)) return null;
+  const type = EVENT_TYPES.includes(raw.type) ? raw.type : 'note';
+  const at = parseAt(raw.at);
+  return {
+    key,
+    type,
+    at,
+    label: cleanString(raw.label),
+    outcome: cleanString(raw.outcome),
+    embryos: cleanString(raw.embryos),
+    weeks: cleanString(raw.weeks),
+    weight: cleanString(raw.weight),
+    kind: cleanString(raw.kind),
+    certainty: raw.certainty === 'verify' ? 'verify' : '',
+  };
+};
+
+/**
+ * Події одного циклу в хронологічному порядку. Подія без дати стоїть там,
+ * де її поставив автор (після попередньої датованої) — сортування стабільне.
+ */
+const sortEvents = events => {
+  let lastKey = 0;
+  return events
+    .map((event, index) => {
+      if (event.at) lastKey = event.at.sortKey;
+      return { event, index, sortKey: event.at ? event.at.sortKey : lastKey };
+    })
+    .sort((a, b) => a.sortKey - b.sortKey || a.index - b.index)
+    .map(item => item.event);
+};
+
+/**
+ * Фаза рядка на лінії: `prep` — підготовка й невдалі спроби (тонка пунктирна
+ * лінія), `pregnant` — від вдалого переносу до пологів чи втрати включно
+ * (суцільна кольорова). Після пологів чи втрати цикл знову в `prep`: наступна
+ * спроба в тій самій програмі починає нову вагітність, а не продовжує стару.
+ */
+const assignPhases = events => {
+  let phase = 'prep';
+  return events.map(event => {
+    if (phase === 'prep') {
+      const starts = (event.type === 'transfer' && event.outcome === TRANSFER_SUCCESS)
+        || event.type === 'pregnancy';
+      if (starts) phase = 'pregnant';
+    }
+    const current = phase;
+    if (phase === 'pregnant' && (event.type === 'delivery' || event.type === 'loss')) phase = 'prep';
+    // `phaseAfter` — вигляд відрізка лінії під подією, до наступної.
+    return { ...event, phase: current, phaseAfter: phase };
+  });
+};
+
+const cycleOutcome = (events, status) => {
+  if (events.some(event => event.type === 'delivery' && event.outcome !== 'neonatalDeath')) return 'birth';
+  if (events.some(event => event.type === 'delivery' || event.type === 'loss')) return 'loss';
+  if (status === 'ongoing') {
+    return events.some(event => event.phase === 'pregnant') ? 'ongoingPregnant' : 'ongoing';
+  }
+  return events.some(event => event.phase === 'pregnant') ? 'unknown' : 'noPregnancy';
+};
+
+export const normalizePregnancyHistory = raw => {
+  if (!isPlainObject(raw)) return { cycles: [], undated: [], verify: [], updatedAt: 0 };
+  const cycles = entriesOf(raw.cycles)
+    .map(([key, cycle]) => {
+      if (!isPlainObject(cycle)) return null;
+      const events = assignPhases(sortEvents(
+        entriesOf(cycle.events).map(([eventKey, event]) => normalizeEvent(eventKey, event)).filter(Boolean),
+      ));
+      const status = cycle.status === 'ongoing' ? 'ongoing' : '';
+      const dated = events.filter(event => event.at);
+      const from = parseAt(cycle.from) || dated[0]?.at || null;
+      const to = dated.length ? dated[dated.length - 1].at : from;
+      return {
+        key,
+        kind: CYCLE_KINDS.includes(cycle.kind) ? cycle.kind : 'other',
+        title: cleanString(cycle.title),
+        clinic: cleanString(cycle.clinic),
+        agency: cleanString(cycle.agency),
+        country: cleanString(cycle.country),
+        note: cleanString(cycle.note),
+        certainty: cycle.certainty === 'verify' ? 'verify' : '',
+        status,
+        from,
+        to,
+        events,
+        outcome: cycleOutcome(events, status),
+      };
+    })
+    .filter(Boolean);
+  const byStart = (a, b) => a.from.sortKey - b.from.sortKey;
+  return {
+    cycles: cycles.filter(cycle => cycle.from).sort(byStart),
+    undated: cycles.filter(cycle => !cycle.from),
+    verify: entriesOf(raw.verify).map(([, text]) => cleanString(text)).filter(Boolean),
+    updatedAt: Number(raw.updatedAt) || 0,
+  };
+};
+
+/** Рядки лінії: цикли з паузами між ними (`{ type: 'pause', fromYear, toYear }`). */
+export const buildTimelineRows = history => {
+  const rows = [];
+  history.cycles.forEach((cycle, index) => {
+    const previous = history.cycles[index - 1];
+    if (previous) {
+      const end = previous.to || previous.from;
+      const fromYear = end.year;
+      const toYear = cycle.from.year;
+      if (cycle.from.monthIndex - end.monthIndex >= LONG_PAUSE_MONTHS) {
+        rows.push({ type: 'pause', key: `pause-${cycle.key}`, fromYear, toYear, years: toYear - fromYear });
+      }
+    }
+    rows.push({ type: 'cycle', key: cycle.key, cycle });
+  });
+  return rows;
+};
+
+/** Короткий підсумок над лінією: скільки пологів, переносів, втрат, ускладнень. */
+export const summarizePregnancyHistory = history => {
+  const all = [...history.cycles, ...history.undated];
+  const events = all.flatMap(cycle => cycle.events.map(event => ({ event, cycle })));
+  const count = predicate => events.filter(predicate).length;
+  const births = ({ event }) => event.type === 'delivery' && event.outcome !== 'neonatalDeath';
+  return {
+    surrogacyBirths: count(item => births(item) && item.cycle.kind === 'surrogacy'),
+    ownBirths: count(item => births(item) && item.cycle.kind === 'own'),
+    transfers: count(({ event }) => event.type === 'transfer' && event.outcome !== 'cancelled'),
+    successfulTransfers: count(({ event }) => event.type === 'transfer' && event.outcome === TRANSFER_SUCCESS),
+    failedTransfers: count(({ event }) => event.type === 'transfer' && TRANSFER_FAILED.has(event.outcome)),
+    cancelledTransfers: count(({ event }) => event.type === 'transfer' && event.outcome === 'cancelled'),
+    losses: count(({ event }) => event.type === 'loss'
+      || (event.type === 'delivery' && event.outcome === 'neonatalDeath')),
+    complications: count(({ event }) => event.type === 'complication' && event.outcome !== 'none'),
+    surrogacyPrograms: all.filter(cycle => cycle.kind === 'surrogacy').length,
+    ongoing: all.find(cycle => cycle.status === 'ongoing') || null,
+  };
+};
+
+export const isPregnancyHistoryEmpty = history => !history.cycles.length && !history.undated.length;
+
+/**
+ * Синтетичний приклад — для перегляду вигляду лінії без справжніх даних.
+ * Вигадані клініки й дати; жодна жива картка так не виглядає.
+ */
+export const SYNTHETIC_PREGNANCY_HISTORY = Object.freeze({
+  updatedAt: 1797600000000,
+  cycles: {
+    c01: {
+      kind: 'own',
+      title: 'Власна вагітність — син',
+      events: {
+        e01: { type: 'delivery', at: '2008-05', label: 'син, природні пологи', weeks: '40', weight: '3500' },
+      },
+    },
+    c02: {
+      kind: 'own',
+      title: 'Власна вагітність — донька',
+      events: {
+        e01: { type: 'complication', at: '2013-03', label: 'токсикоз до 16 тиж.' },
+        e02: { type: 'delivery', at: '2013-10', label: 'донька', weeks: '39', weight: '3300' },
+      },
+    },
+    c03: {
+      kind: 'surrogacy',
+      title: 'Програма 1',
+      clinic: 'Клініка «Альфа»',
+      events: {
+        e01: { type: 'transfer', at: '2019-02', outcome: 'negative', embryos: '1', label: 'перший перенос' },
+        e02: { type: 'transfer', at: '2019-04', outcome: 'pregnancy', embryos: '2', label: 'другий перенос' },
+        e03: { type: 'pregnancy', at: '2019-05', label: 'двійня, серцебиття' },
+        e04: { type: 'complication', at: '2019-09', label: 'ІЦН — шов на 24 тиж.' },
+        e05: { type: 'delivery', at: '2019-12', label: 'двійня, кесарів розтин', weeks: '36', weight: '2600/2400' },
+      },
+    },
+    c04: {
+      kind: 'surrogacy',
+      title: 'Програма 2',
+      clinic: 'Клініка «Бета»',
+      events: {
+        e01: { type: 'transfer', at: '2021-03', outcome: 'pregnancy', embryos: '1' },
+        e02: { type: 'loss', at: '2021-05', kind: 'missed', weeks: '9', label: 'завмерла на 9 тиж.' },
+        e03: { type: 'transfer', at: '2021-09', outcome: 'biochemical', embryos: '1' },
+        e04: { type: 'transfer', at: '2021-11', outcome: 'cancelled', label: 'тонкий ендометрій — скасовано' },
+      },
+    },
+    c05: {
+      kind: 'surrogacy',
+      title: 'Програма 3',
+      clinic: 'Клініка «Гамма»',
+      status: 'ongoing',
+      events: {
+        e01: { type: 'program', at: '2025-10', label: 'старт підготовки' },
+        e02: { type: 'transfer', at: '2026-01', outcome: 'negative', embryos: '1' },
+        e03: { type: 'transfer', at: '2026-04', outcome: 'pregnancy', embryos: '1' },
+        e04: { type: 'pregnancy', at: '2026-05', label: 'серцебиття, 7 тиж.' },
+        e05: { type: 'complication', at: '2026-06', label: 'алергія на препарат — замінено' },
+        e06: { type: 'pregnancy', at: '2026-11', weeks: '33', label: 'ПДР ≈ січень 2027' },
+      },
+    },
+  },
+  verify: {
+    v01: 'Приклад: вага дітей у різних повідомленнях різниться.',
+  },
+});
