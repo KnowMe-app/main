@@ -1,5 +1,6 @@
 import { resolvePpTechnicalInputTarget, resolvePpTechnicalInputTargets } from './ppTechnicalInputTarget';
 import { inputUpdateValue } from '../components/inputUpdatedValue';
+import { appendFieldValue } from './ppTechnicalInputAppend';
 
 describe('resolvePpTechnicalInputTarget', () => {
   it('keeps linkedin company paths instead of only saving the route segment', () => {
@@ -102,5 +103,40 @@ describe('resolvePpTechnicalInputTarget — анкетні скорочення'
 
   it('30р stays birth date', () => {
     expect(resolvePpTechnicalInputTarget('30р', { normalizePhone }).fieldName).toBe('birth');
+  });
+});
+
+describe('Telegram Web user links in the technical input', () => {
+  it.each([
+    'https://web.telegram.org/k/#1234567890',
+    'https://web.telegram.org/a/#1234567890',
+    '  web.telegram.org/k/#1234567890  ',
+  ])('routes %p to telegram as a numeric ID', input => {
+    const targets = resolvePpTechnicalInputTargets(input);
+    expect(targets).toEqual([{ fieldName: 'telegram', value: 'id1234567890' }]);
+    const [{ fieldName, value }] = targets;
+    const normalized = inputUpdateValue(value, { name: fieldName });
+    expect(normalized).toBe('id1234567890');
+    expect(appendFieldValue('existing_handle', normalized, fieldName))
+      .toEqual(['existing_handle', 'id1234567890']);
+    expect(appendFieldValue('id1234567890', normalized, fieldName)).toBe('id1234567890');
+  });
+
+  it.each([
+    'https://web.telegram.org/k/#-1001234567890',
+    'https://web.telegram.org/a/#1234567890_42',
+    'https://web.telegram.org/k/#',
+    'https://web.telegram.org/k/#0',
+    'https://example.com/web.telegram.org/k/#1234567890',
+    'https://web.telegram.org.example.com/k/#1234567890',
+  ])('does not mistake %p for a user ID', input => {
+    expect(resolvePpTechnicalInputTarget(input)).toEqual({ fieldName: 'otherLink', value: input });
+  });
+
+  it('keeps ordinary Telegram username links working', () => {
+    expect(resolvePpTechnicalInputTarget('https://t.me/example_handle')).toEqual({
+      fieldName: 'telegram',
+      value: 'example_handle',
+    });
   });
 });

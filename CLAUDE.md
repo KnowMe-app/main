@@ -22,6 +22,8 @@ Public link metadata, /about/, search/AI discovery and illustrative artwork: con
 
 Flow (`/flow`): read the detailed Flow blocks in `docs/knowme-contract.md`, including **«Сценарій QA: Flow — режим курсу окремої групи»** and **«Сценарій QA: Flow — іменовані складені формули»** for exchange-rate settings and named calculations. All formula and group-rate controls belong in ⚙ settings; the main screen may show only explicitly enabled formula results. FlowManager connects device settings, strict totals and named formulas via `useFlowCalculations`. See both scenarios for role restrictions, verification and outstanding live checks.
 
+ProfileForm rapid contact input: see contract **«QA: швидке введення Telegram ID у ProfileForm»** for Telegram Web URL parsing and the existing `telegram: id<число>` storage format; the normal profile access and save rules remain unchanged.
+
 ## Before and during work
 
 1. Check repository access and branch, read AGENTS.md, classify the task (read-only review, bug fix, visual refinement, new feature, high-risk access/data change), then read the contract sections the task map points to plus current source and tests. No product code changes for review-only requests. Before a nontrivial task inspect existing local skills; never install a third-party skill without reading it and owner approval.
