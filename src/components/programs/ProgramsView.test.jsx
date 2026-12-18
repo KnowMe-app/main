@@ -257,6 +257,13 @@ describe('картка програми — калькулятор заробі�
     expect(describeProgramOffer(program).money.approximate).toBe(true);
   });
 
+  it('основна «до …»: рядок і деталі кажуть «до», діапазону з неї немає', () => {
+    const program = { id: 'e9', type: 'ed', location: 'Україна', payments: { final: { amount: 70000, currency: 'UAH', upTo: true } } };
+    render(<ProgramsSummary card={{ programs: { e9: program } }} rates={rates} displayCurrency="UAH" language="uk" />);
+    expect(screen.getByTestId('program-reward')).toHaveTextContent('до 70 000 ₴');
+    expect(screen.queryByTestId('program-pay-max')).not.toBeInTheDocument();
+  });
+
   it('відмічені додаткові виплати рахуються під перемикачами, а рядок лишається діапазоном', () => {
     render(<ProgramsSummary card={{ programs: { p2: surrogate } }} rates={rates} displayCurrency="USD" language="uk" />);
     const row = screen.getByTestId('program-list-item');

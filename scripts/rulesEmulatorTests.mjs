@@ -329,6 +329,10 @@ await it('виплата понад основну приймає позначк
   })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { final: { amount: 20000, currency: 'USD', guaranteed: true } } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ payments: { twins: { amount: 3000, currency: 'USD', guaranteed: 'так' } } })));
+  // «До 70 000 грн» — позначка лише основної виплати й лише true.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ type: 'ed', payments: { final: { amount: 70000, currency: 'UAH', upTo: true } } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ type: 'ed', payments: { final: { amount: 70000, currency: 'UAH', upTo: false } } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ type: 'sm', payments: { twins: { amount: 3000, currency: 'USD', upTo: true } } })));
   await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: 'individual' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { csectionMax: '3' } })));
   // Перенос ембріонів (лише СМ): 1, 1–2 або 2; «any» не зберігається.

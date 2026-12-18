@@ -620,6 +620,9 @@ export const normalizeProgram = (raw, id) => {
     const extras = normalizePaymentExtras(raw.payments[key]);
     // Основна виплата гарантована за означенням — позначка їй ні до чого.
     if (key === 'final') delete extras.guaranteed;
+    // «До 70 000 грн» без мінімуму (18.12, на прохання власниці продукту):
+    // сума — верхня межа, і картка пише її з «до». Лише в основної виплати.
+    if (key === 'final' && raw.payments.final.upTo === true) extras.upTo = true;
     // КС буває першим і повторним з різною сумою («1 500 €, повторне —
     // 1 000 €»): друга сума — `repeatAmount` у валюті першої.
     if (key === 'cSection') {
@@ -1324,6 +1327,7 @@ export const describeProgramRequirements = program => {
 };
 
 const paymentExtras = item => ({
+  ...(item?.upTo === true ? { upTo: true } : {}),
   ...(item?.when ? { when: item.when } : {}),
   ...(item?.condition ? { condition: item.condition } : {}),
 });
@@ -1508,9 +1512,12 @@ export const programBreakdown = (program, { selectedBonusKeys = null, rates = nu
   );
   const guaranteedBonuses = bonuses.filter(item => item.guaranteed);
   const additional = bonuses.filter(item => !item.guaranteed);
-  const guaranteed = sumWith(guaranteedBonuses);
-  const total = sumWith(bonuses.filter(item => item.selected));
-  const max = sumWith(withoutExclusiveExtras(bonuses));
+  // Основна «до …» — верхня межа: кожна сума з нею теж «до …» (`upTo`).
+  const upTo = main?.key === 'final' && main.money?.upTo === true;
+  const mark = sum => (upTo ? { ...sum, upTo: true } : sum);
+  const guaranteed = mark(sumWith(guaranteedBonuses));
+  const total = mark(sumWith(bonuses.filter(item => item.selected)));
+  const max = mark(sumWith(withoutExclusiveExtras(bonuses)));
   return {
     main,
     lines,
@@ -1521,6 +1528,7 @@ export const programBreakdown = (program, { selectedBonusKeys = null, rates = nu
     total,
     max,
     guaranteed,
+    upTo,
     hasMonthlyEstimate: guaranteedBonuses.some(item => item.monthsEstimated),
     reliable: guaranteed.parts.length === 1 && guaranteed.amount > 0,
   };
@@ -1534,7 +1542,12 @@ export const programBreakdown = (program, { selectedBonusKeys = null, rates = nu
 export const programGuaranteedMoney = (program, rates) => {
   const { guaranteed } = programBreakdown(program, { rates });
   if (guaranteed.parts.length === 1 && guaranteed.amount > 0) {
-    return { amount: guaranteed.amount, currency: guaranteed.currency, ...(guaranteed.approximate ? { approximate: true } : {}) };
+    return {
+      amount: guaranteed.amount,
+      currency: guaranteed.currency,
+      ...(guaranteed.approximate ? { approximate: true } : {}),
+      ...(guaranteed.upTo ? { upTo: true } : {}),
+    };
   }
   return programHeadlinePay(program);
 };

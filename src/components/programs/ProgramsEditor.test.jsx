@@ -131,6 +131,25 @@ describe('редактор програм', () => {
     expect(screen.getByTestId('payment-final')).toHaveTextContent('2 500 $');
   });
 
+  it('основна виплата буває «до …»: вибір не скидає суму, і картка пише «до»', () => {
+    const onSave = jest.fn();
+    const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Змінити виплату: Основна виплата' }));
+    const amount = screen.getByLabelText('Основна виплата');
+    expect(screen.getByRole('radio', { name: 'Точна сума' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('radio', { name: 'До …' }));
+    expect(screen.getByRole('radio', { name: 'До …' })).toHaveAttribute('aria-checked', 'true');
+    // Та сама виплата й те саме поле: сума лишилась, форма не перебудувалась.
+    expect(screen.getByLabelText('Основна виплата')).toBe(amount);
+    expect(amount).toHaveValue('2500');
+    expect(amount).toHaveAttribute('placeholder', '70 000');
+    expect(screen.getByTestId('program-reward')).toHaveTextContent('до 2 500 $');
+    unmount();
+    const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p1;
+    expect(saved.payments.final).toMatchObject({ amount: 2500, currency: 'USD', upTo: true });
+  });
+
   it('коментар організатора стоїть в основному розділі й зберігається', () => {
     const onSave = jest.fn();
     const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);

@@ -195,6 +195,8 @@ const joinRange = (low, high) => {
  * до максимальної — з усіма додатковими. Без додаткових — одне число.
  */
 export const presentPayRange = (breakdown, displayCurrency, rates) => {
+  // Основна «до …»: нижньої межі немає — одне число, найбільше, з `upTo`.
+  if (breakdown?.upTo) return { ...presentSum(breakdown.max, displayCurrency, rates), range: false, upTo: true };
   const low = presentSum(breakdown?.guaranteed, displayCurrency, rates);
   const grows = breakdown?.additional?.length > 0 && breakdown.max.amount > breakdown.guaranteed.amount;
   if (!grows) return { ...low, range: false };
@@ -214,6 +216,7 @@ export const presentPayRange = (breakdown, displayCurrency, rates) => {
  * в оригінальну валюту під нею немає (11.12, на прохання власниці продукту).
  */
 export const presentProgramPay = (breakdown, displayCurrency, rates) => {
+  if (breakdown?.upTo) return { primary: presentSum(breakdown.max, displayCurrency, rates).primary, max: '', upTo: true };
   const low = presentSum(breakdown?.guaranteed, displayCurrency, rates);
   const grows = breakdown?.additional?.length > 0 && breakdown.max.amount > breakdown.guaranteed.amount;
   const high = grows ? presentSum(breakdown.max, displayCurrency, rates) : null;
@@ -946,7 +949,8 @@ const InquiryHint = styled.p`
 const ProgramInquiry = ({ program, title = '', contact, rates, displayCurrency, language }) => {
   const [copied, setCopied] = useState(false);
   const breakdown = programBreakdown(program, { rates });
-  const pay = breakdown.guaranteed.amount > 0 ? presentPayRange(breakdown, displayCurrency, rates).primary : '';
+  const range = breakdown.guaranteed.amount > 0 ? presentPayRange(breakdown, displayCurrency, rates) : null;
+  const pay = range?.primary ? (range.upTo ? uiText('до {sum}', language, { sum: range.primary }) : range.primary) : '';
   const text = buildProgramInquiryText({
     offer: uiText(PROGRAM_TYPE_LABELS[program.type] || '', language),
     title: title || (program.location ? formatProgramPlace(program.location) : ''),
@@ -1029,6 +1033,10 @@ export const ProgramCard = ({
   const familyLabel = PROGRAM_FAMILY_OPTIONS.find(option => option.key === relocation?.family && option.key)?.label || '';
   const plus = money => plainMoney(money, currency, rates).replace(/^(≈ )?/, (match, approx) => `${approx || ''}+`);
   const lineMoney = item => (item.monthsEstimated ? { ...item.subtotal, approximate: true } : item.subtotal);
+  const mainMoney = item => {
+    const shown = plainMoney(item.subtotal, currency, rates);
+    return item.money?.upTo ? uiText('до {sum}', language, { sum: shown }) : shown;
+  };
   const paidLines = [...(main ? [main] : []), ...guaranteedBonuses];
   // Доти одна основна виплата без доплат тут не показувалась (та сама сума,
   // що в заголовку). Основна виплата стоїть першим рядком «Що ви отримаєте» завжди: без неї
@@ -1065,7 +1073,7 @@ export const ProgramCard = ({
                       {item.months ? <small>{monthlyDetail(item, currency, rates, language)}</small> : null}
                       {meta ? <small>{meta}</small> : null}
                     </span>
-                    <b>{item === main ? plainMoney(item.subtotal, currency, rates) : plus(lineMoney(item))}</b>
+                    <b>{item === main ? mainMoney(item) : plus(lineMoney(item))}</b>
                   </PaymentLine>
                 );
               })}
@@ -1744,7 +1752,7 @@ export const ProgramListItem = ({ program, open, onToggle, facts, rates, languag
           {subtitle ? <RowSubtitle onClick={event => event.stopPropagation()}>{subtitle}</RowSubtitle> : null}
         </RowTitle>
         <RowSum $card={card} data-testid="program-reward-box" data-off={fit === 'mismatch' ? '' : undefined}>
-          {shown?.primary ? <Sum data-testid="program-reward">{shown.primary}</Sum> : <small data-testid="program-reward">{uiText('Суму уточнюйте в агенції', language)}</small>}
+          {shown?.primary ? <Sum data-testid="program-reward">{shown.upTo ? uiText('до {sum}', language, { sum: shown.primary }) : shown.primary}</Sum> : <small data-testid="program-reward">{uiText('Суму уточнюйте в агенції', language)}</small>}
           {shown?.max ? <small data-testid="program-pay-max">{uiText('до {sum} з доплатами', language, { sum: shown.max })}</small> : null}
         </RowSum>
         <FitLine $state={fit} $card={card} data-testid={fit ? 'program-verdict' : 'program-requirements'}>
@@ -1907,7 +1915,12 @@ export const AgencyProgramsPanel = ({
       // Чужий тип для донорки чи СМ — згорнутим рядком; решті читачів усі
       // групи відкриті, як і були.
       foreign: Boolean(viewerType) && group.type !== viewerType,
-      range: formatPayRange(group.programs.map(program => programGuaranteedMoney(program)).filter(Boolean), displayCurrency, rates),
+      ...(() => {
+        const finals = group.programs.map(program => programGuaranteedMoney(program)).filter(Boolean);
+        const range = formatPayRange(finals, displayCurrency, rates);
+        // Усі програми групи «до …» — і діапазон «до …».
+        return { range: range && finals.every(money => money.upTo) ? uiText('до {sum}', language, { sum: range }) : range };
+      })(),
     };
   });
   // Рахується серед програм типу читача: решту видно, але звіряти анкету

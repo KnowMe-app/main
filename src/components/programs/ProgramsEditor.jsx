@@ -930,11 +930,11 @@ const formatSumParts = sum => sum.parts
 const sumText = sum => `${sum.approximate ? '≈ ' : ''}${formatSumParts(sum)}`;
 
 /** Сума для шапки згорнутої програми: та сама, що побачить донорка першою. */
-const headPay = program => {
+const headPay = (program, language) => {
   const normalized = normalizeProgram(program, program.id);
   if (!normalized) return '';
   const offer = describeProgramOffer(normalized);
-  if (offer.money?.amount > 0) return sumText(offer.money);
+  if (offer.money?.amount > 0) return offer.money.upTo ? uiText('до {sum}', language, { sum: sumText(offer.money) }) : sumText(offer.money);
   const pay = programHeadlinePay(program);
   return Number(pay?.amount) > 0 ? formatProgramMoney(Number(pay.amount), pay.currency) : '';
 };
@@ -1360,6 +1360,8 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const [openCoverage, setOpenCoverage] = useState('');
   const noteLength = String(program.note || '').length;
   const money = (amount, cur) => formatProgramMoney(amount, cur);
+  // Основна «до …» (`upTo`): кожна сума з нею — верхня межа.
+  const upToText = (text, value) => (value?.upTo === true ? uiText('до {sum}', language, { sum: text }) : text);
 
   // --- згорнуті розділи кажуть, що в них уже є ---
   const summaries = {
@@ -1372,7 +1374,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     payments: [
       breakdown?.main ? '' : uiText('Суму ще не вказано', language),
       breakdown?.bonuses.length ? countText(breakdown.bonuses.length, WORDS.payment, language) : '',
-      breakdown?.guaranteed.amount > 0 ? uiText('сума програми {amount}', language, { amount: sumText(breakdown.guaranteed) }) : '',
+      breakdown?.guaranteed.amount > 0 ? uiText('сума програми {amount}', language, { amount: upToText(sumText(breakdown.guaranteed), breakdown.guaranteed) }) : '',
     ].filter(Boolean).join(' · '),
     requirements: (() => {
       const count = (normalized?.requirements?.ageFrom !== undefined || normalized?.requirements?.ageTo !== undefined ? 1 : 0)
@@ -1567,22 +1569,41 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         testId: 'payment-final',
         tone: 'main',
         label,
-        amount: hasMoney(value) ? money(Number(value.amount), value.currency || currency) : '',
+        amount: hasMoney(value) ? upToText(money(Number(value.amount), value.currency || currency), value) : '',
         details: [whenLine(value)],
       });
     }
+    // «Точна» чи «до …» (18.12, на прохання власниці продукту): оголошення
+    // часто кажуть лише «винагорода до 70 000 грн». Вибір — позначка тієї
+    // самої виплати (`upTo`), а не інша форма: сума й «коли платять» лишаються.
+    const upTo = value?.upTo === true;
     return (
       <Block key="final" $tone="main" data-testid="payment-final" data-payment-row="final">
         {openHead('final', label)}
+        <Segments role="radiogroup" aria-label={uiText('Яка сума', language)} data-testid="payment-final-kind">
+          {[{ key: false, text: 'Точна сума' }, { key: true, text: 'До …' }].map(option => (
+            <Pill
+              key={String(option.key)}
+              type="button"
+              role="radio"
+              aria-checked={upTo === option.key}
+              $on={upTo === option.key}
+              onMouseDown={keepFocus}
+              onClick={() => setPayExtras('final', { upTo: option.key || undefined })}
+            >
+              {uiText(option.text, language)}
+            </Pill>
+          ))}
+        </Segments>
         <FieldRow>
-          <Field id={`${idPrefix}-final`} label="Сума" narrow language={language}>
+          <Field id={`${idPrefix}-final`} label={upTo ? 'Сума до' : 'Сума'} narrow language={language}>
             <MoneyInput
               compact
               id={`${idPrefix}-final`}
               ariaLabel={label}
               language={language}
               rates={rates}
-              placeholder={uiText('сума', language)}
+              placeholder={upTo ? '70 000' : uiText('сума', language)}
               value={value}
               onChange={next => setPay('final', next)}
             />
@@ -1796,7 +1817,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       <TotalBox data-testid="program-editor-total">
         <div>
           <span>{uiText('Сума програми', language)}</span>
-          <b>{sumText(breakdown.guaranteed)}</b>
+          <b>{upToText(sumText(breakdown.guaranteed), breakdown.guaranteed)}</b>
         </div>
         {terms.length > 1 ? <p>{terms.map(term).join(' + ')}</p> : null}
         {grows ? <p>{uiText('З додатковими виплатами — до {amount}', language, { amount: sumText(breakdown.max) })}</p> : null}
@@ -2530,7 +2551,7 @@ export const ProgramsEditor = ({ programs, onSave, language, rates, defaultType 
         const open = openId === program.id;
         const status = programStatus(program, { profilePublished, profileSharedWithLiked });
         const problem = programProblem(program);
-        const pay = headPay(program);
+        const pay = headPay(program, language);
         return (
           <ProgramBox key={program.id} data-testid="program-editor" data-program-box={program.id} $hidden={program.hidden}>
             <ProgramHead $open={open} style={program.hidden ? { opacity: 0.75 } : undefined}>
