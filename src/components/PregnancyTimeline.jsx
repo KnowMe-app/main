@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchPregnancyHistory, savePregnancyHistory } from './config';
 import {
   SYNTHETIC_PREGNANCY_HISTORY,
@@ -500,15 +500,73 @@ const MessageList = ({ items, color, testId }) => (
   </ul>
 );
 
+// Файл історії — текст JSON; більший за це — точно не історія однієї картки
+// (і не варто тримати його в полі вводу).
+export const PREGNANCY_HISTORY_FILE_MAX_BYTES = 1024 * 1024;
+
+/** Текст вибраного файлу; FileReader, бо `File.text()` є не в усіх браузерах. */
+const readFileText = file => new Promise((resolve, reject) => {
+  if (file.size > PREGNANCY_HISTORY_FILE_MAX_BYTES) {
+    reject(new Error('too-large'));
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(reader.error || new Error('read-failed'));
+  reader.readAsText(file);
+});
+
+const fileErrorMessage = (file, error) => (error && error.message === 'too-large'
+  ? `Файл «${file.name}» більший за 1 МБ — це не схоже на історію однієї картки.`
+  : `Не вдалося прочитати файл «${file.name}».`);
+
+/**
+ * «Вставити файл»: кнопка відкриває вибір файлу (.json/.txt), текст іде в поле
+ * редактора — нічого не записується, доки не натиснуто «Зберегти».
+ */
+const FileButton = ({ onLoaded, disabled = false }) => {
+  const inputRef = useRef(null);
+  const handleChange = event => {
+    const file = event.target.files && event.target.files[0];
+    // Скидаємо вибір, щоб той самий файл (виправлений) можна було вибрати знову.
+    event.target.value = '';
+    if (!file) return;
+    readFileText(file)
+      .then(text => onLoaded({ text, fileName: file.name, error: '' }))
+      .catch(error => onLoaded({ text: null, fileName: file.name, error: fileErrorMessage(file, error) }));
+  };
+  return (
+    <>
+      <button type="button" onClick={() => inputRef.current && inputRef.current.click()} disabled={disabled} style={smallButtonStyle}>
+        Вставити файл
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".json,.txt,application/json,text/plain"
+        onChange={handleChange}
+        data-testid="pregnancy-history-file"
+        aria-label="Файл історії вагітностей (JSON)"
+        style={{ display: 'none' }}
+      />
+    </>
+  );
+};
+
 /**
  * Вставка історії цілим JSON-обʼєктом (лише в адмінській панелі). Перевірка й
  * попередній перегляд — одразу під час введення, тими ж вимогами, що правила
  * бази; запис — лише кнопкою, і замінює попередню історію цілком.
  */
-const HistoryEditor = ({ initialText, onCancel, onSave }) => {
+const HistoryEditor = ({ initialText, initialFile = null, onCancel, onSave }) => {
   const [text, setText] = useState(initialText);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [file, setFile] = useState(initialFile);
+  const handleFile = loaded => {
+    setFile(loaded);
+    if (loaded.text !== null) setText(loaded.text);
+  };
   const check = useMemo(() => (text.trim() ? validatePregnancyHistoryInput(text) : null), [text]);
   const canSave = Boolean(check && check.value) && !saving;
 
@@ -556,8 +614,13 @@ const HistoryEditor = ({ initialText, onCancel, onSave }) => {
       />
       {check && check.errors.length > 0 && <MessageList items={check.errors} color={COLORS.fail} testId="pregnancy-history-errors" />}
       {check && check.warnings.length > 0 && <MessageList items={check.warnings} color={COLORS.verify} testId="pregnancy-history-warnings" />}
+      {file && (
+        <div data-testid="pregnancy-history-file-status" style={{ fontSize: 12.5, color: file.error ? COLORS.fail : COLORS.muted, marginTop: 6, overflowWrap: 'anywhere' }}>
+          {file.error || `Вставлено з файлу «${file.fileName}».`}
+        </div>
+      )}
       {saveError && <div style={{ fontSize: 12.5, color: COLORS.fail, marginTop: 6 }}>{saveError}</div>}
-      <div style={{ display: 'flex', gap: 8, margin: '8px 0 10px' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '8px 0 10px' }}>
         <button
           type="button"
           onClick={handleSave}
@@ -572,6 +635,7 @@ const HistoryEditor = ({ initialText, onCancel, onSave }) => {
         >
           {saving ? 'Збереження…' : 'Зберегти'}
         </button>
+        <FileButton onLoaded={handleFile} disabled={saving} />
         <button type="button" onClick={onCancel} disabled={saving} style={smallButtonStyle}>Скасувати</button>
       </div>
       {check && check.value && (
@@ -587,13 +651,14 @@ const HistoryEditor = ({ initialText, onCancel, onSave }) => {
 const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory, saveHistory = savePregnancyHistory }) => {
   const [state, setState] = useState({ status: 'loading', history: null });
   const [showExample, setShowExample] = useState(false);
-  const [editing, setEditing] = useState(false);
+  // `null` — редактор закритий; `{ file }` — відкритий (file — вставлений файл).
+  const [editing, setEditing] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: 'loading', history: null });
     setShowExample(false);
-    setEditing(false);
+    setEditing(null);
     Promise.resolve(loadHistory(cardId))
       .then(history => { if (!cancelled) setState({ status: 'ready', history }); })
       .catch(error => {
@@ -626,23 +691,29 @@ const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory, saveHi
       <div data-pregnancy-timeline-state="editing" data-testid="pregnancy-timeline-editing" style={panelStyle}>
         {heading}
         <HistoryEditor
-          initialText={hasHistory ? pregnancyHistoryToEditorText(state.history) : ''}
-          onCancel={() => setEditing(false)}
+          initialText={editing.file && editing.file.text !== null
+            ? editing.file.text
+            : (hasHistory ? pregnancyHistoryToEditorText(state.history) : '')}
+          initialFile={editing.file}
+          onCancel={() => setEditing(null)}
           onSave={async value => {
             await saveHistory(cardId, value);
             setState({ status: 'ready', history: value });
             setShowExample(false);
-            setEditing(false);
+            setEditing(null);
           }}
         />
       </div>
     );
   }
 
-  const editButton = (
-    <button type="button" onClick={() => setEditing(true)} style={smallButtonStyle}>
-      {hasHistory ? 'Редагувати JSON' : 'Вставити JSON'}
-    </button>
+  const editButtons = (
+    <>
+      <button type="button" onClick={() => setEditing({ file: null })} style={smallButtonStyle}>
+        {hasHistory ? 'Редагувати JSON' : 'Вставити JSON'}
+      </button>
+      <FileButton onLoaded={file => setEditing({ file })} />
+    </>
   );
 
   if (hasHistory) {
@@ -650,7 +721,7 @@ const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory, saveHi
       <div data-pregnancy-timeline-state="ready" data-testid="pregnancy-timeline-ready" style={panelStyle}>
         {heading}
         <PregnancyTimelineView history={state.history} />
-        <div style={{ marginTop: 10 }}>{editButton}</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>{editButtons}</div>
       </div>
     );
   }
@@ -661,7 +732,7 @@ const PregnancyTimeline = ({ cardId, loadHistory = fetchPregnancyHistory, saveHi
         Історії ще немає. Її складають з нотаток адміна й інспектора.
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: showExample ? 10 : 0 }}>
-        {editButton}
+        {editButtons}
         <button
           type="button"
           onClick={() => setShowExample(prev => !prev)}

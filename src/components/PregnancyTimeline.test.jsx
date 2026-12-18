@@ -119,4 +119,45 @@ describe('PregnancyTimeline', () => {
     finish();
     expect(await screen.findByTestId('pregnancy-timeline-ready')).toBeTruthy();
   });
+
+  const pickFile = (input, file) => fireEvent.change(input, { target: { files: [file] } });
+  const jsonFile = (value, name = 'history.json') => new File([JSON.stringify(value)], name, { type: 'application/json' });
+
+  it('opens the editor with the text of a chosen file and saves only on «Зберегти»', async () => {
+    const saveHistory = jest.fn(() => Promise.resolve());
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(null)} saveHistory={saveHistory} />);
+    await screen.findByTestId('pregnancy-timeline-empty');
+    expect(screen.getByRole('button', { name: 'Вставити файл' })).toBeTruthy();
+    pickFile(screen.getByTestId('pregnancy-history-file'), jsonFile(SYNTHETIC_PREGNANCY_HISTORY));
+
+    expect(await screen.findByTestId('pregnancy-timeline-editing')).toBeTruthy();
+    expect(screen.getByLabelText(/JSON історії/).value).toContain('"Програма 1"');
+    expect(screen.getByTestId('pregnancy-history-file-status').textContent).toBe('Вставлено з файлу «history.json».');
+    expect(screen.getByText('Попередній перегляд')).toBeTruthy();
+    expect(saveHistory).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+    expect(await screen.findByTestId('pregnancy-timeline-ready')).toBeTruthy();
+    expect(saveHistory.mock.calls[0][1].cycles).toEqual(SYNTHETIC_PREGNANCY_HISTORY.cycles);
+  });
+
+  it('replaces the field text with a file chosen inside the editor and reports bad files', async () => {
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(null)} saveHistory={jest.fn()} />);
+    await screen.findByTestId('pregnancy-timeline-empty');
+    fireEvent.click(screen.getByRole('button', { name: 'Вставити JSON' }));
+    const input = screen.getByLabelText(/JSON історії/);
+    fireEvent.change(input, { target: { value: '{"old": true}' } });
+
+    const broken = new File(['{not json'], 'broken.txt', { type: 'text/plain' });
+    pickFile(screen.getByTestId('pregnancy-history-file'), broken);
+    expect(await screen.findByText('Вставлено з файлу «broken.txt».')).toBeTruthy();
+    expect(input.value).toBe('{not json');
+    expect(screen.getByTestId('pregnancy-history-errors').textContent).toMatch(/Це не JSON/);
+
+    const huge = new File(['{}'], 'huge.json', { type: 'application/json' });
+    Object.defineProperty(huge, 'size', { value: 2 * 1024 * 1024 });
+    pickFile(screen.getByTestId('pregnancy-history-file'), huge);
+    expect(await screen.findByText(/«huge\.json» більший за 1 МБ/)).toBeTruthy();
+    expect(input.value).toBe('{not json');
+  });
 });
