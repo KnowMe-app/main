@@ -19,6 +19,7 @@ import { clearUtilitiesCache } from 'utils/utilitiesOfflineWrites';
 import { clearPendingProfileEdits } from 'utils/myProfilePendingEdits';
 import { clearCardFormPending } from 'utils/cardFormPendingEdits';
 import { clearAdminCardPending } from 'utils/adminCardPendingSaves';
+import { clearAdminOverlayPending } from 'utils/adminOverlayPendingDecisions';
 import { clearReactionCache } from 'utils/matchingReactionCache';
 import { clearPersistedFeedSnapshot } from 'utils/matchingFeedSnapshot';
 import { clearContactsCache } from 'utils/matchingContactsCache';
@@ -218,6 +219,8 @@ export const App = () => {
         // І недослані правки карток адміна (`utils/adminCardPendingSaves`): у них
         // стан картки разом з контактами.
         clearAdminCardPending();
+        // І недослані рішення про пропозиції редакторів (`utils/adminOverlayPendingDecisions`).
+        clearAdminOverlayPending();
         // Так само реакції й остання дека стрічки: вони теж памʼять пристрою
         // про конкретного читача (`utils/matchingCachePolicy`).
         clearReactionCache();

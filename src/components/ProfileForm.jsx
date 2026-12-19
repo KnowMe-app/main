@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { CardBackendExtras } from './CardBackendExtras';
 import styled, { css } from 'styled-components';
 import { revealCss } from '../styles/revealAnimation';
@@ -38,6 +38,19 @@ import {
 import { PROFILE_BACKEND_REFRESH_EVENT } from 'utils/profileBackendRefresh';
 import { loadProfileMutationHistory } from 'utils/profileMutations';
 import { profileProposalService } from 'utils/profileProposalRepository';
+import {
+  ADMIN_OVERLAY_DECISION_EVENT,
+  enqueueOverlayTask,
+  previewOverlayDecisionValue,
+  runOverlayDecision,
+} from 'utils/adminOverlayDecisionRunner';
+import {
+  buildOverlayDecisionKey,
+  getOverlayDecisionsVersion,
+  listOverlayDecisions,
+  rememberOverlayDecision,
+  subscribeOverlayDecisions,
+} from 'utils/adminOverlayPendingDecisions';
 import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
 import { areProposalValuesEqual } from 'utils/profileProposals';
 import { isTelegramMessageLink } from 'utils/profileFieldChanges';
@@ -912,10 +925,29 @@ export const ProfileForm = ({
   // вручну. Виправлене лежить тут і тільки тут — у шарі редактора й в індексі
   // далі стоїть те, що він справді надіслав.
   const [overlayEntryDrafts, setOverlayEntryDrafts] = useState({});
-  // Рішення по оверлеях можуть містити кілька послідовних RTDB-запитів.
-  // Тримаємо їх у тому самому promise-ланцюжку, що й звичайні збереження
-  // анкети: хрестик реагує одразу, а швидкі кліки не перетинають транзакції.
-  const overlaySettlementQueueRef = useRef(Promise.resolve());
+  // Рішення по оверлеях можуть містити кілька послідовних RTDB-запитів. Усі
+  // вони йдуть однією чергою вкладки (`enqueueOverlayTask`), спільною з
+  // досиланням рішень після перезавантаження: швидкі кліки й досилання не
+  // перетинають транзакції по тому самому шару редактора.
+  // Рішення «ОК» / «×», які ще не дійшли до бази, лежать на пристрої
+  // (`utils/adminOverlayPendingDecisions`): їхні рядки не показуються, а
+  // прийняте значення стоїть у полі й після перезавантаження.
+  const overlayDecisionsVersion = useSyncExternalStore(subscribeOverlayDecisions, getOverlayDecisionsVersion);
+  const pendingOverlayDecisions = useMemo(() => {
+    const uid = auth.currentUser?.uid;
+    if (!isAdmin || !uid || !state?.userId) return [];
+    return listOverlayDecisions(uid, String(state.userId));
+    // `overlayDecisionsVersion` — знімок сховища: перечитуємо на кожну зміну.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, state?.userId, overlayDecisionsVersion]);
+  // Рішення, чиє значення форма вже показала (`{key}@{at}`): після «ОК» чи
+  // одного відновлення на картці його не накладаємо вдруге поверх правки адміна.
+  const appliedPendingDecisionsRef = useRef(new Set());
+  const appliedPendingCardRef = useRef('');
+  const pendingOverlayDecisionKeys = useMemo(
+    () => new Set(pendingOverlayDecisions.map(item => item.key)),
+    [pendingOverlayDecisions]
+  );
   // Які блоки анкети розгорнуті. Вибір переживає перезавантаження: анкету
   // відкривають десятки разів на день, і згортати ті самі блоки щоразу заново —
   // це та сама робота, від якої блоки й згортаються.
@@ -1132,6 +1164,11 @@ export const ProfileForm = ({
       if ((dismissedOverlayEntries[fieldName] || []).includes(signature)) {
         return false;
       }
+      if (pendingOverlayDecisionKeys.has(buildOverlayDecisionKey({
+        cardUserId: String(state?.userId || ''), fieldName, signature,
+      }))) {
+        return false;
+      }
 
       return arr.findIndex(candidate => {
         const candidateSignature = getOverlayEntrySignature(candidate);
@@ -1168,7 +1205,7 @@ export const ProfileForm = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     onOverlayEntriesChange, isAdmin, state?.userId, autoOverlayFieldAdditions,
-    overlayFieldAdditions, dismissedOverlayEntries, authoritativeOverlayCardId,
+    overlayFieldAdditions, dismissedOverlayEntries, authoritativeOverlayCardId, pendingOverlayDecisionKeys,
   ]);
 
   const dismissOverlayEntry = useCallback((fieldName, entry) => {
@@ -1400,16 +1437,9 @@ export const ProfileForm = ({
     }
   }, [reconcileOverlayEntriesFromBackend, refreshOverlayForEditor, state?.userId]);
 
-  const enqueueOverlaySettlement = useCallback((fieldName, entry, action, acceptedValue) => {
-    const queuedSettlement = overlaySettlementQueueRef.current
-      .catch(error => {
-        console.error('Previous overlay settlement failed', error);
-      })
-      .then(() => settleOverlayEntryInBackend(fieldName, entry, action, acceptedValue));
-
-    overlaySettlementQueueRef.current = queuedSettlement.catch(() => {});
-    return queuedSettlement;
-  }, [settleOverlayEntryInBackend]);
+  const enqueueOverlaySettlement = useCallback((fieldName, entry, action, acceptedValue) => (
+    enqueueOverlayTask(() => settleOverlayEntryInBackend(fieldName, entry, action, acceptedValue))
+  ), [settleOverlayEntryInBackend]);
 
   // Набране в полі зберігається на втрату фокуса (`handleBlur`). Хрестик і
   // «ОК» рядка пропозиції фокуса не забирають (хрестик — навмисно, а на
@@ -1425,8 +1455,189 @@ export const ProfileForm = ({
     active.blur();
   };
 
+  /**
+   * Рішення про чинну пропозицію — оптимістично й з памʼяттю на пристрої.
+   *
+   * Ланцюжок запису довгий (захоплення пропозиції, поле, індекси, картка
+   * стрічки, шар редактора, журнал), і на мобільному звʼязку «ОК» секунд
+   * десять нічого не показував. Тепер рядок ховається, а прийняте значення
+   * стає в поле одразу; рішення лягає на пристрій
+   * (`utils/adminOverlayPendingDecisions`) і доходить до бази спільною чергою
+   * (`utils/adminOverlayDecisionRunner`) — навіть якщо вкладку закрили чи
+   * перезавантажили посеред ланцюжка, або зник звʼязок. Відповідь бази
+   * (записане значення, ревізія чернетки, відмова) приходить подією
+   * `ADMIN_OVERLAY_DECISION_EVENT`.
+   */
+  const queueOverlayDecision = (fieldName, entry, action, acceptedValue) => {
+    const uid = auth.currentUser?.uid;
+    const cardUserId = String(state?.userId || '');
+    if (!uid || !cardUserId || !entry?.editorUserId) return;
+    const previousValue = state?.[fieldName] ?? null;
+    const decision = {
+      cardUserId,
+      fieldName,
+      action,
+      signature: getOverlayEntrySignature(entry),
+      editorUserId: entry.editorUserId,
+      value: entry.value,
+      ...(action === 'accept' && { acceptedValue }),
+      ...(entry.replacement && { replacement: entry.replacement }),
+      isDeleted: Boolean(entry.isDeleted),
+      ...(entry.expectedCurrent && { expectedCurrent: entry.expectedCurrent }),
+      previousValue,
+    };
+    if (action === 'accept') decision.optimisticValue = previewOverlayDecisionValue(decision, previousValue) ?? null;
+
+    const stored = rememberOverlayDecision(uid, decision);
+    const item = stored
+      ? { ...stored, decision }
+      : { key: buildOverlayDecisionKey(decision), at: Date.now(), decision };
+    appliedPendingDecisionsRef.current.add(`${item.key}@${item.at}`);
+
+    dismissOverlayEntry(fieldName, entry);
+    if (action === 'accept' && !areProposalValuesEqual(decision.optimisticValue, previousValue)) {
+      setState(previous => {
+        if (String(previous?.userId || '') !== cardUserId
+          || !areProposalValuesEqual(previous?.[fieldName] ?? null, previousValue)) {
+          return previous;
+        }
+        const next = { ...previous };
+        if (decision.optimisticValue === null) delete next[fieldName];
+        else next[fieldName] = decision.optimisticValue;
+        return next;
+      }, { source: 'overlayReview', reason: 'accepted-overlay-optimistic' });
+    }
+
+    // Збереження, запущене втратою фокуса, має завершитись до рішення:
+    // інакше його знімок (зі старим значенням поля) ліг би поверх прийнятого.
+    runOverlayDecision(uid, item, { after: lastSubmissionRef.current })
+      .then(outcome => {
+        if (outcome?.status === 'pending') {
+          toast('Немає звʼязку — рішення збережено на пристрої, надішлемо, щойно звʼязок повернеться', {
+            id: 'admin-overlay-pending-offline',
+          });
+        }
+      })
+      .catch(error => console.error('[ProfileForm] overlay decision failed', error));
+  };
+
+  // Відповідь бази на рішення — і на живе «ОК», і на досилання після
+  // перезавантаження: записане значення (нормалізоване записом) і ревізія
+  // чернетки стають у форму, а відмова повертає поле й рядок пропозиції.
+  useEffect(() => {
+    if (!isAdmin || !state?.userId || typeof window === 'undefined') return undefined;
+    const cardUserId = String(state.userId);
+    const handleDecision = event => {
+      const { status, decision, result, error } = event?.detail || {};
+      if (!decision || decision.cardUserId !== cardUserId) return;
+      const { fieldName } = decision;
+      const entry = {
+        value: decision.value,
+        editorUserId: decision.editorUserId,
+        isDeleted: decision.isDeleted,
+        ...(decision.replacement && { replacement: decision.replacement }),
+      };
+      const isOptimisticValue = previous => areProposalValuesEqual(
+        previous?.[fieldName] ?? null,
+        decision.optimisticValue ?? null,
+      );
+      if (status === 'gone' && decision.action === 'accept' && Object.prototype.hasOwnProperty.call(event.detail, 'canonicalValue')) {
+        const { canonicalValue } = event.detail;
+        setState(previous => {
+          if (String(previous?.userId || '') !== cardUserId || !isOptimisticValue(previous)
+            || areProposalValuesEqual(previous?.[fieldName] ?? null, canonicalValue ?? null)) {
+            return previous;
+          }
+          const next = { ...previous };
+          if (canonicalValue === null || canonicalValue === undefined) delete next[fieldName];
+          else next[fieldName] = canonicalValue;
+          return next;
+        }, { source: 'overlayReview', reason: 'overlay-decision-gone-canonical' });
+      }
+      if (status === 'settled' || status === 'gone') {
+        dismissOverlayEntry(fieldName, entry);
+        if (status === 'settled' && decision.action === 'accept' && result) {
+          setState(previous => {
+            if (String(previous?.userId || '') !== cardUserId) return previous;
+            let next = previous;
+            if (isOptimisticValue(previous) && !areProposalValuesEqual(previous?.[fieldName] ?? null, result.value ?? null)) {
+              next = { ...previous };
+              if (result.value === null || result.value === undefined) delete next[fieldName];
+              else next[fieldName] = result.value;
+            }
+            if (result.draft && previous?.__profileMutationRevision !== result.draft.revision) {
+              next = { ...next, __profileMutationRevision: result.draft.revision };
+            }
+            return next;
+          }, { source: 'overlayReview', reason: 'accepted-overlay' });
+        }
+      } else if (status === 'failed') {
+        const code = error?.code;
+        if (code === 'PARTIAL_WRITE') {
+          // Поле вже записано — показане значення правдиве, не відкочуємо.
+          toast.error('Значення записано, але пропозицію не знято до кінця. Перевірте картку.');
+        } else {
+          toast.error(code === 'REVISION_CONFLICT'
+            ? 'Анкету або пропозицію вже змінено. Перевірте оновлені дані.'
+            : decision.action === 'accept' ? 'Не вдалося прийняти пропозицію' : 'Не вдалося видалити пропозицію');
+          if (decision.action === 'accept') {
+            setState(previous => {
+              if (String(previous?.userId || '') !== cardUserId || !isOptimisticValue(previous)) return previous;
+              const next = { ...previous };
+              if (decision.previousValue === null || decision.previousValue === undefined) delete next[fieldName];
+              else next[fieldName] = decision.previousValue;
+              return next;
+            }, { source: 'overlayReview', reason: 'accepted-overlay-reverted' });
+          }
+          restoreOverlayEntry(fieldName, entry);
+        }
+      }
+      reconcileOverlayEntriesFromBackend(cardUserId).catch(reconcileError => {
+        console.warn('[ProfileForm] overlay refresh after decision failed', reconcileError);
+      });
+    };
+    window.addEventListener(ADMIN_OVERLAY_DECISION_EVENT, handleDecision);
+    return () => window.removeEventListener(ADMIN_OVERLAY_DECISION_EVENT, handleDecision);
+  }, [dismissOverlayEntry, isAdmin, reconcileOverlayEntriesFromBackend, restoreOverlayEntry, setState, state?.userId]);
+
+  // Після перезавантаження картка приходить з кеша чи бази без рішення, яке
+  // ще не дійшло: прийняте значення ставимо в поле так само, як після «ОК»
+  // (по разу на рішення), поки досилання не принесе записане.
+  useEffect(() => {
+    if (!isAdmin || !state?.userId || Object.keys(state).length <= 1) return;
+    const cardUserId = String(state.userId);
+    // Інша картка — інший знімок: повернення до цієї знову бере її з кеша без
+    // недосланого рішення, тож показане треба накласти заново.
+    if (appliedPendingCardRef.current !== cardUserId) {
+      appliedPendingCardRef.current = cardUserId;
+      appliedPendingDecisionsRef.current = new Set();
+    }
+    const toApply = pendingOverlayDecisions.filter(item => (
+      item.decision.action === 'accept'
+      && !appliedPendingDecisionsRef.current.has(`${item.key}@${item.at}`)
+    ));
+    if (!toApply.length) return;
+    toApply.forEach(item => appliedPendingDecisionsRef.current.add(`${item.key}@${item.at}`));
+    setState(previous => {
+      if (String(previous?.userId || '') !== cardUserId) return previous;
+      return toApply.reduce((next, { decision }) => {
+        const current = next?.[decision.fieldName] ?? null;
+        const shown = previewOverlayDecisionValue(decision, current) ?? null;
+        if (areProposalValuesEqual(shown, current)) return next;
+        const updated = { ...next };
+        if (shown === null) delete updated[decision.fieldName];
+        else updated[decision.fieldName] = shown;
+        return updated;
+      }, previous);
+    }, { source: 'overlayReview', reason: 'pending-overlay-decision-restored' });
+  }, [isAdmin, pendingOverlayDecisions, setState, state]);
+
   const handleOverlayDismiss = async (fieldName, entry) => {
     flushFocusedFieldEdit();
+    if (!entry?.superseded) {
+      queueOverlayDecision(fieldName, entry, 'discard');
+      return;
+    }
     // Рядок ховається до мережевого round trip. Сам запис іде в послідовну
     // чергу, а при відмові рядок повертається без перезавантаження сторінки.
     dismissOverlayEntry(fieldName, entry);
@@ -1460,63 +1671,49 @@ export const ProfileForm = ({
   // В анкету їде виправлене, а з шару й індексу знімається надіслане: у шарі
   // редактора лежить саме його значення, і ключ `searchId` заведено на нього ж.
   const handleOverlayApply = async (fieldName, entry) => {
-    // Збереження, запущене втратою фокуса, має завершитись до прийняття:
-    // інакше його знімок (зі старим значенням поля) ліг би поверх прийнятого.
     flushFocusedFieldEdit();
-    await lastSubmissionRef.current;
     // Accepting a deletion removes the canonical value; accepting an addition
     // adopts it. Deletion suggestions therefore invert the usual row action.
     // Приймається при цьому виправлене в рядку значення, а не сире надіслане:
     // рядок пропозиції — звичайний інпут, і зайвий пробіл чи плюс адмін
     // прибирає просто в ньому.
     const acceptedValue = getOverlayEntryDraftValue(fieldName, entry);
-    if (entry?.superseded) {
-      const currentValue = state?.[fieldName];
-      let nextState;
-      let delCondition;
-      if (entry.isDeleted) {
-        nextState = { ...(state || {}) };
-        if (Array.isArray(currentValue)) {
-          nextState[fieldName] = currentValue.filter(value => value !== entry.value);
-          if (!nextState[fieldName].length) delete nextState[fieldName];
-        } else {
-          delete nextState[fieldName];
-        }
-        delCondition = { [fieldName]: currentValue };
-      } else {
-        nextState = mergeOverlayValueIntoState(state || {}, fieldName, acceptedValue);
-      }
-
-      try {
-        // Попередня версія існує лише в журналі. Спершу надійно записуємо
-        // канонічну анкету, і тільки після успішного запису прибираємо єдину
-        // backend-копію пропозиції.
-        await submitWithNormalization(nextState, 'overwrite', delCondition, { propagateSubmitError: true });
-      } catch {
-        toast.error('Не вдалося зберегти зміни профілю');
-        return;
-      }
-
-      setState(nextState, { source: 'overlayReview', reason: 'accepted-superseded-overlay' });
-      const settledSuperseded = await enqueueOverlaySettlement(fieldName, entry, 'accept', acceptedValue);
-      if (!settledSuperseded) return;
-      dismissOverlayEntry(fieldName, entry);
+    if (!entry?.superseded) {
+      queueOverlayDecision(fieldName, entry, 'accept', acceptedValue);
       return;
     }
-    const displayedId = state?.userId;
-    const displayedValue = state?.[fieldName];
-    const settled = await enqueueOverlaySettlement(fieldName, entry, 'accept', acceptedValue);
-    if (!settled) return;
-    setState(previous => {
-      if (previous?.userId !== displayedId || !areProposalValuesEqual(previous?.[fieldName], displayedValue)) {
-        return previous;
+    // Збереження, запущене втратою фокуса, має завершитись до прийняття:
+    // інакше його знімок (зі старим значенням поля) ліг би поверх прийнятого.
+    await lastSubmissionRef.current;
+    const currentValue = state?.[fieldName];
+    let nextState;
+    let delCondition;
+    if (entry.isDeleted) {
+      nextState = { ...(state || {}) };
+      if (Array.isArray(currentValue)) {
+        nextState[fieldName] = currentValue.filter(value => value !== entry.value);
+        if (!nextState[fieldName].length) delete nextState[fieldName];
+      } else {
+        delete nextState[fieldName];
       }
-      const next = { ...previous };
-      if (settled.value === null) delete next[fieldName];
-      else next[fieldName] = settled.value;
-      if (settled.draft) next.__profileMutationRevision = settled.draft.revision;
-      return next;
-    }, { source: 'overlayReview', reason: 'accepted-overlay' });
+      delCondition = { [fieldName]: currentValue };
+    } else {
+      nextState = mergeOverlayValueIntoState(state || {}, fieldName, acceptedValue);
+    }
+
+    try {
+      // Попередня версія існує лише в журналі. Спершу надійно записуємо
+      // канонічну анкету, і тільки після успішного запису прибираємо єдину
+      // backend-копію пропозиції.
+      await submitWithNormalization(nextState, 'overwrite', delCondition, { propagateSubmitError: true });
+    } catch {
+      toast.error('Не вдалося зберегти зміни профілю');
+      return;
+    }
+
+    setState(nextState, { source: 'overlayReview', reason: 'accepted-superseded-overlay' });
+    const settledSuperseded = await enqueueOverlaySettlement(fieldName, entry, 'accept', acceptedValue);
+    if (!settledSuperseded) return;
     dismissOverlayEntry(fieldName, entry);
   };
 

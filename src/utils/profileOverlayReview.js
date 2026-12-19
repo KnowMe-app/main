@@ -64,6 +64,19 @@ const applyField = (fieldName, value, change) => {
   return applyOverlayToCard({ [fieldName]: value }, { [fieldName]: resolved })[fieldName] ?? null;
 };
 
+/**
+ * Яким стане поле після «ОК» — та сама логіка, що й у записі
+ * (`approveOverlayValue`), але без бази: форма ставить це значення на екран
+ * одразу, ще до довгого ланцюжка запитів. Нормалізацію дат і проєкцію стрічки
+ * робить уже запис; його відповідь заміняє попередній показ.
+ */
+export const previewOverlayApproval = ({
+  record, fieldName, value, acceptedValue = value, replacement, current,
+}) => {
+  const { change } = selectApproval(record, fieldName, value, acceptedValue, replacement);
+  return applyField(fieldName, current ?? null, change);
+};
+
 const canAppendToCurrent = (change, original, observed) => {
   if (!change.added?.length || change.removed?.length) return false;
   const current = normalizeArray(observed);
