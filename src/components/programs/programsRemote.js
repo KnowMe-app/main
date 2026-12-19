@@ -18,6 +18,7 @@ import { listProfileRoles } from '../../utils/matchingPeerVisibility';
 import { PROFILE_NODES } from '../../utils/profileNodeSchema';
 import { setProgramsTransport } from '../../utils/programsStore';
 import { planAgencyProgramsPublication } from '../../utils/programsPublication';
+import { mergeProgramsForTransfer } from '../../utils/programsTransfer';
 
 /*
  * Мережевий бік сховища програм (`utils/programsStore`).
@@ -71,6 +72,31 @@ export const writeProgramsToDb = async (uid, items, at, options = {}) => {
 };
 
 setProgramsTransport({ read: readProgramsFromDb, write: writeProgramsToDb });
+
+/**
+ * Переносить програми однієї картки на іншу (таблиця порівняння ⇆).
+ *
+ * Обидва набори читаються з бази саме зараз, а не з таблиці: між відкриттям
+ * порівняння й дотиком програми могли змінити. Програми отримувача
+ * лишаються, з джерела дописуються ті, яких у нього немає
+ * (`mergeProgramsForTransfer`). Джерело не чіпаємо: дубль далі видаляють
+ * окремо, а до того програми на ньому — ще чиїсь дані.
+ */
+export const transferProgramsBetweenCards = async ({
+  sourceUserId,
+  targetUserId,
+  advertise = true,
+  sourceFallbackItems = null,
+}) => {
+  const [source, target] = await Promise.all([readProgramsFromDb(sourceUserId), readProgramsFromDb(targetUserId)]);
+  // Старі програми, що досі лежать в анкеті джерела (`profileDetails/{uid}/programs`).
+  const sourceItems = source?.items && Object.keys(source.items).length ? source.items : sourceFallbackItems;
+  const { items, added } = mergeProgramsForTransfer(sourceItems, target?.items);
+  if (!added.length) return { added, items: target?.items || {}, at: Number(target?.updatedAt) || 0 };
+  const at = Date.now();
+  await writeProgramsToDb(targetUserId, items, at, { advertise });
+  return { added, items, at };
+};
 
 /**
  * Чи картка справді в стрічці з роллю агенції — перевірка після збереження

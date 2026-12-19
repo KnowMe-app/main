@@ -35,6 +35,14 @@ import {
   mergeComparisonText,
   mergeComparisonValues,
 } from '../../utils/comparisonValues';
+import { isProgramsOwnerRoleHidden, resolveProgramsOwnerRole } from '../../utils/donorPrograms';
+import { parseHiddenRoles } from '../../utils/matchingCardIndex';
+import {
+  describeComparisonProgram,
+  listComparisonPrograms,
+  programSignature,
+} from '../../utils/programsTransfer';
+import { readProgramsFromDb, transferProgramsBetweenCards } from '../programs/programsRemote';
 
 let latestCompareRequest = 0;
 const pendingCardSaves = new Map();
@@ -89,8 +97,10 @@ const formatValue = (key, value) => new Set(comparisonValuesForKey(key, value));
 // Технічні ключі стану й кешу — не дані людини: показувати їх як «різницю»
 // означало б шум (`cachedAt`, `cacheVersion` приходять з кеша пристрою).
 // Фото мають власний рядок (`PHOTOS_KEY`).
+// Програми (`multiData/programs`) теж мають власний рядок; `programs` в
+// анкеті — лише старі записи до переїзду, а `programsAt` — версія кеша.
 const HIDDEN_KEYS = new Set([
-  'photos', 'duplicate', 'lastAction', 'lastLogin', 'cachedAt', 'cacheVersion', 'cycleStatus',
+  'photos', 'programs', 'programsAt', 'duplicate', 'lastAction', 'lastLogin', 'cachedAt', 'cacheVersion', 'cycleStatus',
 ]);
 
 // Решту полів таблиця показує **всі**: доти третина анкети (освіта, професія,
@@ -258,6 +268,49 @@ export const btnCompare = (
     await refreshComparison();
   };
 
+  // Програми лежать окремим вузлом (`multiData/programs/{uid}`), а не в
+  // анкеті, тож переносяться власним рядком: дотик дописує програми картки
+  // до іншої, не стираючи програм отримувача (`transferProgramsBetweenCards`).
+  const movePrograms = async (sourceUser, targetUserId) => {
+    const target = (usersRef?.current || users)[targetUserId];
+    if (!target || isJsonStateCard(target)) return;
+    if (isDraftProfileRecord(target)) {
+      toast.error(`${targetUserId} — чернетка: програми переносяться з неї в готову анкету, а не навпаки`);
+      return;
+    }
+    const roles = rolesOf(target.userRole ?? target.role);
+    const advertise = !isProgramsOwnerRoleHidden(roles, parseHiddenRoles(target.hiddenRoles));
+    try {
+      const { added, at } = await queueCardSave(targetUserId, () => transferProgramsBetweenCards({
+        sourceUserId: sourceUser.userId,
+        targetUserId,
+        advertise,
+        sourceFallbackItems: sourceUser.programs,
+      }));
+      if (!added.length) {
+        toast.success(`Програми: у ${targetUserId} вже є всі`, { duration: 2500 });
+      } else {
+        const programsAt = advertise ? at : undefined;
+        updateCachedUser({ userId: targetUserId, programsAt });
+        const updateTarget = previous => ({
+          ...previous,
+          [targetUserId]: { ...previous[targetUserId], programsAt },
+        });
+        if (usersRef) usersRef.current = updateTarget(usersRef.current);
+        setUsers(updateTarget);
+        // Без ролі власника програм (агенція, клініка, батьки) картка програм
+        // не показує — кажемо одразу, щоб адмін переніс і роль.
+        const hint = resolveProgramsOwnerRole(roles)
+          ? ''
+          : '; на картці їх не видно, доки немає ролі агенції, клініки чи батьків';
+        toast.success(`Програми: перенесено ${added.length} в ${targetUserId}${hint}`, { duration: hint ? 6000 : 3500 });
+      }
+    } catch (error) {
+      toast.error(`Не вдалося перенести програми: ${error?.message || error}`);
+    }
+    await refreshComparison();
+  };
+
   const refreshComparison = async (reloadProfiles = false) => {
     const generation = ++refreshGeneration;
     if (reloadProfiles) {
@@ -302,7 +355,23 @@ export const btnCompare = (
         return { failed: true };
       }
     };
-    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes] = await Promise.all([
+    // Старі програми, записані ще в анкету, теж показуємо: картку з ними
+    // не відкривали після переїзду програм в окремий вузол.
+    const loadPrograms = async user => {
+      const id = remoteId(user);
+      if (!id) return [];
+      const stored = await readProgramsFromDb(id);
+      return listComparisonPrograms(stored?.items && Object.keys(stored.items).length ? stored.items : user.programs);
+    };
+    const loadProgramPair = async () => {
+      try {
+        return await Promise.all([loadPrograms(currentUserRaw), loadPrograms(nextUserRaw)]);
+      } catch (error) {
+        console.warn('[btnCompare] програми не прочитано', error);
+        return { failed: true };
+      }
+    };
+    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes, programPair] = await Promise.all([
       ownerId && remoteId(currentUserRaw) ? fetchUserComment(ownerId, currentUserRaw.userId) : null,
       ownerId && remoteId(nextUserRaw) ? fetchUserComment(ownerId, nextUserRaw.userId) : null,
       fetchPublicProfileComments([remoteId(currentUserRaw), remoteId(nextUserRaw)].filter(Boolean)),
@@ -310,6 +379,7 @@ export const btnCompare = (
       remoteId(nextUserRaw) ? getAllUserPhotos(nextUserRaw.userId) : [],
       loadOwnerMarks(),
       loadInspectorNotes(),
+      loadProgramPair(),
     ]);
     if (requestId !== latestCompareRequest || generation !== refreshGeneration) return;
 
@@ -466,6 +536,35 @@ export const btnCompare = (
         </tr>
       );
     })();
+    const programsRow = (() => {
+      if (programPair.failed) return <tr key="programs-failed"><td colSpan={3}>Програми не прочитано</td></tr>;
+      const [currentPrograms, nextPrograms] = programPair;
+      const currentSignatures = new Set(currentPrograms.map(programSignature));
+      const nextSignatures = new Set(nextPrograms.map(programSignature));
+      const uniqueCurrent = currentPrograms.filter(program => !nextSignatures.has(programSignature(program)));
+      const uniqueNext = nextPrograms.filter(program => !currentSignatures.has(programSignature(program)));
+      if (!uniqueCurrent.length && !uniqueNext.length) return null;
+      const programsCell = (unique, source, target) => {
+        const canMove = canMoveOwnerMarks && unique.length > 0 && !isJsonStateCard(target);
+        return (
+          <td
+            style={{ width: '40%', whiteSpace: 'pre-line', wordBreak: 'break-word', cursor: canMove ? 'pointer' : 'default' }}
+            title={canMove ? `Перенести ${unique.length} програм(и) в ${target.userId}` : undefined}
+            onClick={canMove ? () => movePrograms(source, target.userId) : undefined}
+          >
+            {unique.map(describeComparisonProgram).join('\n')}
+            {canMove ? <div style={{ fontWeight: 700 }}>→ перенести {unique.length}</div> : null}
+          </td>
+        );
+      };
+      return (
+        <tr key="programs">
+          <td style={{ width: '20%', wordBreak: 'break-word' }}>Програми</td>
+          {programsCell(uniqueCurrent, currentUser, nextUser)}
+          {programsCell(uniqueNext, nextUser, currentUser)}
+        </tr>
+      );
+    })();
     const ownerMarksFailedRow = ownerMarks.failed ? (
       <tr key="owner-marks-failed"><td colSpan={3}>Позначки власників не прочитано</td></tr>
     ) : null;
@@ -478,7 +577,7 @@ export const btnCompare = (
               {onOpenCard && !isJsonStateCard(user) ? <button type="button" onClick={() => onOpenCard(user.userId, () => refreshComparison(true))}>{user.userId}</button> : user.userId}
             </th>
           ))}</tr></thead>
-          <tbody>{inspectorNoteRow}{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{rows}</tbody>
+          <tbody>{inspectorNoteRow}{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{programsRow}{rows}</tbody>
         </table>
       </div>,
     );
