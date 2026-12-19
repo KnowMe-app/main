@@ -7,11 +7,15 @@
  * перебивали б одне одного конфліктом ревізії. Живе «ОК» з форми й досилання
  * після перезавантаження стають у ту саму чергу.
  *
- * Досилання (`fresh`) перечитує шар редактора: знімок, з яким адмін натискав
- * «ОК», міг уже змінитись — зокрема через перерване захоплення пропозиції
- * (`reviewClaim`) тим самим рішенням до перезавантаження. Якщо значення в шарі
- * вже немає, рішення вважається виконаним (`gone`): його прийняла чи зняла
- * попередня спроба або інший адмін.
+ * Кожне рішення перед записом перечитує шар редактора. Знімок, з яким адмін
+ * натискав «ОК», застаріває вже після першого рішення про той самий шар: кожне
+ * рішення переписує запис (ревізія, залишок поля, вихідні значення), і друге
+ * й третє швидке «×» з тим знімком падали конфліктом «дані вже змінено». Так
+ * само знімок міг змінитись через перерване захоплення пропозиції
+ * (`reviewClaim`) до перезавантаження. Тож записуємо проти свіжого шару, але
+ * лише ту саму зміну, про яку адмін вирішував. Якщо значення в шарі вже немає,
+ * рішення вважається виконаним (`gone`): його прийняла чи зняла попередня
+ * спроба або інший адмін.
  *
  * Результат кожного рішення форма дізнається з події
  * `ADMIN_OVERLAY_DECISION_EVENT`: відкрита картка ставить записане значення
@@ -105,19 +109,15 @@ const readCanonicalField = async decision => {
   }
 };
 
-const settleInBackend = async (decision, { fresh }) => {
-  let expectedCurrent = decision.expectedCurrent;
-  if (fresh) {
-    const record = await readOverlayRecord({ editorUserId: decision.editorUserId, cardUserId: decision.cardUserId });
-    const settledChange = selectedChange(record, decision);
-    if (!settledChange) return { status: 'gone', ...(await readCanonicalField(decision)) };
-    // Шар міг змінитись, поки рішення чекало: те саме значення може тепер
-    // означати іншу дію (додавання стало видаленням). Досилаємо лише ту зміну,
-    // про яку адмін вирішував.
-    if (!areProposalValuesEqual(settledChange, selectedChange(decision.expectedCurrent, decision))) throw conflict();
-    expectedCurrent = record;
-  }
-  if (!expectedCurrent) throw conflict();
+const settleInBackend = async decision => {
+  const record = await readOverlayRecord({ editorUserId: decision.editorUserId, cardUserId: decision.cardUserId });
+  const settledChange = selectedChange(record, decision);
+  if (!settledChange) return { status: 'gone', ...(await readCanonicalField(decision)) };
+  // Шар міг змінитись і по суті: те саме значення може тепер означати іншу дію
+  // (додавання стало видаленням). Записуємо лише ту зміну, про яку адмін
+  // вирішував; без знімка (стара пропозиція) рішення — конфлікт.
+  if (!areProposalValuesEqual(settledChange, selectedChange(decision.expectedCurrent, decision))) throw conflict();
+  const expectedCurrent = record;
   const result = await profileProposalService.reviewDraft({
     operation: 'update',
     editorUserId: decision.editorUserId,
@@ -140,7 +140,7 @@ const settleInBackend = async (decision, { fresh }) => {
  * `{ status: 'settled' | 'gone' | 'failed' | 'pending', result?, error? }`.
  * Знімає рішення з пристрою на всьому, крім `pending`.
  */
-export const runOverlayDecision = (uid, item, { fresh = false, after } = {}) => {
+export const runOverlayDecision = (uid, item, { after } = {}) => {
   const flightKey = `${item.key}@${item.at}`;
   if (inFlight.has(flightKey)) return inFlight.get(flightKey);
 
@@ -150,7 +150,7 @@ export const runOverlayDecision = (uid, item, { fresh = false, after } = {}) => 
       // Живе «ОК» спершу чекає на збереження поля, запущене втратою фокуса
       // (`after`), — і вже числиться «в роботі», тож досилання його не підхопить.
       if (after) await Promise.resolve(after).catch(() => {});
-      const outcome = await settleInBackend(decision, { fresh });
+      const outcome = await settleInBackend(decision);
       // Спершу подія, потім знімання з пристрою: форма ховає рядок пропозиції
       // ще до того, як фільтр «рішення чекає» перестане його ховати.
       dispatch({ ...outcome, decision });
@@ -178,5 +178,5 @@ export const runOverlayDecision = (uid, item, { fresh = false, after } = {}) => 
 export const replayPendingOverlayDecisions = uid => {
   if (!uid) return Promise.resolve([]);
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve([]);
-  return Promise.all(listOverlayDecisions(uid).map(item => runOverlayDecision(uid, item, { fresh: true })));
+  return Promise.all(listOverlayDecisions(uid).map(item => runOverlayDecision(uid, item)));
 };

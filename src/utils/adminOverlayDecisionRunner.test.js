@@ -102,7 +102,7 @@ it('те саме рішення не запускається двічі пар
   global.__reviewDraft = () => { count += 1; return new Promise(done => { resolve = done; }); };
   const item = store();
   const first = runOverlayDecision('admin', item);
-  const second = runOverlayDecision('admin', item, { fresh: true });
+  const second = runOverlayDecision('admin', item);
   expect(second).toBe(first);
   await new Promise(done => setTimeout(done, 0));
   resolve({ value: 'Lilit' });
