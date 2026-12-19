@@ -280,6 +280,28 @@ myComment: |
   🔏Бажаний гонорар: 20000–22000€, щомісячні 350€.
 ```
 
+### Channel questionnaires (anketas, 19.12)
+
+A channel of questionnaires («Місто / Вік / Кількість пологів / Природні чи
+КР / Досвід / Хронічні / Деталі / Гонорар / Побажання») is not a dialog, but
+the Schema and Extraction rules apply to every anketa in full. A regex
+parser alone misses most of it (the 18.12 batch lost `ownKids`, `csection`
+and `lastDelivery` in almost every anketa, owner's spot check): read each
+anketa and fill
+- `ownKids` (own + surrogacy deliveries, twins = 1), `csection` (count, or
+  `"-"` when all births were natural), `lastDelivery` (newest birth; year
+  only → `01.01.YYYY`; «минуло 2 роки» → from the post date); `experience`
+  only for egg donations;
+- every contact of the anketa (`phone`, `@username` → `telegram`) plus the
+  post link;
+- values that differ from the card are proposed as fields, not left as a
+  «на картці … — перевірити» note line;
+- the note keeps the anketa by sections (Пологи, Досвід, Здоровʼя, Програма
+  й переїзд, Бажаний гонорар, Побажання, Інше) — the template questions in
+  parentheses are dropped, the answers inside them are kept.
+Before writing, check each anketa for lost words (every word of the body is
+either a field or in the note).
+
 ## Phase 2 — write to KnowMe
 
 ### Runner (`npm run intake:proposals`)
