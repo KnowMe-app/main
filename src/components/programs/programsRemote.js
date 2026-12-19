@@ -87,12 +87,17 @@ export const transferProgramsBetweenCards = async ({
   targetUserId,
   advertise = true,
   sourceFallbackItems = null,
+  targetFallbackItems = null,
 }) => {
   const [source, target] = await Promise.all([readProgramsFromDb(sourceUserId), readProgramsFromDb(targetUserId)]);
   // Старі програми, що досі лежать в анкеті джерела (`profileDetails/{uid}/programs`).
-  const sourceItems = source?.items && Object.keys(source.items).length ? source.items : sourceFallbackItems;
-  const { items, added } = mergeProgramsForTransfer(sourceItems, target?.items);
-  if (!added.length) return { added, items: target?.items || {}, at: Number(target?.updatedAt) || 0 };
+  const storedOr = (stored, fallback) => (stored?.items && Object.keys(stored.items).length ? stored.items : fallback);
+  const sourceItems = storedOr(source, sourceFallbackItems);
+  // Те саме для отримувача: його старі програми мусять увійти в новий вузол,
+  // інакше вузол лише з перенесеними перебив би їх і в таблиці, і в анкеті.
+  const targetItems = storedOr(target, targetFallbackItems);
+  const { items, added } = mergeProgramsForTransfer(sourceItems, targetItems);
+  if (!added.length) return { added, items: targetItems || {}, at: Number(target?.updatedAt) || 0 };
   const at = Date.now();
   await writeProgramsToDb(targetUserId, items, at, { advertise });
   return { added, items, at };

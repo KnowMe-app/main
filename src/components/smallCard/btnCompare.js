@@ -286,6 +286,7 @@ export const btnCompare = (
         targetUserId,
         advertise,
         sourceFallbackItems: sourceUser.programs,
+        targetFallbackItems: target.programs,
       }));
       if (!added.length) {
         toast.success(`Програми: у ${targetUserId} вже є всі`, { duration: 2500 });

@@ -48,7 +48,7 @@ it('показує програми рядком і переносить їх н
   fireEvent.click(screen.getByTitle('Перенести 1 програм(и) в B'));
 
   await waitFor(() => expect(transferProgramsBetweenCards).toHaveBeenCalledWith({
-    sourceUserId: 'A', targetUserId: 'B', advertise: true, sourceFallbackItems: undefined,
+    sourceUserId: 'A', targetUserId: 'B', advertise: true, sourceFallbackItems: undefined, targetFallbackItems: undefined,
   }));
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Програми: перенесено 1 в B', expect.anything()));
   expect(usersRef.current.B.programsAt).toBe(123);
