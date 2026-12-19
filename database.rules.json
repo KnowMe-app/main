@@ -617,6 +617,9 @@
                   "guaranteed": {
                     ".validate": "$paymentKey != 'final' && $paymentKey != 'total' && newData.isBoolean()"
                   },
+                  "upTo": {
+                    ".validate": "$paymentKey == 'final' && newData.val() == true"
+                  },
                   "$other": {
                     ".validate": false
                   }

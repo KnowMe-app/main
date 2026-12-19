@@ -135,6 +135,17 @@ describe('модель програми', () => {
     expect(breakdown.max.amount).toBe(32300);
   });
 
+  it('основна «до …» — верхня межа: позначка лише в основної й лише true', () => {
+    const program = normalizeProgram({ type: 'ed', payments: { final: { amount: 70000, currency: 'UAH', upTo: true }, repeat: { amount: 5000, currency: 'UAH', upTo: true } } }, 'e1');
+    expect(program.payments.final).toEqual({ amount: 70000, currency: 'UAH', upTo: true });
+    expect(program.payments.repeat.upTo).toBeUndefined();
+    expect(normalizeProgram({ type: 'ed', payments: { final: { amount: 70000, currency: 'UAH', upTo: 'так' } } }, 'e2').payments.final.upTo).toBeUndefined();
+    const breakdown = programBreakdown(program);
+    expect(breakdown.upTo).toBe(true);
+    expect(breakdown.guaranteed).toMatchObject({ amount: 70000, upTo: true });
+    expect(programBreakdown(normalizeProgram(screenshotProgram, 'p2')).upTo).toBe(false);
+  });
+
   it('кількість місяців задає агенція, і вона переживає нормалізацію', () => {
     const program = normalizeProgram({
       ...screenshotProgram,

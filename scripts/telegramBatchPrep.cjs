@@ -145,7 +145,10 @@ const isGameChatter = text => String(text).length < 100 && !/\d/.test(text) && !
 
 /** Контакт-картка з експорту (`contact_information`) → текст, щоб телефон не загубився. */
 const contactText = message => {
-  const info = message?.contact_information;
+  // Картка-контакт: у різних версіях експорту поля або в `contact_information`,
+  // або прямо в повідомленні (`media_type: 'contact'`, first_name/phone_number).
+  const info = message?.contact_information
+    || (message?.media_type === 'contact' ? message : null);
   if (!info) return '';
   const name = [info.first_name, info.last_name].filter(Boolean).join(' ').trim();
   const phone = String(info.phone_number || '').trim();
@@ -196,8 +199,11 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
     const id = userNumber(message.from_id);
     if (!id) {
       // Пости від імені групи/каналу: відправника немає, але контакт з оголошення не губимо.
-      const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' ');
-      if (text && hasContact(text) && !isBotMessage(message, bots)) {
+      // Фото без відправника (пост адміна) часто несе контакти лише на картинці:
+      // такий рядок теж лишаємо, з шляхом до фото — його читають і застосовують правило контактів.
+      const photo = message.photo ? `[фото ${message.photo}]` : '';
+      const text = [photo, textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' ');
+      if (text && (photo || hasContact(text)) && !isBotMessage(message, bots)) {
         groupLines.push({ msg: message.id, date, id: '', reply: message.reply_to_message_id || null, text: withForward(message, text) });
       }
       return;
@@ -236,7 +242,7 @@ const groupBySender = ({ senders, lines, groupLines = [] }) => [...Object.values
   const body = own.map(formatLine);
   return [head, ...(body.length ? body : ['(немає змістовних повідомлень)'])].join('\n');
 }), ...(groupLines.length
-  ? [['## група (без відправника) | лише повідомлення з контактами', ...groupLines.map(formatLine)].join('\n')]
+  ? [['## група (без відправника) | повідомлення з контактами й фото (контакти можуть бути на фото)', ...groupLines.map(formatLine)].join('\n')]
   : [])].join('\n\n');
 
 /** Заголовок chat.txt: основа лінка один раз, а не в кожному рядку. */
