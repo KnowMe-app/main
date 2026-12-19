@@ -943,6 +943,7 @@ export const ProfileForm = ({
   // Рішення, чиє значення форма вже показала (`{key}@{at}`): після «ОК» чи
   // одного відновлення на картці його не накладаємо вдруге поверх правки адміна.
   const appliedPendingDecisionsRef = useRef(new Set());
+  const appliedPendingCardRef = useRef('');
   const pendingOverlayDecisionKeys = useMemo(
     () => new Set(pendingOverlayDecisions.map(item => item.key)),
     [pendingOverlayDecisions]
@@ -1509,8 +1510,7 @@ export const ProfileForm = ({
 
     // Збереження, запущене втратою фокуса, має завершитись до рішення:
     // інакше його знімок (зі старим значенням поля) ліг би поверх прийнятого.
-    lastSubmissionRef.current
-      .then(() => runOverlayDecision(uid, item))
+    runOverlayDecision(uid, item, { after: lastSubmissionRef.current })
       .then(outcome => {
         if (outcome?.status === 'pending') {
           toast('Немає звʼязку — рішення збережено на пристрої, надішлемо, щойно звʼязок повернеться', {
@@ -1541,6 +1541,19 @@ export const ProfileForm = ({
         previous?.[fieldName] ?? null,
         decision.optimisticValue ?? null,
       );
+      if (status === 'gone' && decision.action === 'accept' && Object.prototype.hasOwnProperty.call(event.detail, 'canonicalValue')) {
+        const { canonicalValue } = event.detail;
+        setState(previous => {
+          if (String(previous?.userId || '') !== cardUserId || !isOptimisticValue(previous)
+            || areProposalValuesEqual(previous?.[fieldName] ?? null, canonicalValue ?? null)) {
+            return previous;
+          }
+          const next = { ...previous };
+          if (canonicalValue === null || canonicalValue === undefined) delete next[fieldName];
+          else next[fieldName] = canonicalValue;
+          return next;
+        }, { source: 'overlayReview', reason: 'overlay-decision-gone-canonical' });
+      }
       if (status === 'settled' || status === 'gone') {
         dismissOverlayEntry(fieldName, entry);
         if (status === 'settled' && decision.action === 'accept' && result) {
@@ -1593,6 +1606,12 @@ export const ProfileForm = ({
   useEffect(() => {
     if (!isAdmin || !state?.userId || Object.keys(state).length <= 1) return;
     const cardUserId = String(state.userId);
+    // Інша картка — інший знімок: повернення до цієї знову бере її з кеша без
+    // недосланого рішення, тож показане треба накласти заново.
+    if (appliedPendingCardRef.current !== cardUserId) {
+      appliedPendingCardRef.current = cardUserId;
+      appliedPendingDecisionsRef.current = new Set();
+    }
     const toApply = pendingOverlayDecisions.filter(item => (
       item.decision.action === 'accept'
       && !appliedPendingDecisionsRef.current.has(`${item.key}@${item.at}`)

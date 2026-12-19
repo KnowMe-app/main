@@ -1,4 +1,5 @@
 jest.mock('./multiAccountEdits', () => ({
+  getCanonicalCard: async () => global.__canonical ?? null,
   readOverlayRecord: (...args) => global.__readOverlayRecord(...args),
   splitOverlayReviewChange: (record, fieldName, value) => ({
     settledChange: record?.fields?.[fieldName]?.to === value ? record.fields[fieldName] : null,
@@ -34,6 +35,7 @@ beforeEach(() => {
   window.addEventListener(ADMIN_OVERLAY_DECISION_EVENT, onEvent);
   global.__readOverlayRecord = async () => RECORD;
   global.__reviewDraft = async () => ({ value: 'Lilit' });
+  global.__canonical = null;
 });
 afterEach(() => window.removeEventListener(ADMIN_OVERLAY_DECISION_EVENT, onEvent));
 
@@ -90,6 +92,7 @@ it('досилання рішення, яке вже виконано, нічо�
   await replayPendingOverlayDecisions('admin');
   expect(calls).toEqual([]);
   expect(events.map(event => event.status)).toEqual(['gone']);
+  expect(events[0]).not.toHaveProperty('canonicalValue');
   expect(listOverlayDecisions('admin')).toEqual([]);
 });
 
@@ -105,4 +108,48 @@ it('те саме рішення не запускається двічі пар
   resolve({ value: 'Lilit' });
   await first;
   expect(count).toBe(1);
+});
+
+it('виконане раніше рішення приносить поле з анкети', async () => {
+  global.__readOverlayRecord = async () => null;
+  global.__canonical = { userId: 'C1', name: 'Марія' };
+  store();
+  await replayPendingOverlayDecisions('admin');
+  expect(events[0]).toMatchObject({ status: 'gone', canonicalValue: 'Марія' });
+});
+
+it('досилання не застосовує рішення до зміненої пропозиції', async () => {
+  // Те саме значення в шарі тепер означає іншу дію.
+  global.__readOverlayRecord = async () => ({ fields: { name: { from: 'X', to: 'Lilit' } } });
+  const calls = [];
+  global.__reviewDraft = async args => { calls.push(args); return { value: 'Lilit' }; };
+  store();
+  await replayPendingOverlayDecisions('admin');
+  expect(calls).toEqual([]);
+  expect(events.map(event => event.status)).toEqual(['failed']);
+  expect(listOverlayDecisions('admin')).toEqual([]);
+});
+
+it('обрив звʼязку всередині PARTIAL_WRITE лишає рішення на пристрої', async () => {
+  const { isTransientOverlayDecisionError } = require('./adminOverlayDecisionRunner');
+  const network = Object.assign(new Error('Client is offline'), { code: 'unavailable' });
+  const partial = Object.assign(new Error('PARTIAL_WRITE'), { code: 'PARTIAL_WRITE', cause: network });
+  const wrapped = Object.assign(new Error('PARTIAL_WRITE'), { code: 'PARTIAL_WRITE', cause: partial });
+  expect(isTransientOverlayDecisionError(wrapped)).toBe(true);
+  expect(isTransientOverlayDecisionError(Object.assign(new Error('x'), { code: 'PARTIAL_WRITE' }))).toBe(false);
+});
+
+it('живе рішення чекає на `after` і вже числиться в роботі', async () => {
+  let release;
+  const after = new Promise(resolve => { release = resolve; });
+  const calls = [];
+  global.__reviewDraft = async args => { calls.push(args); return { value: 'Lilit' }; };
+  const item = store();
+  const live = runOverlayDecision('admin', item, { after });
+  const replay = replayPendingOverlayDecisions('admin');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(calls).toEqual([]);
+  release();
+  await Promise.all([live, replay]);
+  expect(calls).toHaveLength(1);
 });

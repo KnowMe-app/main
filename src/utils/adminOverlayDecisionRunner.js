@@ -17,7 +17,8 @@
  * `ADMIN_OVERLAY_DECISION_EVENT`: відкрита картка ставить записане значення
  * (і ревізію чернетки), а при відмові повертає поле й рядок пропозиції.
  */
-import { readOverlayRecord, splitOverlayReviewChange } from './multiAccountEdits';
+import { getCanonicalCard, readOverlayRecord, splitOverlayReviewChange } from './multiAccountEdits';
+import { areProposalValuesEqual } from './profileProposals';
 import { previewOverlayApproval } from './profileOverlayReview';
 import { profileProposalService } from './profileProposalRepository';
 import { isRetryableOutboxError } from './writeOutbox';
@@ -46,10 +47,14 @@ const errorText = error => `${error?.code || ''} ${error?.message || ''}`.toLowe
  */
 export const isTransientOverlayDecisionError = error => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-  if (error?.code === 'NETWORK_ERROR') return true;
-  if (isRetryableOutboxError(error) || (error?.cause && isRetryableOutboxError(error.cause))) return true;
-  const text = `${errorText(error)} ${errorText(error?.cause)}`;
-  return text.includes('failed to fetch') || text.includes('timeout') || text.includes('timed out');
+  // Обрив звʼязку буває загорнутий кілька разів: запис поля → `PARTIAL_WRITE`
+  // → `ProfileProposalError`. Переглядаємо всю ланку причин.
+  for (let current = error, depth = 0; current && depth < 6; current = current.cause, depth += 1) {
+    if (current.code === 'NETWORK_ERROR' || isRetryableOutboxError(current)) return true;
+    const text = errorText(current);
+    if (text.includes('failed to fetch') || text.includes('timeout') || text.includes('timed out')) return true;
+  }
+  return false;
 };
 
 /**
@@ -83,14 +88,33 @@ const dispatch = detail => {
 
 const conflict = () => Object.assign(new Error('REVISION_CONFLICT'), { code: 'REVISION_CONFLICT' });
 
+const selectedChange = (record, decision) => (record
+  ? splitOverlayReviewChange(record, decision.fieldName, decision.value, decision.replacement).settledChange
+  : null);
+
+// Рішення, якого в шарі вже немає, могло бути виконане попередньою спробою —
+// або пропозицію тим часом відхилив інший адмін. Форма показує поле так, як
+// воно записане в анкеті, а не показане після «ОК».
+const readCanonicalField = async decision => {
+  try {
+    const card = await getCanonicalCard(decision.cardUserId);
+    if (!card) return {};
+    return { canonicalValue: card[decision.fieldName] ?? null };
+  } catch {
+    return {};
+  }
+};
+
 const settleInBackend = async (decision, { fresh }) => {
   let expectedCurrent = decision.expectedCurrent;
   if (fresh) {
     const record = await readOverlayRecord({ editorUserId: decision.editorUserId, cardUserId: decision.cardUserId });
-    const { settledChange } = record
-      ? splitOverlayReviewChange(record, decision.fieldName, decision.value, decision.replacement)
-      : { settledChange: null };
-    if (!settledChange) return { status: 'gone' };
+    const settledChange = selectedChange(record, decision);
+    if (!settledChange) return { status: 'gone', ...(await readCanonicalField(decision)) };
+    // Шар міг змінитись, поки рішення чекало: те саме значення може тепер
+    // означати іншу дію (додавання стало видаленням). Досилаємо лише ту зміну,
+    // про яку адмін вирішував.
+    if (!areProposalValuesEqual(settledChange, selectedChange(decision.expectedCurrent, decision))) throw conflict();
     expectedCurrent = record;
   }
   if (!expectedCurrent) throw conflict();
@@ -111,17 +135,21 @@ const settleInBackend = async (decision, { fresh }) => {
 
 /**
  * Виконати рішення з пристрою: `{ key, at, decision }` з
- * `rememberOverlayDecision` / `listOverlayDecisions`. Повертає
+ * `rememberOverlayDecision` / `listOverlayDecisions`. `after` — що має
+ * завершитись до запису. Повертає
  * `{ status: 'settled' | 'gone' | 'failed' | 'pending', result?, error? }`.
  * Знімає рішення з пристрою на всьому, крім `pending`.
  */
-export const runOverlayDecision = (uid, item, { fresh = false } = {}) => {
+export const runOverlayDecision = (uid, item, { fresh = false, after } = {}) => {
   const flightKey = `${item.key}@${item.at}`;
   if (inFlight.has(flightKey)) return inFlight.get(flightKey);
 
   const run = enqueueOverlayTask(async () => {
     const { decision } = item;
     try {
+      // Живе «ОК» спершу чекає на збереження поля, запущене втратою фокуса
+      // (`after`), — і вже числиться «в роботі», тож досилання його не підхопить.
+      if (after) await Promise.resolve(after).catch(() => {});
       const outcome = await settleInBackend(decision, { fresh });
       // Спершу подія, потім знімання з пристрою: форма ховає рядок пропозиції
       // ще до того, як фільтр «рішення чекає» перестане його ховати.

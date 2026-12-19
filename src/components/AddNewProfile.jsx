@@ -2213,7 +2213,10 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       // Рішення про пропозиції редакторів («ОК» / «×», `utils/adminOverlayPendingDecisions`)
       // — після недосланих правок карток: старіший знімок картки інакше ліг би
       // поверх щойно прийнятого значення.
+      // Чекаємо всю чергу збережень (`syncQueueRef`), а не лише щойно
+      // поставлені: збереження, яке вже йде, теж мусить лягти раніше.
       Promise.allSettled(cardSaves.filter(Boolean))
+        .then(() => syncQueueRef.current)
         .then(() => replayPendingOverlayDecisions(ownerId))
         .catch(error => console.error('Pending overlay decisions replay failed', error));
     };

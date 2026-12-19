@@ -27,9 +27,9 @@ jest.mock('react-hot-toast', () => {
 jest.mock('utils/profileMutations', () => ({ loadProfileMutationHistory: async () => [] }));
 jest.mock('utils/multiAccountEdits', () => ({
   ...jest.requireActual('utils/multiAccountEdits'),
-  getCanonicalCard: async () => null,
   getOverlayHistoryForCard: async () => [],
   readOverlayRecord: async () => global.__overlayRecord ?? null,
+  getCanonicalCard: async () => global.__canonical ?? null,
 }));
 jest.mock('utils/profileProposalRepository', () => ({
   profileProposalService: { reviewDraft: (...args) => global.__reviewDraft(...args) },
@@ -42,8 +42,10 @@ const { replayPendingOverlayDecisions } = require('utils/adminOverlayDecisionRun
 const RECORD = { fields: { name: { from: '', to: 'Lilit' } } };
 const ADDITIONS = { name: [{ value: 'Lilit', editorUserId: 'insp', expectedCurrent: RECORD }] };
 
+const CARDS = { C1: { userId: 'C1', surname: 'Veyra', role: 'ag' }, C2: { userId: 'C2', surname: 'Other', role: 'ag' } };
 const Host = ({ additions = ADDITIONS }) => {
-  const [state, setState] = useState({ userId: 'C1', surname: 'Veyra', role: 'ag' });
+  const [state, setState] = useState(CARDS.C1);
+  global.__openCard = id => setState(CARDS[id]);
   return (
     <ProfileForm
       state={state}
@@ -64,6 +66,7 @@ beforeEach(() => {
   localStorage.clear();
   global.__overlayRecord = RECORD;
   global.__overlayInBackend = false;
+  global.__canonical = null;
 });
 
 it('«ОК» ставить значення й ховає рядок одразу, ще до відповіді бази', async () => {
@@ -125,4 +128,31 @@ it('після перезавантаження недосланий «ОК» у
   expect(calls).toHaveLength(1);
   expect(listOverlayDecisions('admin-1')).toEqual([]);
   expect(nameInput()).toHaveValue('Lilit');
+});
+
+const PENDING = {
+  cardUserId: 'C1', fieldName: 'name', action: 'accept', signature: 'Lilit::insp::0::',
+  editorUserId: 'insp', value: 'Lilit', acceptedValue: 'Lilit', expectedCurrent: RECORD,
+  isDeleted: false, previousValue: null, optimisticValue: 'Lilit',
+};
+
+it('повернення до картки знову показує недосланий «ОК»', async () => {
+  rememberOverlayDecision('admin-1', PENDING);
+  render(<Host />);
+  await waitFor(() => expect(nameInput()).toHaveValue('Lilit'));
+  act(() => global.__openCard('C2'));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Прізвище' })).toHaveValue('Other'));
+  act(() => global.__openCard('C1'));
+  await waitFor(() => expect(nameInput()).toHaveValue('Lilit'));
+});
+
+it('рішення, якого вже немає в шарі, показує поле як в анкеті', async () => {
+  rememberOverlayDecision('admin-1', PENDING);
+  global.__overlayRecord = null;
+  global.__canonical = { userId: 'C1', name: 'Марія' };
+  render(<Host />);
+  await waitFor(() => expect(nameInput()).toHaveValue('Lilit'));
+  await act(async () => { await replayPendingOverlayDecisions('admin-1'); });
+  await waitFor(() => expect(nameInput()).toHaveValue('Марія'));
+  expect(listOverlayDecisions('admin-1')).toEqual([]);
 });
