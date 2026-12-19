@@ -8,6 +8,8 @@ import {
   settlePendingCardSave,
   subscribePendingCardSaves,
 } from '../utils/adminCardPendingSaves';
+import { clearAdminOverlayPending } from '../utils/adminOverlayPendingDecisions';
+import { replayPendingOverlayDecisions } from '../utils/adminOverlayDecisionRunner';
 import { isRetryableOutboxError } from '../utils/writeOutbox';
 import { RULES_DEPLOY_HINT } from '../utils/rulesDeployHint';
 import { readLatencySummary } from './latencyProbeRemote';
@@ -2151,6 +2153,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const handleExit = async () => {
     try {
       clearAdminCardPending();
+      clearAdminOverlayPending();
       localStorage.removeItem('isLoggedIn');
       localStorage.removeItem('userEmail');
       localStorage.removeItem('myProfileDraft');
@@ -2192,12 +2195,12 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     if (!ownerId) return undefined;
     const replay = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      listPendingCardSaves(ownerId).forEach(({ cardId, at, params }) => {
+      const cardSaves = listPendingCardSaves(ownerId).map(({ cardId, at, params }) => {
         const key = `${cardId}@${at}`;
-        if (pendingSavesInFlightRef.current.has(key)) return;
+        if (pendingSavesInFlightRef.current.has(key)) return null;
         pendingSavesInFlightRef.current.add(key);
         const localCardState = params.localCardState || params.syncedState;
-        enqueueProfileSyncRef.current({
+        return enqueueProfileSyncRef.current({
           ...params,
           localCardState,
           optimisticCard: localCardState,
@@ -2207,6 +2210,12 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
           pendingAt: at,
         });
       });
+      // Рішення про пропозиції редакторів («ОК» / «×», `utils/adminOverlayPendingDecisions`)
+      // — після недосланих правок карток: старіший знімок картки інакше ліг би
+      // поверх щойно прийнятого значення.
+      Promise.allSettled(cardSaves.filter(Boolean))
+        .then(() => replayPendingOverlayDecisions(ownerId))
+        .catch(error => console.error('Pending overlay decisions replay failed', error));
     };
     replay();
     window.addEventListener('online', replay);
