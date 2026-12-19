@@ -264,6 +264,15 @@ describe('картка програми — калькулятор заробі�
     expect(screen.queryByTestId('program-pay-max')).not.toBeInTheDocument();
   });
 
+  it('основна «до …»: «Разом із відміченими» теж верхня межа', () => {
+    const program = { id: 'e8', type: 'ed', location: 'Україна', payments: { final: { amount: 70000, currency: 'UAH', upTo: true }, repeat: { amount: 5000, currency: 'UAH' } } };
+    render(<ProgramsSummary card={{ programs: { e8: program } }} rates={rates} displayCurrency="UAH" language="uk" />);
+    const row = screen.getByTestId('program-list-item');
+    openDetails(row);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Повторна донація/ }));
+    expect(within(row).getByTestId('program-selected-total')).toHaveTextContent('до 75 000 ₴');
+  });
+
   it('відмічені додаткові виплати рахуються під перемикачами, а рядок лишається діапазоном', () => {
     render(<ProgramsSummary card={{ programs: { p2: surrogate } }} rates={rates} displayCurrency="USD" language="uk" />);
     const row = screen.getByTestId('program-list-item');

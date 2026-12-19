@@ -1122,7 +1122,7 @@ export const ProgramCard = ({
               {additional.some(item => item.selected) && total.amount > 0 ? (
                 <PaymentLine data-testid="program-selected-total">
                   <span>{uiText('Разом із відміченими', language)}</span>
-                  <b>{presentSum(total, currency, rates).primary}</b>
+                  <b>{total.upTo ? uiText('до {sum}', language, { sum: presentSum(total, currency, rates).primary }) : presentSum(total, currency, rates).primary}</b>
                 </PaymentLine>
               ) : null}
             </div>
