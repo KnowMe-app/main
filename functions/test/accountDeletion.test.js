@@ -278,7 +278,7 @@ test('крок людини: вік акаунта й заповненість �
   const now = created + 65 * 1000;
   let exists = true;
   const { deps, updates } = fakeDeps({
-    [`matchingCards/${UID}`]: { name: 'Ніна', surnameShort: 'Т.', role: 'sm', feedDate: '', userId: UID, csection: '' },
+    [`matchingCards/${UID}`]: { name: 'Ніна', surnameShort: 'Т.', role: 'sm', feedDate: '', userId: UID, csection: '', rev: 5, reviewsAt: 6, programsAt: 7, hasPublicReview: true },
   }, {
     getAuthUser: async () => { if (!exists) throw notFound(); return { uid: UID, metadata: { creationTime: new Date(created).toUTCString() } }; },
     deleteAuthUser: async () => { exists = false; },

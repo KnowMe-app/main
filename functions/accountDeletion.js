@@ -539,12 +539,18 @@ const accountAgeSeconds = (authUser, now) => {
   return Math.floor((now - created) / 1000);
 };
 
-// Службові поля картки — не те, що людина заповнила сама.
-const CARD_SERVICE_FIELDS = new Set(['feedDate', 'audience', 'role', 'userId', 'id', 'createdAt', 'updatedAt', 'lastAction', 'lastLogin', 'hasPublicReview']);
+// Службові поля картки — не те, що людина заповнила сама. Версії й часи змін
+// (`rev`, `reviewsAt`, `programsAt` — `src/utils/profileNodeSchema.js`) ставлять
+// тригери, тож заповненості вони не означають; так само будь-яке `*At`.
+const CARD_SERVICE_FIELDS = new Set([
+  'feedDate', 'audience', 'role', 'userId', 'id', 'createdAt', 'createdAt2', 'updatedAt',
+  'lastAction', 'lastLogin', 'hasPublicReview', 'reviewsAt', 'programsAt', 'rev', 'sortAt', 'cachedAt',
+]);
+const isCardServiceField = key => CARD_SERVICE_FIELDS.has(key) || /At$/.test(key);
 
 /** Скільки полів анкети (картки стрічки) людина встигла заповнити. */
 const countFilledCardFields = card => (isPlainObject(card)
-  ? Object.entries(card).filter(([key, value]) => !CARD_SERVICE_FIELDS.has(key)
+  ? Object.entries(card).filter(([key, value]) => !isCardServiceField(key)
     && value !== null && value !== undefined && value !== '' && value !== false
     && !(Array.isArray(value) && value.length === 0)).length
   : 0);
