@@ -525,9 +525,35 @@ const pickRecentSearchQueries = (root, limit = 3) => (Array.isArray(root) ? root
     ...(typeof entry.intentChoice === 'string' ? { intentChoice: entry.intentChoice } : {}),
   }));
 
+/**
+ * Скільки секунд прожив акаунт входу до запиту на видалення.
+ *
+ * Кейс 20.12: сурогатна мати зареєструвалась о 16:14 і видалила акаунт о
+ * 16:15 без причини — сповіщення не відрізняло «пішла за хвилину» від «пішла
+ * через місяць». Час створення бере Auth (`metadata.creationTime`); немає
+ * його або він у майбутньому — поля немає.
+ */
+const accountAgeSeconds = (authUser, now) => {
+  const created = Date.parse(authUser && authUser.metadata ? authUser.metadata.creationTime : '');
+  if (!Number.isFinite(created) || created > now) return null;
+  return Math.floor((now - created) / 1000);
+};
+
+// Службові поля картки — не те, що людина заповнила сама.
+const CARD_SERVICE_FIELDS = new Set(['feedDate', 'audience', 'role', 'userId', 'id', 'createdAt', 'updatedAt', 'lastAction', 'lastLogin', 'hasPublicReview']);
+
+/** Скільки полів анкети (картки стрічки) людина встигла заповнити. */
+const countFilledCardFields = card => (isPlainObject(card)
+  ? Object.entries(card).filter(([key, value]) => !CARD_SERVICE_FIELDS.has(key)
+    && value !== null && value !== undefined && value !== '' && value !== false
+    && !(Array.isArray(value) && value.length === 0)).length
+  : 0);
+
 /** Знімок аналітики з наявного запису черги (для повтору). */
 const pickDeletionSnapshot = entry => ({
   ...(typeof entry.wasPublished === 'boolean' ? { wasPublished: entry.wasPublished } : {}),
+  ...(Number.isFinite(entry.accountAgeSec) ? { accountAgeSec: entry.accountAgeSec } : {}),
+  ...(Number.isFinite(entry.filledFields) ? { filledFields: entry.filledFields } : {}),
   ...(typeof entry.role === 'string' && entry.role ? { role: entry.role } : {}),
   ...(Array.isArray(entry.recentSearchQueries) && entry.recentSearchQueries.length
     ? { recentSearchQueries: pickRecentSearchQueries(entry.recentSearchQueries, 3) }
@@ -571,6 +597,7 @@ const requestAccountDeletion = async (deps, uid, { now = Date.now(), reason, rea
   const recentSearchQueries = pickRecentSearchQueries(searchQueries, 3);
   const cardRoles = isPlainObject(card) ? card.role : null;
   const role = Array.isArray(cardRoles) ? cardRoles.filter(item => typeof item === 'string').join(',') : (typeof cardRoles === 'string' ? cardRoles : '');
+  const accountAgeSec = accountAgeSeconds(authUser, now);
 
   const updates = {
     [`${ACCOUNT_DELETIONS_ROOT}/${uid}`]: {
@@ -585,6 +612,8 @@ const requestAccountDeletion = async (deps, uid, { now = Date.now(), reason, rea
       // анкету зі стрічки, і «була опублікована» читалось би як «ні».
       ...(previous ? pickDeletionSnapshot(previous) : {
         wasPublished: isPlainObject(card) && typeof card.feedDate === 'string' && card.feedDate !== '',
+        filledFields: countFilledCardFields(card),
+        ...(accountAgeSec !== null ? { accountAgeSec } : {}),
         ...(role ? { role } : {}),
         ...(recentSearchQueries.length ? { recentSearchQueries } : {}),
       }),

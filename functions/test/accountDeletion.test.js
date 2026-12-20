@@ -189,7 +189,7 @@ test('крок людини: анкета ховається, посилання
   const result = await requestAccountDeletion(deps, UID, { now: 1000 });
   assert.deepEqual(result, { status: 'requested', authDeleted: true });
   assert.deepEqual(updates[0], {
-    [`accountDeletions/${UID}`]: { requestedAt: 1000, via: 'self', wasPublished: true },
+    [`accountDeletions/${UID}`]: { requestedAt: 1000, via: 'self', wasPublished: true, filledFields: 1 },
     [`matchingCards/${UID}/feedDate`]: false,
     [`matchingCards/${UID}/audience`]: null,
     'profileShares/tokentokentoken1': null,
@@ -239,7 +239,7 @@ test('крок людини: причина лягає в запис черги,
   const { deps, updates } = fakeDeps({}, { getAuthUser: async () => { throw notFound(); } });
   await requestAccountDeletion(deps, UID, { now: 1000, reason: 'not_found', reasonText: 'Не знайшла сурогатну маму' });
   assert.deepEqual(updates[0][`accountDeletions/${UID}`], {
-    requestedAt: 1000, via: 'self', reason: 'not_found', reasonText: 'Не знайшла сурогатну маму', wasPublished: false,
+    requestedAt: 1000, via: 'self', reason: 'not_found', reasonText: 'Не знайшла сурогатну маму', wasPublished: false, filledFields: 0,
   });
 
   const retry = fakeDeps({ [`accountDeletions/${UID}`]: { requestedAt: 1000, reason: 'not_found', reasonText: 'x' } }, {
@@ -262,12 +262,44 @@ test('крок людини: знімок аналітики — роль, пу�
     via: 'self',
     reason: 'not_found',
     wasPublished: false,
+    filledFields: 1,
     role: 'ip',
     recentSearchQueries: [{ query: 'Сурогатна мати', updatedAt: 5, resultsCount: 0, intent: 'sm', intentChoice: 'find' }],
   });
   const [entry] = listAccountDeletionQueue({ [UID]: updates[0][`accountDeletions/${UID}`] });
   assert.equal(entry.recentSearchQueries.length, 1);
   assert.equal(entry.wasPublished, false);
+});
+
+// Кейс 20.12: сурогатна мати видалила акаунт за хвилину після реєстрації без
+// причини — сповіщення мусить показати, скільки прожив акаунт і що встигла заповнити.
+test('крок людини: вік акаунта й заповненість картки лягають у запис черги', async () => {
+  const created = Date.parse('2026-12-20T14:14:10Z');
+  const now = created + 65 * 1000;
+  let exists = true;
+  const { deps, updates } = fakeDeps({
+    [`matchingCards/${UID}`]: { name: 'Ніна', surnameShort: 'Т.', role: 'sm', feedDate: '', userId: UID, csection: '' },
+  }, {
+    getAuthUser: async () => { if (!exists) throw notFound(); return { uid: UID, metadata: { creationTime: new Date(created).toUTCString() } }; },
+    deleteAuthUser: async () => { exists = false; },
+  });
+  await requestAccountDeletion(deps, UID, { now });
+  const entry = updates[0][`accountDeletions/${UID}`];
+  assert.equal(entry.accountAgeSec, 65);
+  assert.equal(entry.filledFields, 2);
+  assert.equal(entry.role, 'sm');
+
+  // Повтор знімок не переписує, а час створення в майбутньому поля не дає.
+  const retry = fakeDeps({ [`accountDeletions/${UID}`]: { requestedAt: now, accountAgeSec: 65, filledFields: 2 } }, {
+    getAuthUser: async () => { throw notFound(); },
+  });
+  await requestAccountDeletion(retry.deps, UID, { now: now + 5000 });
+  assert.equal(retry.updates[0][`accountDeletions/${UID}`].accountAgeSec, 65);
+  assert.equal(retry.updates[0][`accountDeletions/${UID}`].filledFields, 2);
+
+  const future = fakeDeps({}, { getAuthUser: async () => ({ uid: UID, metadata: { creationTime: 'not a date' } }), deleteAuthUser: async () => {} });
+  await requestAccountDeletion(future.deps, UID, { now }).catch(() => {});
+  assert.equal(future.updates[0][`accountDeletions/${UID}`].accountAgeSec, undefined);
 });
 
 test('черга несе причину; останні три запити пошуку — найсвіжіші першими', () => {

@@ -404,6 +404,25 @@ test('видалення акаунта без причини й пошуку �
   assert.equal(activity.describeAccountDeletion({}), 'Причину не вказано\nПошуком не користувалась');
 });
 
+test('видалення акаунта: вік акаунта й заповненість — першими рядками', () => {
+  const [event] = activity.classifyAccountDeletion({
+    uid: USER, before: null, after: { requestedAt: 1, wasPublished: false, accountAgeSec: 65, filledFields: 2 },
+  });
+  assert.deepEqual(event.meta, { wasPublished: false, accountAgeSec: 65, filledFields: 2 });
+  assert.equal(activity.describeAccountDeletion(event.meta), [
+    'Видалила через 1 хв після реєстрації',
+    'Заповнено полів анкети: 2',
+    'Причину не вказано',
+    'Анкету не публікувала',
+    'Пошуком не користувалась',
+  ].join('\n'));
+  assert.match(activity.describeAccountDeletion({ accountAgeSec: 40 }), /через 40 с/);
+  assert.match(activity.describeAccountDeletion({ accountAgeSec: 3 * 86400 }), /через 3 дн/);
+  // Від’ємне чи нечислове значення в meta не потрапляє.
+  const [bad] = activity.classifyAccountDeletion({ uid: USER, before: null, after: { requestedAt: 1, accountAgeSec: -5, filledFields: 'x' } });
+  assert.equal(bad.meta, undefined);
+});
+
 // Кейс 14.11: «Сурогатна мати» → порожня видача → видалений акаунт. Запити без
 // результату адмін бачить у тижневому звіті, а не з причини видалення.
 test('тижневий звіт: запити без результату — з історії пошуку, без адмінів і QA', () => {

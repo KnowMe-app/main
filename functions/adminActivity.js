@@ -280,6 +280,8 @@ const classifyAccountDeletion = ({ uid, before, after }) => {
     ...(DELETION_REASON_LABELS[after.reason] ? { reason: after.reason } : {}),
     ...(typeof after.reasonText === 'string' && after.reasonText ? { reasonText: maskDigits(clip(after.reasonText, 300)) } : {}),
     ...(typeof after.wasPublished === 'boolean' ? { wasPublished: after.wasPublished } : {}),
+    ...(Number.isFinite(after.accountAgeSec) && after.accountAgeSec >= 0 ? { accountAgeSec: after.accountAgeSec } : {}),
+    ...(Number.isFinite(after.filledFields) && after.filledFields >= 0 ? { filledFields: after.filledFields } : {}),
     ...(queries.length ? { queries } : {}),
   };
   return [{
@@ -291,8 +293,20 @@ const classifyAccountDeletion = ({ uid, before, after }) => {
   }];
 };
 
+/** «через 40 с», «через 3 хв», «через 5 год», «через 12 дн». */
+const formatAccountAge = seconds => {
+  if (seconds < 60) return `${seconds} с`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} хв`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} год`;
+  return `${Math.floor(seconds / 86400)} дн`;
+};
+
 const describeAccountDeletion = meta => {
   const lines = [];
+  // 20.12: «зареєструвалась і за хвилину видалила» — інший сигнал, ніж
+  // «пішла через місяць», тож вік акаунта й заповненість — першими.
+  if (Number.isFinite(meta.accountAgeSec)) lines.push(`Видалила через ${formatAccountAge(meta.accountAgeSec)} після реєстрації`);
+  if (Number.isFinite(meta.filledFields)) lines.push(`Заповнено полів анкети: ${meta.filledFields}`);
   if (meta.reason || meta.reasonText) {
     const label = DELETION_REASON_LABELS[meta.reason] || DELETION_REASON_LABELS.other;
     lines.push(`Причина: ${label}${meta.reasonText ? ` — «${meta.reasonText}»` : ''}`);
