@@ -59,7 +59,9 @@ export const ACCOUNT_DELETION_REASON_OPTIONS = Object.freeze([
   { value: 'confusing', label: 'Не зрозуміла, як користуватись' },
   { value: 'not_for_me', label: 'Платформа не для мене' },
   { value: 'privacy', label: 'Турбуюсь про приватність' },
+  { value: 'wanted_contact', label: 'Хотіла, щоб зі мною звʼязались' },
   { value: 'other', label: 'Інше' },
+  { value: 'prefer_not', label: 'Не хочу вказувати' },
 ]);
 export const ACCOUNT_DELETION_REASON_TEXT_MAX = 300;
 

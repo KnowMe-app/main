@@ -492,7 +492,7 @@ const deleteAuthAndVerify = async (deps, uid) => {
  * нього, тож відмови через причину не буває), текст обрізається до 300
  * знаків і без керівних символів. Текст без коду — це «Інше».
  */
-const ACCOUNT_DELETION_REASONS = Object.freeze(['not_found', 'confusing', 'not_for_me', 'privacy', 'other']);
+const ACCOUNT_DELETION_REASONS = Object.freeze(['not_found', 'confusing', 'not_for_me', 'privacy', 'wanted_contact', 'other', 'prefer_not']);
 const ACCOUNT_DELETION_REASON_TEXT_MAX = 300;
 
 const normalizeAccountDeletionReason = ({ reason, reasonText } = {}) => {

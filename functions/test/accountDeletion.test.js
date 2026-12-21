@@ -228,6 +228,9 @@ test('крок людини: акаунт, що лишився після delete
 test('причина видалення: лише відомі коди, текст до 300 знаків, відсутня — нормально', () => {
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'not_found' }), { reason: 'not_found' });
   assert.deepEqual(normalizeAccountDeletionReason({}), {});
+  // 21.12: нові коди — «хотіла, щоб звʼязались» і «не хочу вказувати».
+  assert.deepEqual(normalizeAccountDeletionReason({ reason: 'wanted_contact' }), { reason: 'wanted_contact' });
+  assert.deepEqual(normalizeAccountDeletionReason({ reason: 'prefer_not' }), { reason: 'prefer_not' });
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'hacked', reasonText: '' }), {});
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'hacked', reasonText: ' шукала СМ ' }), { reason: 'other', reasonText: 'шукала СМ' });
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'privacy', reasonText: 'рядок\u0000другий\nтретій' }), { reason: 'privacy', reasonText: 'рядок другий третій' });

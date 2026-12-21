@@ -181,7 +181,9 @@ const DELETION_REASON_LABELS = Object.freeze({
   confusing: 'Не зрозуміла, як користуватись',
   not_for_me: 'Платформа не для мене',
   privacy: 'Турбуюсь про приватність',
+  wanted_contact: 'Хотіла, щоб звʼязались',
   other: 'Інше',
+  prefer_not: 'Не захотіла вказувати',
 });
 const SEARCH_INTENT_LABELS = Object.freeze({ sm: 'СМ', ed: 'донорки', ag: 'агенції', ip: 'батьки', cl: 'клініки' });
 const SEARCH_INTENT_CHOICE_LABELS = Object.freeze({ find: 'шукала', become: 'хотіла стати', name: 'шукала як імʼя' });

@@ -103,7 +103,7 @@ import { MyProfileCardPreview } from './MyProfileCardPreview';
 import { MyProfileShare } from './MyProfileShare';
 import { getCurrentValue } from './getCurrentValue';
 import { ACCOUNT_DELETION_EMAIL, requestOwnAccountDeletion } from '../utils/accountDeletion';
-import AccountDeletionReason from './AccountDeletionReason';
+import AccountDeletionReason, { AccountDeletionAlternative, AccountDeletionWarning } from './AccountDeletionReason';
 import { clearMyProfileCache, patchMyProfileCache, readMyProfileCache, writeMyProfileCache } from '../utils/myProfileCache';
 import {
   capturePendingProfileGenerations,
@@ -1912,6 +1912,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Причина видалення (`AccountDeletionReason`): ref, а не стан — набір у полі
   // не мусить перемальовувати сторінку й модалку разом з нею.
   const accountDeletionReasonRef = useRef({ reason: '', reasonText: '' });
+  // 21.12: відповідь на «Чому ви йдете?» обовʼязкова (є «Не хочу вказувати»),
+  // тож кнопка видалення чекає вибору. Стан — лише «обрано / ні»: текст і код
+  // лишаються в ref, і набір у полі сторінку не перемальовує.
+  const [accountDeletionReasonChosen, setAccountDeletionReasonChosen] = useState(false);
   // Роль, на яку людина щойно натиснула в «Хто ви», — до її рішення в модалці.
   const [roleChangeTarget, setRoleChangeTarget] = useState('');
   // «Хто ви» розгорнуте — п'ять чипів ролей замість рядка з поточною роллю.
@@ -2830,6 +2834,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       onDeleteProfile={() => {
         setAccountDeletion('');
         accountDeletionReasonRef.current = { reason: '', reasonText: '' };
+        setAccountDeletionReasonChosen(false);
         setShowInfoModal(isProfileAccessConfirmed ? 'deleteAccount' : 'delProfile');
       }}
       onSelect={close || (() => setShowInfoModal(false))}
@@ -5141,16 +5146,33 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
                 </ModalText>
               </>
             ) : (
-              <ModalText>
-                {uiText('Акаунт і анкету буде видалено: анкета зникне зі стрічки, пошуку й посилань. Повернути їх не вийде.', language)}
-              </ModalText>
+              <>
+                <ModalText>
+                  {uiText('Акаунт і анкету буде видалено: анкета зникне зі стрічки, пошуку й посилань. Повернути їх не вийде.', language)}
+                </ModalText>
+                <AccountDeletionWarning language={language} />
+              </>
             )}
             {accountDeletion !== 'recent-login' && accountDeletion !== 'protected' && (
-              <AccountDeletionReason
-                language={language}
-                valueRef={accountDeletionReasonRef}
-                disabled={accountDeletion === 'pending'}
-              />
+              <>
+                {/* 21.12: перш ніж стерти назавжди — тихіший вихід. Опублікована
+                    анкета ховається одним дотиком, неопублікованої й так ніхто
+                    в стрічці не бачить — тоді досить вийти. */}
+                <AccountDeletionAlternative
+                  language={language}
+                  isPublished={isPublished || isLikedAudience}
+                  disabled={accountDeletion === 'pending'}
+                  onHide={() => { setShowInfoModal(false); hideProfile(); }}
+                  onExit={() => { setShowInfoModal(false); handleExit(); }}
+                />
+                <AccountDeletionReason
+                  language={language}
+                  valueRef={accountDeletionReasonRef}
+                  disabled={accountDeletion === 'pending'}
+                  required
+                  onChosen={() => setAccountDeletionReasonChosen(true)}
+                />
+              </>
             )}
             <ModalActionRow>
               <ModalGhostButton type="button" data-dialog-cancel disabled={accountDeletion === 'pending'} onClick={() => setShowInfoModal(false)}>
@@ -5161,7 +5183,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
                   {uiText('Вийти й увійти знову', language)}
                 </ModalPrimaryButton>
               ) : accountDeletion !== 'protected' && (
-                <ModalDangerButton type="button" data-testid="delete-account-submit" disabled={accountDeletion === 'pending'} onClick={deleteOwnAccount}>
+                <ModalDangerButton type="button" data-testid="delete-account-submit" disabled={accountDeletion === 'pending' || !accountDeletionReasonChosen} onClick={deleteOwnAccount}>
                   {accountDeletion === 'pending' ? uiText('Видаляємо…', language) : uiText('Видалити профіль', language)}
                 </ModalDangerButton>
               )}
