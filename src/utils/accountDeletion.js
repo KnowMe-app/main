@@ -59,13 +59,16 @@ export const ACCOUNT_DELETION_REASON_OPTIONS = Object.freeze([
   { value: 'confusing', label: 'Не зрозуміла, як користуватись' },
   { value: 'not_for_me', label: 'Платформа не для мене' },
   { value: 'privacy', label: 'Турбуюсь про приватність' },
+  { value: 'wanted_contact', label: 'Хотіла, щоб зі мною звʼязались' },
   { value: 'other', label: 'Інше' },
+  { value: 'prefer_not', label: 'Не хочу вказувати' },
 ]);
 export const ACCOUNT_DELETION_REASON_TEXT_MAX = 300;
 
 const buildReasonPayload = ({ reason, reasonText } = {}) => {
   const code = ACCOUNT_DELETION_REASON_OPTIONS.some(option => option.value === reason) ? reason : '';
-  const text = String(reasonText || '').trim().slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX);
+  // «Не хочу вказувати» — без тексту, навіть якщо його встигли написати.
+  const text = code === 'prefer_not' ? '' : String(reasonText || '').trim().slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX);
   return {
     ...(code ? { reason: code } : {}),
     ...(text ? { reasonText: text } : {}),

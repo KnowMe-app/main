@@ -32,6 +32,8 @@ describe('accountDeletion', () => {
     expect(mockCall).toHaveBeenLastCalledWith({ language: 'uk', reason: 'not_found', reasonText: 'а'.repeat(300) });
     await requestOwnAccountDeletion({ auth, language: 'uk', reason: 'hacked', reasonText: '   ' });
     expect(mockCall).toHaveBeenLastCalledWith({ language: 'uk' });
+    await requestOwnAccountDeletion({ auth, language: 'uk', reason: 'prefer_not', reasonText: 'передумала казати' });
+    expect(mockCall).toHaveBeenLastCalledWith({ language: 'uk', reason: 'prefer_not' });
   });
 
   it('без входу сервер не кличе', async () => {

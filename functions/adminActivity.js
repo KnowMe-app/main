@@ -253,7 +253,9 @@ const DELETION_REASON_LABELS = Object.freeze({
   confusing: 'не зрозуміла, як користуватись',
   not_for_me: 'платформа не для мене',
   privacy: 'турбується про приватність',
+  wanted_contact: 'хотіла, щоб звʼязались',
   other: 'інше',
+  prefer_not: 'не захотіла вказувати',
 });
 const SEARCH_INTENT_LABELS = Object.freeze({ sm: 'СМ', ed: 'донорки', ag: 'агенції', ip: 'батьки', cl: 'клініки' });
 const SEARCH_INTENT_CHOICE_LABELS = Object.freeze({ find: 'шукала', become: 'хотіла стати', name: 'шукала як імʼя' });
@@ -657,6 +659,28 @@ const buildWeeklyReport = (events, now, { searchQueries = null } = {}) => {
   ];
   if (createdCards.size) {
     lines.push('', `Воронка: нових анкет ${createdCards.size} → з них опубліковано ${published} (${Math.round((published / createdCards.size) * 100)}%)`);
+  }
+  // 21.12: «чому йдуть» — разом за тиждень, щоб бачити, що виправляти, а не
+  // лише окремі сповіщення. Причина, швидкі (до години після реєстрації) й ті,
+  // кого не було в публічній стрічці на момент запиту: `wasPublished` — знімок
+  // стану, тож серед них і ті, хто публікувався раніше, а потім сховався.
+  const deletions = thisWeek.filter(event => event.type === 'account_deleted');
+  if (deletions.length) {
+    const byReason = new Map();
+    deletions.forEach(event => {
+      const meta = event.meta || {};
+      const label = DELETION_REASON_LABELS[meta.reason] || (meta.reasonText ? DELETION_REASON_LABELS.other : 'причину не вказано');
+      byReason.set(label, (byReason.get(label) || 0) + 1);
+    });
+    const fast = deletions.filter(event => event.meta && Number.isFinite(event.meta.accountAgeSec) && event.meta.accountAgeSec < 3600).length;
+    const notInFeed = deletions.filter(event => event.meta && event.meta.wasPublished === false).length;
+    lines.push(
+      '',
+      `<b>Чому видаляли акаунти</b>: ${deletions.length}`,
+      ...[...byReason.entries()].sort((a, b) => b[1] - a[1]).map(([label, times]) => `• ${escapeHtml(label)} — ${times}`),
+      ...(fast ? [`Протягом години після реєстрації: ${fast}`] : []),
+      ...(notInFeed ? [`Не у публічній стрічці на момент запиту: ${notInFeed}`] : []),
+    );
   }
   if (topCards.length) lines.push('', '<b>Найбільше інтересу</b>', ...topCards);
   if (likeLines.length) lines.push('', '<b>Хто кого вподобав</b>', ...likeLines);

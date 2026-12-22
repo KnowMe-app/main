@@ -522,3 +522,24 @@ test('контакти ще не записані — читаються вдр�
   assert.equal(slept, 1);
   assert.deepEqual(result.duplicates.map(item => item.id), ['TG0007']);
 });
+
+// 21.12: тижневий звіт зводить причини видалень — що саме виправляти.
+test('тижневий звіт: «Чому видаляли акаунти» — причини, швидкі й ті, кого не було в публічній стрічці', () => {
+  const events = [
+    { type: 'account_deleted', t: NOON - 1000, actor: 'a', card: 'a', meta: { accountAgeSec: 65, wasPublished: false } },
+    { type: 'account_deleted', t: NOON - 2000, actor: 'b', card: 'b', meta: { reason: 'privacy', accountAgeSec: 7200, wasPublished: false } },
+    { type: 'account_deleted', t: NOON - 3000, actor: 'c', card: 'c', meta: { reason: 'privacy', wasPublished: true } },
+    { type: 'account_deleted', t: NOON - 4000, actor: 'd', card: 'd', meta: { reason: 'prefer_not' } },
+  ];
+  const { html } = activity.buildWeeklyReport(events, NOON);
+  assert.match(html, /<b>Чому видаляли акаунти<\/b>: 4/);
+  assert.match(html, /• турбується про приватність — 2/);
+  assert.match(html, /• причину не вказано — 1/);
+  assert.match(html, /• не захотіла вказувати — 1/);
+  assert.match(html, /Протягом години після реєстрації: 1/);
+  // 22.12: `wasPublished: false` — це і «ніколи не публікувала», і «сховала
+  // перед видаленням», тож звіт каже лише про стан на момент запиту.
+  assert.match(html, /Не у публічній стрічці на момент запиту: 2/);
+  assert.doesNotMatch(html, /не опублікували/);
+  assert.doesNotMatch(activity.buildWeeklyReport([], NOON).html, /Чому видаляли/);
+});

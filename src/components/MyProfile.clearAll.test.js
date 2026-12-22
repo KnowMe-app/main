@@ -35,6 +35,12 @@ describe('my-profile: видалення і очищення анкети', () =
   it('видаляє профіль лише з модалки й після черги автозбереження', () => {
     const modal = source.slice(source.indexOf('data-testid="delete-account-confirm"'), source.indexOf("showInfoModal === 'roleChange' && roleChangeTarget ? ("));
     expect(modal).toContain('onClick={deleteOwnAccount}');
+    // 21.12: кнопка чекає відповіді на «Чому ви йдете?», а над питанням —
+    // «Сховати анкету» / «Вийти з акаунта» і попередження, що це назавжди.
+    expect(modal).toContain("disabled={accountDeletion === 'pending' || !accountDeletionReasonChosen}");
+    expect(modal).toContain('<AccountDeletionAlternative');
+    expect(modal).toContain('<AccountDeletionWarning');
+    expect(modal).toContain('onChosen={() => setAccountDeletionReasonChosen(true)}');
     const handler = source.slice(source.indexOf('const deleteOwnAccount = async'), source.indexOf('const handleExit = async'));
     expect(handler.indexOf('saveQueueRef.current')).toBeLessThan(handler.indexOf('requestOwnAccountDeletion'));
     expect(handler).toContain('await signOut(auth)');
