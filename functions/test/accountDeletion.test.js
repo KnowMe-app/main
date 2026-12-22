@@ -231,6 +231,8 @@ test('причина видалення: лише відомі коди, тек�
   // 21.12: нові коди — «хотіла, щоб звʼязались» і «не хочу вказувати».
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'wanted_contact' }), { reason: 'wanted_contact' });
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'prefer_not' }), { reason: 'prefer_not' });
+  // 22.12: «не хочу вказувати» — тексту не зберігаємо, навіть якщо він прийшов.
+  assert.deepEqual(normalizeAccountDeletionReason({ reason: 'prefer_not', reasonText: 'передумала казати' }), { reason: 'prefer_not' });
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'hacked', reasonText: '' }), {});
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'hacked', reasonText: ' шукала СМ ' }), { reason: 'other', reasonText: 'шукала СМ' });
   assert.deepEqual(normalizeAccountDeletionReason({ reason: 'privacy', reasonText: 'рядок\u0000другий\nтретій' }), { reason: 'privacy', reasonText: 'рядок другий третій' });
@@ -250,6 +252,24 @@ test('крок людини: причина лягає в запис черги,
   });
   await requestAccountDeletion(retry.deps, UID, { now: 2000 });
   assert.deepEqual(retry.updates[0][`accountDeletions/${UID}`], { requestedAt: 1000, via: 'self', reason: 'not_found', reasonText: 'x' });
+});
+
+// 22.12 (рев'ю PR #3572): перша спроба впала вже після запису в чергу, а на
+// повторі людина відповіла інакше — старий текст до нової відповіді не липне.
+test('крок людини: повтор з новою відповіддю замінює попередню разом із текстом', async () => {
+  const retryWith = async (previous, answer) => {
+    const { deps, updates } = fakeDeps({ [`accountDeletions/${UID}`]: { requestedAt: 1000, ...previous } }, {
+      getAuthUser: async () => { throw notFound(); },
+    });
+    await requestAccountDeletion(deps, UID, { now: 2000, ...answer });
+    return updates[0][`accountDeletions/${UID}`];
+  };
+  const previous = { reason: 'not_found', reasonText: 'старий текст' };
+  assert.deepEqual(await retryWith(previous, { reason: 'prefer_not' }), { requestedAt: 1000, via: 'self', reason: 'prefer_not' });
+  assert.deepEqual(await retryWith(previous, { reason: 'prefer_not', reasonText: 'старий текст' }), { requestedAt: 1000, via: 'self', reason: 'prefer_not' });
+  assert.deepEqual(await retryWith(previous, { reason: 'privacy' }), { requestedAt: 1000, via: 'self', reason: 'privacy' });
+  // Запис, що вже встиг лягти з текстом при prefer_not, повтор теж чистить.
+  assert.deepEqual(await retryWith({ reason: 'prefer_not', reasonText: 'старий текст' }, {}), { requestedAt: 1000, via: 'self', reason: 'prefer_not' });
 });
 
 test('крок людини: знімок аналітики — роль, публікація й останні запити — лягає в запис черги', async () => {

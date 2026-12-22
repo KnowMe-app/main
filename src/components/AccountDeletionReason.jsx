@@ -173,6 +173,16 @@ const AccountDeletionReason = ({ language, valueRef, disabled = false, required 
     if (valueRef) valueRef.current = { ...(valueRef.current || {}), ...next };
   };
 
+  // «Не хочу вказувати» стирає вже написане й прибирає поле: відмовившись
+  // пояснювати, людина не мусить лишити текст, якого потім не бачить.
+  const declined = reason === 'prefer_not';
+  const chooseReason = value => {
+    setReason(value);
+    if (value === 'prefer_not') setReasonText('');
+    update({ reason: value, ...(value === 'prefer_not' ? { reasonText: '' } : {}) });
+    if (onChosen) onChosen(value);
+  };
+
   return (
     <>
       <Fieldset disabled={disabled} data-testid="delete-account-reason">
@@ -184,24 +194,26 @@ const AccountDeletionReason = ({ language, valueRef, disabled = false, required 
               name="delete-account-reason"
               value={option.value}
               checked={reason === option.value}
-              onChange={() => { setReason(option.value); update({ reason: option.value }); if (onChosen) onChosen(option.value); }}
+              onChange={() => chooseReason(option.value)}
             />
             {uiText(option.label, language)}
           </Option>
         ))}
-        <Text
-          aria-label={uiText('Кілька слів, якщо хочете', language)}
-          placeholder={uiText('Кілька слів, якщо хочете', language)}
-          maxLength={ACCOUNT_DELETION_REASON_TEXT_MAX}
-          value={reasonText}
-          onChange={event => {
-            const value = event.target.value.slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX);
-            setReasonText(value);
-            update({ reasonText: value });
-          }}
-        />
+        {!declined && (
+          <Text
+            aria-label={uiText('Кілька слів, якщо хочете', language)}
+            placeholder={uiText('Кілька слів, якщо хочете', language)}
+            maxLength={ACCOUNT_DELETION_REASON_TEXT_MAX}
+            value={reasonText}
+            onChange={event => {
+              const value = event.target.value.slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX);
+              setReasonText(value);
+              update({ reasonText: value });
+            }}
+          />
+        )}
         {required && !reason && <Hint data-testid="delete-account-reason-hint">{uiText('Оберіть відповідь, щоб продовжити', language)}</Hint>}
-        <Counter aria-hidden="true">{reasonText.length}/{ACCOUNT_DELETION_REASON_TEXT_MAX}</Counter>
+        {!declined && <Counter aria-hidden="true">{reasonText.length}/{ACCOUNT_DELETION_REASON_TEXT_MAX}</Counter>}
       </Fieldset>
       <Help data-testid="delete-account-help">
         <HelpTitle>{uiText('Можемо допомогти особисто', language)}</HelpTitle>

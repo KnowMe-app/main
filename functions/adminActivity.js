@@ -662,7 +662,8 @@ const buildWeeklyReport = (events, now, { searchQueries = null } = {}) => {
   }
   // 21.12: «чому йдуть» — разом за тиждень, щоб бачити, що виправляти, а не
   // лише окремі сповіщення. Причина, швидкі (до години після реєстрації) й ті,
-  // що так і не опублікувались.
+  // кого не було в публічній стрічці на момент запиту: `wasPublished` — знімок
+  // стану, тож серед них і ті, хто публікувався раніше, а потім сховався.
   const deletions = thisWeek.filter(event => event.type === 'account_deleted');
   if (deletions.length) {
     const byReason = new Map();
@@ -672,13 +673,13 @@ const buildWeeklyReport = (events, now, { searchQueries = null } = {}) => {
       byReason.set(label, (byReason.get(label) || 0) + 1);
     });
     const fast = deletions.filter(event => event.meta && Number.isFinite(event.meta.accountAgeSec) && event.meta.accountAgeSec < 3600).length;
-    const unpublished = deletions.filter(event => event.meta && event.meta.wasPublished === false).length;
+    const notInFeed = deletions.filter(event => event.meta && event.meta.wasPublished === false).length;
     lines.push(
       '',
       `<b>Чому видаляли акаунти</b>: ${deletions.length}`,
       ...[...byReason.entries()].sort((a, b) => b[1] - a[1]).map(([label, times]) => `• ${escapeHtml(label)} — ${times}`),
       ...(fast ? [`Протягом години після реєстрації: ${fast}`] : []),
-      ...(unpublished ? [`Так і не опублікували анкету: ${unpublished}`] : []),
+      ...(notInFeed ? [`Не у публічній стрічці на момент запиту: ${notInFeed}`] : []),
     );
   }
   if (topCards.length) lines.push('', '<b>Найбільше інтересу</b>', ...topCards);

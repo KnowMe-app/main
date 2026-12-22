@@ -67,7 +67,8 @@ export const ACCOUNT_DELETION_REASON_TEXT_MAX = 300;
 
 const buildReasonPayload = ({ reason, reasonText } = {}) => {
   const code = ACCOUNT_DELETION_REASON_OPTIONS.some(option => option.value === reason) ? reason : '';
-  const text = String(reasonText || '').trim().slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX);
+  // «Не хочу вказувати» — без тексту, навіть якщо його встигли написати.
+  const text = code === 'prefer_not' ? '' : String(reasonText || '').trim().slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX);
   return {
     ...(code ? { reason: code } : {}),
     ...(text ? { reasonText: text } : {}),

@@ -490,13 +490,16 @@ const deleteAuthAndVerify = async (deps, uid) => {
  * причина (код) і, за бажання, кілька слів людини. Відомі лише перелічені
  * коди; невідомий код — як відсутній (видалення важливіше за анкету про
  * нього, тож відмови через причину не буває), текст обрізається до 300
- * знаків і без керівних символів. Текст без коду — це «Інше».
+ * знаків і без керівних символів. Текст без коду — це «Інше». «Не хочу
+ * вказувати» тексту не несе ніколи: людина відмовилась пояснювати, тож
+ * написане до цього вибору не зберігаємо (22.12).
  */
 const ACCOUNT_DELETION_REASONS = Object.freeze(['not_found', 'confusing', 'not_for_me', 'privacy', 'wanted_contact', 'other', 'prefer_not']);
 const ACCOUNT_DELETION_REASON_TEXT_MAX = 300;
 
 const normalizeAccountDeletionReason = ({ reason, reasonText } = {}) => {
   const code = typeof reason === 'string' && ACCOUNT_DELETION_REASONS.includes(reason) ? reason : '';
+  if (code === 'prefer_not') return { reason: code };
   const text = typeof reasonText === 'string'
     // eslint-disable-next-line no-control-regex
     ? reasonText.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, ACCOUNT_DELETION_REASON_TEXT_MAX).trim()
@@ -604,6 +607,11 @@ const requestAccountDeletion = async (deps, uid, { now = Date.now(), reason, rea
   const cardRoles = isPlainObject(card) ? card.role : null;
   const role = Array.isArray(cardRoles) ? cardRoles.filter(item => typeof item === 'string').join(',') : (typeof cardRoles === 'string' ? cardRoles : '');
   const accountAgeSec = accountAgeSeconds(authUser, now);
+  // Повтор без причини не стирає ту, що людина дала першого разу, а нова
+  // відповідь замінює попередню цілком: злиті по полях, вони лишали б старий
+  // текст під новою причиною — і навіть під «Не хочу вказувати».
+  const answer = normalizeAccountDeletionReason({ reason, reasonText });
+  const answerToStore = answer.reason || !isPlainObject(previous) ? answer : normalizeAccountDeletionReason(previous);
 
   const updates = {
     [`${ACCOUNT_DELETIONS_ROOT}/${uid}`]: {
@@ -611,9 +619,7 @@ const requestAccountDeletion = async (deps, uid, { now = Date.now(), reason, rea
       // саме за ним.
       requestedAt: isPlainObject(previous) && Number.isFinite(previous.requestedAt) ? previous.requestedAt : now,
       via: 'self',
-      // Повтор без причини не стирає ту, що людина дала першого разу.
-      ...normalizeAccountDeletionReason(isPlainObject(previous) ? { reason: previous.reason, reasonText: previous.reasonText } : {}),
-      ...normalizeAccountDeletionReason({ reason, reasonText }),
+      ...answerToStore,
       // Повтор після збою знімка не переписує: перший запит уже прибрав
       // анкету зі стрічки, і «була опублікована» читалось би як «ні».
       ...(previous ? pickDeletionSnapshot(previous) : {

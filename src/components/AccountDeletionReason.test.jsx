@@ -34,6 +34,27 @@ describe('AccountDeletionReason', () => {
     expect(values).toEqual(expect.arrayContaining(['wanted_contact', 'prefer_not']));
   });
 
+  // 22.12 (рев'ю PR #3572): написаний раніше текст не мусить піти на сервер.
+  it('«Не хочу вказувати» стирає написане й прибирає поле; інша причина повертає його порожнім', () => {
+    const valueRef = { current: { reason: '', reasonText: '' } };
+    const { unmount } = render(<AccountDeletionReason language="uk" valueRef={valueRef} required />);
+    fireEvent.click(screen.getByLabelText('Інше'));
+    fireEvent.change(screen.getByLabelText('Кілька слів, якщо хочете'), { target: { value: 'мій текст' } });
+    expect(valueRef.current).toEqual({ reason: 'other', reasonText: 'мій текст' });
+
+    fireEvent.click(screen.getByLabelText('Не хочу вказувати'));
+    expect(valueRef.current).toEqual({ reason: 'prefer_not', reasonText: '' });
+    expect(screen.queryByLabelText('Кілька слів, якщо хочете')).toBeNull();
+
+    // Збій видалення може перемонтувати питання — стан береться з ref.
+    unmount();
+    render(<AccountDeletionReason language="uk" valueRef={valueRef} required />);
+    expect(screen.getByLabelText('Не хочу вказувати').checked).toBe(true);
+    fireEvent.click(screen.getByLabelText('Інше'));
+    expect(screen.getByLabelText('Кілька слів, якщо хочете').value).toBe('');
+    expect(valueRef.current).toEqual({ reason: 'other', reasonText: '' });
+  });
+
   it('необовʼязковий режим лишає старий підпис', () => {
     render(<AccountDeletionReason language="uk" valueRef={{ current: {} }} />);
     expect(screen.getByText('Чому ви йдете? (необовʼязково)')).toBeTruthy();
