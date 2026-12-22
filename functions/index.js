@@ -624,6 +624,8 @@ const accountDeletionDeps = () => {
     deleteFiles: prefix => getStorage().bucket().deleteFiles({ prefix }),
     deleteAuthUser: id => getAuth().deleteUser(id),
     getAuthUser: id => getAuth().getUser(id),
+    // Журнал дій — щоб відрізнити «ніколи не публікувала» від «сховала раніше».
+    listActivityEvents: (since, until) => buildActivityDeps().db.queryEventsBetween(since, until),
     // Firestore-копії анкети (`users`, `newUsers`): застосунок їх більше не
     // читає, але дані там лежать. Немає бази Firestore — крок падає й
     // потрапляє у `failed`, решту очищення це не зупиняє.

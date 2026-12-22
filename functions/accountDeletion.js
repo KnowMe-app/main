@@ -558,9 +558,39 @@ const countFilledCardFields = card => (isPlainObject(card)
     && !(Array.isArray(value) && value.length === 0)).length
   : 0);
 
+const PUBLICATION_HISTORY_MS = 30 * 24 * 60 * 60 * 1000;
+const PUBLICATION_STATES = Object.freeze(['feed', 'liked', 'hidden', 'never', 'none30d', 'unknown']);
+
+/**
+ * Що було з публікацією анкети до запиту на видалення (22.12, на прохання
+ * власниці продукту: «максимум інформації»).
+ *
+ * Сама картка знає лише стан на зараз: «ніколи не публікувала» і «сховала
+ * вчора» в ній однакові. Різницю бачить журнал `adminActivity/events`, але
+ * лише за 30 днів, тож «ніколи» кажемо тільки про акаунт, молодший за журнал.
+ * `events` — `null`, коли журнал не прочитався.
+ */
+const describePublicationHistory = ({ card, events, uid, accountAgeSec }) => {
+  const own = (Array.isArray(events) ? events : []).filter(event => isPlainObject(event) && event.card === uid);
+  const lastAt = type => own.filter(event => event.type === type).reduce((max, event) => Math.max(max, Number(event.t) || 0), 0);
+  const publishedAt = lastAt('profile_published');
+  const hiddenAt = lastAt('profile_hidden');
+  const inFeed = isPlainObject(card) && typeof card.feedDate === 'string' && card.feedDate !== '';
+  let publication = 'none30d';
+  if (inFeed) publication = 'feed';
+  else if (isPlainObject(card) && card.audience === 'liked') publication = 'liked';
+  else if (publishedAt || hiddenAt) publication = 'hidden';
+  else if (!Array.isArray(events)) publication = 'unknown';
+  else if (Number.isFinite(accountAgeSec) && accountAgeSec * 1000 < PUBLICATION_HISTORY_MS) publication = 'never';
+  return { publication, ...(publishedAt ? { publishedAt } : {}), ...(hiddenAt && !inFeed ? { hiddenAt } : {}) };
+};
+
 /** Знімок аналітики з наявного запису черги (для повтору). */
 const pickDeletionSnapshot = entry => ({
   ...(typeof entry.wasPublished === 'boolean' ? { wasPublished: entry.wasPublished } : {}),
+  ...(PUBLICATION_STATES.includes(entry.publication) ? { publication: entry.publication } : {}),
+  ...(Number(entry.publishedAt) > 0 ? { publishedAt: Number(entry.publishedAt) } : {}),
+  ...(Number(entry.hiddenAt) > 0 ? { hiddenAt: Number(entry.hiddenAt) } : {}),
   ...(Number.isFinite(entry.accountAgeSec) ? { accountAgeSec: entry.accountAgeSec } : {}),
   ...(Number.isFinite(entry.filledFields) ? { filledFields: entry.filledFields } : {}),
   ...(typeof entry.role === 'string' && entry.role ? { role: entry.role } : {}),
@@ -607,6 +637,9 @@ const requestAccountDeletion = async (deps, uid, { now = Date.now(), reason, rea
   const cardRoles = isPlainObject(card) ? card.role : null;
   const role = Array.isArray(cardRoles) ? cardRoles.filter(item => typeof item === 'string').join(',') : (typeof cardRoles === 'string' ? cardRoles : '');
   const accountAgeSec = accountAgeSeconds(authUser, now);
+  const publicationEvents = previous || !deps.listActivityEvents
+    ? null
+    : await deps.listActivityEvents(now - PUBLICATION_HISTORY_MS, now).catch(() => null);
   // Повтор без причини не стирає ту, що людина дала першого разу, а нова
   // відповідь замінює попередню цілком: злиті по полях, вони лишали б старий
   // текст під новою причиною — і навіть під «Не хочу вказувати».
@@ -624,6 +657,7 @@ const requestAccountDeletion = async (deps, uid, { now = Date.now(), reason, rea
       // анкету зі стрічки, і «була опублікована» читалось би як «ні».
       ...(previous ? pickDeletionSnapshot(previous) : {
         wasPublished: isPlainObject(card) && typeof card.feedDate === 'string' && card.feedDate !== '',
+        ...describePublicationHistory({ card, events: publicationEvents, uid, accountAgeSec }),
         filledFields: countFilledCardFields(card),
         ...(accountAgeSec !== null ? { accountAgeSec } : {}),
         ...(role ? { role } : {}),
@@ -870,6 +904,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
 module.exports = {
   ACCOUNT_DELETION_REASONS,
   normalizeAccountDeletionReason,
+  describePublicationHistory,
   pickRecentSearchQueries,
   buildAdminActivityUpdates,
   buildAdminActivityDedupUpdates,

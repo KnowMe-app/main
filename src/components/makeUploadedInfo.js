@@ -1,3 +1,5 @@
+import { mergePhoneVersions } from './inputValidations';
+
 export const makeUploadedInfo = (existingData, state, overwrite) => {
   console.log('[ProfileSaveDebug] makeUploadedInfo:start', {
     overwrite,
@@ -113,6 +115,10 @@ export const makeUploadedInfo = (existingData, state, overwrite) => {
       } else if (!Array.isArray(state[field])){
         console.log('Якщо ЕxistingData не масив та state не масив, то створюємо масив', state[field], existingData[field]);
         uploadedInfo[field] = [existingData[field], state[field]];
+      } else if (field === 'phone') {
+        // Порядок версій несе стейт: остання — поточний номер. Склеєні в один
+        // старі номери при цьому розділяються (`splitPhoneNumbers`).
+        uploadedInfo[field] = mergePhoneVersions(existingData[field], state[field]);
       } else {
         console.log('ЕxistingData це не масив, а стейт це масив, дописуємо нові значення в масив', uploadedInfo.name);
         const updatedField = state[field].filter(item => !isDeepEqual(item, existingData[field]));

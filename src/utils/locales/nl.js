@@ -215,6 +215,7 @@ const BY_UK = {
   'Ваша анкета не опублікована': 'Uw profiel is niet gepubliceerd',
   'Її не видно в стрічці, а подробиці й контакти закриті для інших. Можна просто вийти й повернутися, коли буде зручно, — дані збережуться.': 'Het staat niet in de feed, en de details en contactgegevens zijn afgeschermd voor anderen. U kunt gewoon uitloggen en terugkomen wanneer het u uitkomt – uw gegevens blijven bewaard.',
   'Вийти з акаунта': 'Uitloggen',
+  'Збережено кілька номерів. Основний — +{phone}': 'Meerdere nummers opgeslagen. Hoofdnummer: +{phone}',
   'Кілька слів, якщо хочете': 'Een paar woorden, als u wilt',
   'Можемо допомогти особисто': 'We kunnen u persoonlijk helpen',
   'Не знайшли потрібне чи щось незрозуміло — напишіть координаторові, підберемо анкети разом.': 'Niet gevonden wat u nodig hebt of is iets onduidelijk? Stuur een coördinator een bericht, dan zoeken we samen profielen.',

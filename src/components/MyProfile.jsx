@@ -34,7 +34,7 @@ import { PROFILE_ROLE_OPTIONS } from '../utils/profileRoleOptions';
 import { stripSectionEmoji } from '../utils/sectionTitle';
 import { listViewerRoles, resolveViewerCurrentRole } from '../utils/matchingPeerVisibility';
 import { buildMatchingCardProjection, expandMatchingCard, parseHiddenRoles } from '../utils/matchingCardIndex';
-import { formatDateToDisplay, normalizePhoneValue } from './inputValidations';
+import { formatDateToDisplay, mergePhoneVersions, normalizePhoneFieldValue } from './inputValidations';
 import LastDeliveryField from './LastDeliveryField';
 import { readPastDateIssue } from '../utils/profileDate';
 import { readDeliveryDate } from '../utils/deliveryDateInput';
@@ -1789,6 +1789,13 @@ const normalizeMyProfileData = (data = {}) => Object.entries(data).reduce((acc, 
 // Анкета з бази (чи з памʼяті пристрою — та сама форма) → значення форми й
 // ролі. Один шлях на обидва джерела, щоб кешований показ не розходився зі
 // свіжим.
+// Незбережені правки для показу: кілька номерів телефону чекають запису
+// масивом, а поле показує поточний.
+const pendingFieldsForView = uid => {
+  const { fields } = readPendingProfileEdits(uid);
+  return Array.isArray(fields.phone) ? { ...fields, phone: getCurrentValue(fields.phone) } : fields;
+};
+
 const buildMyProfileView = existingData => {
   // Роль показуємо ту саму, за якою гортає стрічка, — з картки: її несе
   // `role` зведеної анкети. Колись форма брала роль з Firestore, куди її
@@ -1818,7 +1825,7 @@ const readCachedMyProfileView = () => {
   const view = buildMyProfileView(data);
   // Незбережене з минулої вкладки (`utils/myProfilePendingEdits`) — поверх
   // кеша: людина бачить свою правку, а не те, що встигла записати база.
-  return { uid, ...view, loadedProfile: { ...view.loadedProfile, ...readPendingProfileEdits(uid).fields } };
+  return { uid, ...view, loadedProfile: { ...view.loadedProfile, ...pendingFieldsForView(uid) } };
 };
 
 // Чи є в браузера мережа — для плашки «Ще не збережено». Звʼязок із базою
@@ -2061,7 +2068,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   }, []);
 
   const mergeLoadedProfileData = useCallback((loadedData, uid) => {
-    const pendingFields = readPendingProfileEdits(uid).fields;
+    const pendingFields = pendingFieldsForView(uid);
     Object.keys(pendingFields).forEach(name => editedFieldsRef.current.add(name));
     setState(prevState => {
       const protectedFields = editedFieldsRef.current;
@@ -2154,7 +2161,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // `formatDate` перекрутила б «2019-05» на «20.19.05».
   const normalizeFieldValue = (name, value, field) => (
     name === 'phone'
-      ? normalizePhoneValue(value)
+      ? normalizePhoneFieldValue(value)
       : name === 'lastDelivery'
         ? String(value ?? '').trim()
         : normalizeProfileFieldInput(name, inputUpdateValue(value, field))
@@ -2179,6 +2186,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   };
 
   const saveFieldValue = (name, value, field) => {
+    // Кілька номерів в одному полі телефону — масив (`normalizePhoneFieldValue`):
+    // пишуться всі, а поле показує поточний, як і після перезавантаження.
     const updatedValue = normalizeFieldValue(name, value, field);
     if (adminProfileState && updatedValue === normalizeFieldValue(name, normalizeMyProfileData(adminProfileState)[name] ?? '', field)) return;
     editedFieldsRef.current.add(name);
@@ -2187,19 +2196,24 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     if (!isAdminEditor) rememberPendingProfileEdit(userId || stateRef.current.userId, name, updatedValue, { searchId: isSearchIdIndexedField(name) });
     setMissing(prev => ({ ...prev, [name]: false }));
 
-    const nextState = {
-      ...stateRef.current,
-      [name]: updatedValue,
-    };
+    const shownState = { ...stateRef.current, [name]: getCurrentValue(updatedValue) };
+    const nextState = { ...shownState, [name]: updatedValue };
 
-    stateRef.current = nextState;
-    setState(nextState);
+    stateRef.current = shownState;
+    setState(shownState);
+    if (name === 'phone' && Array.isArray(updatedValue)) {
+      toast.success(uiText('Збережено кілька номерів. Основний — +{phone}', language, { phone: getCurrentValue(updatedValue) }));
+    }
     // Індексується кожне поле, яке в `searchId` взагалі живе, а не сам лише
     // телефон. Умова була саме про телефон — і анкета з прізвищем, поштою чи
     // телеграмом, набраними тут, за ними не знаходилась: поза цією гілкою
     // `syncUserSearchIdIndex` з «Мого профілю» не викликається ніде, а
     // `updateDataInRealtimeDB` індексу не чіпає взагалі.
-    if (isAdminEditor) return adminProfile.onCommit(nextState, name);
+    if (isAdminEditor) {
+      return adminProfile.onCommit(Array.isArray(updatedValue)
+        ? { ...nextState, [name]: mergePhoneVersions(adminProfileState?.[name], updatedValue) }
+        : nextState, name);
+    }
     triggerAutosave(nextState, { searchIdFields: isSearchIdIndexedField(name) ? [name] : [] });
   };
 
@@ -3395,6 +3409,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             uploadedInfo[field] = normalizedProfileData[field];
           }
         });
+        // Кілька набраних номерів дописуються до історії, а не замість неї.
+        if (Array.isArray(normalizedProfileData.phone)) {
+          uploadedInfo.phone = mergePhoneVersions(existingData.phone, normalizedProfileData.phone);
+        }
         delete uploadedInfo.password;
         // Галерея пише окремо. Правка анкети, поки Storage ще відповідає,
         // не має переписати перелік фото, який інший запит щойно зберіг.
