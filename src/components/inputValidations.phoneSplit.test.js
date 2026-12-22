@@ -1,5 +1,8 @@
 import { mergePhoneVersions, normalizePhoneFieldValue, splitPhoneNumbers } from './inputValidations';
 import { makeUploadedInfo } from './makeUploadedInfo';
+import { buildAuthProfilePayload } from './authProfilePersistence';
+
+jest.mock('./config', () => ({}));
 
 // Кейс 22.12: «номер 1, номер 2» в одному полі ставало 24-значним номером.
 const A = '380501112233';
@@ -53,5 +56,12 @@ describe('кілька номерів в одному полі телефону'
     expect(mergePhoneVersions(['380670000000', A], [B, A])).toEqual(['380670000000', B, A]);
     expect(makeUploadedInfo({ phone: `${A}${B}` }, { phone: [B, A] }, 'phone').phone).toEqual([B, A]);
     expect(makeUploadedInfo({ phone: A }, { phone: [B, A] }).phone).toEqual([B, A]);
+  });
+
+  it('реєстрація гостя пише обидва номери з чернетки', () => {
+    const payload = phone => buildAuthProfilePayload({ email: 'a@b.c', userId: 'u', todayDays: '1', todayDash: '1', extraProfileData: { phone } });
+    expect(payload(`${A}, ${B}`).phone).toEqual([B, A]);
+    expect(payload(A).phone).toBe(A);
+    expect('phone' in payload('')).toBe(true);
   });
 });

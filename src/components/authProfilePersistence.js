@@ -4,6 +4,7 @@ import {
   syncUserSearchKeyIndex,
   updateDataInRealtimeDB,
 } from './config';
+import { normalizePhoneFieldValue } from './inputValidations';
 
 export const MY_PROFILE_DRAFT_STORAGE_KEY = 'myProfileDraft';
 export const MY_PROFILE_ROUTE = '/my-profile';
@@ -92,6 +93,8 @@ export const buildAuthProfilePayload = ({
   extraProfileData = {},
 }) => ({
   ...extraProfileData,
+  // Гість міг вписати кілька номерів в одне поле — в анкету лягають усі.
+  ...(extraProfileData.phone ? { phone: normalizePhoneFieldValue(extraProfileData.phone) } : {}),
   email,
   areTermsConfirmed: todayDays,
   ...(isRegistration ? { registrationDate: todayDays } : {}),

@@ -625,7 +625,7 @@ const accountDeletionDeps = () => {
     deleteAuthUser: id => getAuth().deleteUser(id),
     getAuthUser: id => getAuth().getUser(id),
     // Журнал дій — щоб відрізнити «ніколи не публікувала» від «сховала раніше».
-    listActivityEvents: (since, until) => buildActivityDeps().db.queryEventsBetween(since, until),
+    listActivityEvents: (since, until) => buildActivityDeps().db.queryEventsBetween(since, until, { completeOnly: true }),
     // Firestore-копії анкети (`users`, `newUsers`): застосунок їх більше не
     // читає, але дані там лежать. Немає бази Firestore — крок падає й
     // потрапляє у `failed`, решту очищення це не зупиняє.
@@ -978,7 +978,9 @@ const buildActivityDeps = () => {
       // Увесь проміжок сторінками: відлік дайджесту вже посунуто, і подія,
       // що не влізла б в одну сторінку, не потрапила б ні в цей дайджест, ні
       // в наступний. Стеля — 20 сторінок (10 тис. подій) на дайджест.
-      queryEventsBetween: async (since, until) => {
+      // `completeOnly` — для питань «чи було таке взагалі»: обрізаний журнал
+      // відповів би «ні» там, де події просто не влізли, тож тоді — `null`.
+      queryEventsBetween: async (since, until, { completeOnly = false } = {}) => {
         const rows = [];
         let cursor = null;
         for (let page = 0; page < 20; page += 1) {
@@ -993,9 +995,9 @@ const buildActivityDeps = () => {
             rows.push(value);
             cursor = { t: value && value.t, key: child.key };
           });
-          if (count < 500) break;
+          if (count < 500) return rows;
         }
-        return rows;
+        return completeOnly ? null : rows;
       },
       // Прибирання — доки не вичищено весь прострочений проміжок, а не одна
       // порція на день: інакше на жвавій базі журнал з іменами жив би довше

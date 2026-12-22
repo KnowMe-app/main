@@ -34,7 +34,7 @@ import { PROFILE_ROLE_OPTIONS } from '../utils/profileRoleOptions';
 import { stripSectionEmoji } from '../utils/sectionTitle';
 import { listViewerRoles, resolveViewerCurrentRole } from '../utils/matchingPeerVisibility';
 import { buildMatchingCardProjection, expandMatchingCard, parseHiddenRoles } from '../utils/matchingCardIndex';
-import { formatDateToDisplay, mergePhoneVersions, normalizePhoneFieldValue } from './inputValidations';
+import { formatDateToDisplay, mergePhoneVersions, normalizePhoneFieldValue, splitPhoneNumbers } from './inputValidations';
 import LastDeliveryField from './LastDeliveryField';
 import { readPastDateIssue } from '../utils/profileDate';
 import { readDeliveryDate } from '../utils/deliveryDateInput';
@@ -2196,12 +2196,18 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     if (!isAdminEditor) rememberPendingProfileEdit(userId || stateRef.current.userId, name, updatedValue, { searchId: isSearchIdIndexedField(name) });
     setMissing(prev => ({ ...prev, [name]: false }));
 
-    const shownState = { ...stateRef.current, [name]: getCurrentValue(updatedValue) };
+    // У гостя бази ще немає: єдине сховище — чернетка, а в неї лягає показане.
+    // Тож у полі лишаються всі номери, а масивом їх робить реєстрація
+    // (`buildAuthProfilePayload`, `cleanCandidateDraft`).
+    const isGuest = !isAdminEditor && !userId && !stateRef.current.userId;
+    const severalPhones = name === 'phone' && Array.isArray(updatedValue);
+    const shownValue = isGuest && severalPhones ? splitPhoneNumbers(value).join(', ') : getCurrentValue(updatedValue);
+    const shownState = { ...stateRef.current, [name]: shownValue };
     const nextState = { ...shownState, [name]: updatedValue };
 
     stateRef.current = shownState;
     setState(shownState);
-    if (name === 'phone' && Array.isArray(updatedValue)) {
+    if (severalPhones && !isGuest) {
       toast.success(uiText('Збережено кілька номерів. Основний — +{phone}', language, { phone: getCurrentValue(updatedValue) }));
     }
     // Індексується кожне поле, яке в `searchId` взагалі живе, а не сам лише
@@ -3227,6 +3233,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
         const nextState = {
           ...stateRef.current,
           ...uploadedInfo,
+          ...(uploadedInfo.phone ? { phone: getCurrentValue(uploadedInfo.phone) } : {}),
           password: stateRef.current.password,
         };
         stateRef.current = nextState;
@@ -3403,6 +3410,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
           ...profileData,
           userRole: profileData.userRole || 'ed',
         });
+        // У стані після реєстрації ще може стояти «номер 1, номер 2» гостя.
+        if (normalizedProfileData.phone) normalizedProfileData.phone = normalizePhoneFieldValue(normalizedProfileData.phone);
         const uploadedInfo = makeUploadedInfo(existingData, normalizedProfileData);
         directFields.forEach(field => {
           if (Object.prototype.hasOwnProperty.call(normalizedProfileData, field)) {
