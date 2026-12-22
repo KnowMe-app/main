@@ -11,6 +11,7 @@
  * створений акаунт. Анонімного входу Firebase тут немає й не буде — для
  * правил така сесія нічим не відрізнялась би від агенції.
  */
+import { normalizePhoneFieldValue } from 'components/inputValidations';
 import { getCurrentValue } from '../components/getCurrentValue';
 import { rememberPendingProfileEdit } from './myProfilePendingEdits';
 import { isSearchIdIndexedField } from './searchKeyUtils';
@@ -83,7 +84,9 @@ export const CANDIDATE_DRAFT_SKIPPED_FIELDS = new Set([
 export const cleanCandidateDraft = draft => Object.fromEntries(Object.entries(draft || {})
   .filter(([name, value]) => !CANDIDATE_DRAFT_SKIPPED_FIELDS.has(name)
     && !name.startsWith('__')
-    && String(getCurrentValue(value) ?? '').trim() !== ''));
+    && String(getCurrentValue(value) ?? '').trim() !== '')
+  // Кілька номерів, вписаних гостем в одне поле, — версіями, як у базі.
+  .map(([name, value]) => [name, name === 'phone' ? normalizePhoneFieldValue(value) : value]));
 
 export const readCandidateDraftFields = () => {
   try {

@@ -47,6 +47,11 @@ describe('вхід кандидатки через Telegram', () => {
     expect(readCandidateDraftFields()).toEqual({ name: 'Олена', surname: ['Стара', 'Нова'] });
   });
 
+  it('кілька номерів з чернетки гостя доходять до анкети всі, основний — перший', () => {
+    localStorage.setItem('myProfileDraft', JSON.stringify({ phone: '380501112233, 380934445566' }));
+    expect(readCandidateDraftFields()).toEqual({ phone: ['380934445566', '380501112233'] });
+  });
+
   // Спільне для пошти, Google і Telegram: набране до входу лягає лише в
   // порожні поля наявного акаунта, роль і службове — ніколи.
   it('доливає набране в порожні поля наявного акаунта', () => {

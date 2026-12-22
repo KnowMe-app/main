@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { AccountDeletionQueue, describePurgeSteps } from './AddNewProfileAccountDeletions';
+import { AccountDeletionQueue, describeDeletionSnapshot, describePurgeSteps } from './AddNewProfileAccountDeletions';
 import { analyzeDeletedAccount, listPendingAccountDeletions, purgeDeletedAccount } from 'utils/accountDeletion';
 
 jest.mock('./config', () => ({ auth: { app: {}, currentUser: { uid: 'admin' } } }));
@@ -29,6 +29,16 @@ const PLAN = {
 };
 
 const ITEM = { uid: 'abcdefghijklmnopqrst1234', name: 'Оксана К.', role: 'ed', requestedAt: 1, authDeletedAt: 2, hasCard: true };
+
+describe('describeDeletionSnapshot', () => {
+  it('вік акаунта, заповненість і точний стан публікації; старий запис — без вигадок', () => {
+    expect(describeDeletionSnapshot({ accountAgeSec: 65, filledFields: 2, wasPublished: false, publication: 'never' }))
+      .toEqual(['Видалила через 1 хв після реєстрації', 'Заповнено полів: 2', 'Анкета: ніколи не публікувала']);
+    expect(describeDeletionSnapshot({ publication: 'hidden', hiddenAt: 1 })[0]).toMatch(/сховала до видалення \(знята /);
+    expect(describeDeletionSnapshot({ wasPublished: false })).toEqual(['Анкета: не була в публічній стрічці']);
+    expect(describeDeletionSnapshot({})).toEqual([]);
+  });
+});
 
 describe('AccountDeletionQueue', () => {
   beforeEach(() => {

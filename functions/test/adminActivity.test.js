@@ -393,7 +393,7 @@ test('видалення акаунта: причина, публікація й
   assert.ok(!event.meta.reasonText.includes('0501234567'));
   const { html } = activity.buildInstantMessage({ ...event, t: 1, actorInfo: { name: 'Оксана', role: 'ip' } });
   assert.match(html, /Причина: не знайшла те, що шукала — «Шукала СМ/);
-  assert.match(html, /Анкету не публікувала/);
+  assert.match(html, /Анкета не була в публічній стрічці на момент запиту/);
   assert.match(html, /«Сурогатна мати» · категорія СМ, шукала · знайдено 0/);
   assert.match(html, /«Олена» · знайдено 2/);
 });
@@ -413,7 +413,7 @@ test('видалення акаунта: вік акаунта й заповне
     'Видалила через 1 хв після реєстрації',
     'Заповнено полів анкети: 2',
     'Причину не вказано',
-    'Анкету не публікувала',
+    'Анкета не була в публічній стрічці на момент запиту',
     'Пошуком не користувалась',
   ].join('\n'));
   assert.match(activity.describeAccountDeletion({ accountAgeSec: 40 }), /через 40 с/);
@@ -521,6 +521,31 @@ test('контакти ще не записані — читаються вдр�
   const result = await activity.findPossibleDuplicateCards(NEW_UID, deps);
   assert.equal(slept, 1);
   assert.deepEqual(result.duplicates.map(item => item.id), ['TG0007']);
+});
+
+// 22.12: «ніколи не публікувала» і «сховала до видалення» — різні історії.
+test('видалення акаунта: історія публікації — у сповіщенні', () => {
+  const describe = after => {
+    const [event] = activity.classifyAccountDeletion({ uid: USER, before: null, after: { requestedAt: 1, wasPublished: false, ...after } });
+    return activity.describeAccountDeletion(event.meta);
+  };
+  assert.match(describe({ publication: 'never' }), /Анкету ніколи не публікувала/);
+  assert.match(
+    describe({ publication: 'hidden', publishedAt: Date.parse('2026-12-10T10:00:00Z'), hiddenAt: Date.parse('2026-12-12T10:00:00Z') }),
+    /Анкету публікувала, але сховала до видалення \(опублікована 10\.12, знята 12\.12\)/,
+  );
+  assert.match(describe({ publication: 'liked' }), /лише вподобаним/);
+  assert.match(describe({ publication: 'none30d' }), /раніше — невідомо/);
+  assert.match(describe({ publication: 'hacked' }), /не була в публічній стрічці на момент запиту/);
+});
+
+test('тижневий звіт: хто не у стрічці — з розбивкою', () => {
+  const event = (publication, index) => ({
+    type: 'account_deleted', t: NOON - 1000 * (index + 1), actor: `u${index}`, card: `u${index}`,
+    meta: { wasPublished: publication === 'feed', ...(publication ? { publication } : {}) },
+  });
+  const { html } = activity.buildWeeklyReport(['never', 'never', 'hidden', 'feed', ''].map(event), NOON);
+  assert.match(html, /Не у публічній стрічці на момент запиту: 4 \(сховали раніше — 1, ніколи не публікували — 2\)/);
 });
 
 // 21.12: тижневий звіт зводить причини видалень — що саме виправляти.

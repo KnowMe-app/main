@@ -22,6 +22,7 @@ const {
   listAccountDeletionQueue,
   listShareTokens,
   normalizeAccountDeletionReason,
+  describePublicationHistory,
   pickRecentSearchQueries,
   purgeAccountData,
   requestAccountDeletion,
@@ -189,7 +190,7 @@ test('крок людини: анкета ховається, посилання
   const result = await requestAccountDeletion(deps, UID, { now: 1000 });
   assert.deepEqual(result, { status: 'requested', authDeleted: true });
   assert.deepEqual(updates[0], {
-    [`accountDeletions/${UID}`]: { requestedAt: 1000, via: 'self', wasPublished: true, filledFields: 1 },
+    [`accountDeletions/${UID}`]: { requestedAt: 1000, via: 'self', wasPublished: true, publication: 'feed', filledFields: 1 },
     [`matchingCards/${UID}/feedDate`]: false,
     [`matchingCards/${UID}/audience`]: null,
     'profileShares/tokentokentoken1': null,
@@ -211,6 +212,35 @@ test('крок людини: картки-привида не заводить, 
     [`accountDeletions/${UID}`]: { requestedAt: 500, via: 'self' },
     [`pushTokens/${UID}`]: null,
   });
+});
+
+// 22.12: журнал відрізняє «ніколи не публікувала» від «сховала раніше».
+test('історія публікації: стрічка, вподобані, сховала, ніколи, журнал замалий чи недоступний', () => {
+  const DAY = 86400;
+  const history = (card, events, accountAgeSec = null) => describePublicationHistory({ card, events, uid: UID, accountAgeSec });
+  const published = { card: UID, type: 'profile_published', t: 10 };
+  const hidden = { card: UID, type: 'profile_hidden', t: 20 };
+  assert.deepEqual(history({ feedDate: '2026-12-01' }, [published]), { publication: 'feed', publishedAt: 10 });
+  assert.deepEqual(history({ feedDate: false, audience: 'liked' }, []), { publication: 'liked' });
+  assert.deepEqual(history({ feedDate: false }, [published, hidden]), { publication: 'hidden', publishedAt: 10, hiddenAt: 20 });
+  assert.deepEqual(history({ feedDate: false }, [{ ...published, card: 'хтось інший' }], 60), { publication: 'never' });
+  assert.deepEqual(history({ feedDate: false }, [], 90 * DAY), { publication: 'none30d' });
+  assert.deepEqual(history({ feedDate: false }, null, 60), { publication: 'unknown' });
+});
+
+test('крок людини: історія публікації лягає в чергу, збій журналу видалення не зупиняє', async () => {
+  const card = { [`matchingCards/${UID}`]: { feedDate: false } };
+  const run = async listActivityEvents => {
+    const { deps, updates } = fakeDeps(card, { listActivityEvents });
+    const result = await requestAccountDeletion(deps, UID, { now: 5000 });
+    assert.equal(result.status, 'requested');
+    return updates[0][`accountDeletions/${UID}`];
+  };
+  const entry = await run(async () => [{ card: UID, type: 'profile_hidden', t: 4000 }]);
+  assert.equal(entry.publication, 'hidden');
+  assert.equal(entry.hiddenAt, 4000);
+  assert.equal(listAccountDeletionQueue({ [UID]: entry })[0].hiddenAt, 4000);
+  assert.equal((await run(async () => { throw new Error('offline'); })).publication, 'unknown');
 });
 
 test('крок людини: вимкнений акаунт не чіпається', async () => {
@@ -244,7 +274,7 @@ test('крок людини: причина лягає в запис черги,
   const { deps, updates } = fakeDeps({}, { getAuthUser: async () => { throw notFound(); } });
   await requestAccountDeletion(deps, UID, { now: 1000, reason: 'not_found', reasonText: 'Не знайшла сурогатну маму' });
   assert.deepEqual(updates[0][`accountDeletions/${UID}`], {
-    requestedAt: 1000, via: 'self', reason: 'not_found', reasonText: 'Не знайшла сурогатну маму', wasPublished: false, filledFields: 0,
+    requestedAt: 1000, via: 'self', reason: 'not_found', reasonText: 'Не знайшла сурогатну маму', wasPublished: false, publication: 'unknown', filledFields: 0,
   });
 
   const retry = fakeDeps({ [`accountDeletions/${UID}`]: { requestedAt: 1000, reason: 'not_found', reasonText: 'x' } }, {
@@ -285,6 +315,7 @@ test('крок людини: знімок аналітики — роль, пу�
     via: 'self',
     reason: 'not_found',
     wasPublished: false,
+    publication: 'unknown',
     filledFields: 1,
     role: 'ip',
     recentSearchQueries: [{ query: 'Сурогатна мати', updatedAt: 5, resultsCount: 0, intent: 'sm', intentChoice: 'find' }],

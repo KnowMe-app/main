@@ -275,17 +275,69 @@ export const normalizePhoneValue = number => {
 };
 
 
-export const normalizePhoneFieldValue = value => {
-  if (Array.isArray(value)) {
-    return value.map(item => normalizePhoneValue(item));
-  }
+const PHONE_MIN_DIGITS = 8;
+// Міжнародний номер не довший за 15 цифр (E.164), тож 20 і більше цифр, що
+// без остачі діляться на українські номери, — це кілька номерів.
+const GLUED_UKRAINE_PHONES = /^(?:(?:380|80|0)[1-9]\d{8}){2,}$/;
 
+/**
+ * Кілька номерів, набраних в одному полі, — окремими номерами, у порядку
+ * набору.
+ *
+ * Кейс 22.12: людина вписала «номер 1, номер 2», а нормалізація лишала самі
+ * цифри, і в анкету лягав один 24-значний «номер», за яким не подзвонити.
+ * Склеєне вже в базі розділяється так само. Ділимо лише тоді, коли кожна
+ * частина сама схожа на номер: «067-123,45,67» — один номер.
+ */
+export const splitPhoneNumbers = value => {
+  const raw = String(value ?? '');
+  const digitsOf = text => text.replace(/\D/g, '');
+  const splitGlued = part => {
+    const digits = digitsOf(part);
+    if (GLUED_UKRAINE_PHONES.test(digits)) return digits.match(/(?:380|80|0)[1-9]\d{8}/g);
+    if (digits.length > 15) {
+      const words = part.trim().split(/\s+/);
+      if (words.length > 1 && words.every(word => digitsOf(word).length >= PHONE_MIN_DIGITS)) return words;
+    }
+    return [part];
+  };
+  const parts = raw.split(/[,;/|\r\n]+|\p{L}+|(?=\+)/u).filter(part => digitsOf(part));
+  const separate = parts.length > 1 && parts.every(part => digitsOf(part).length >= PHONE_MIN_DIGITS);
+  const numbers = (separate ? parts : [raw]).flatMap(splitGlued).map(normalizePhoneValue).filter(Boolean);
+  return [...new Set(numbers)];
+};
+
+const keepLastOccurrences = list => list.filter((item, index) => list.lastIndexOf(item) === index);
+
+/**
+ * Телефон для запису. Масив — історія версій, поточна остання
+ * (`getCurrentValue`), тож з кількох номерів одного поля перший — основний —
+ * стає останнім, а решта лягають перед ним.
+ */
+export const normalizePhoneFieldValue = value => {
   if (value === undefined || value === null) {
     return value;
   }
 
-  return normalizePhoneValue(value);
+  const toVersions = item => {
+    const numbers = splitPhoneNumbers(item);
+    return numbers.length > 1 ? numbers.reverse() : [normalizePhoneValue(item)];
+  };
+
+  if (Array.isArray(value)) {
+    const versions = value.map(toVersions);
+    const flat = versions.flat();
+    return versions.some(list => list.length > 1) ? keepLastOccurrences(flat) : flat;
+  }
+
+  const versions = toVersions(value);
+  return versions.length > 1 ? versions : versions[0];
 };
+
+/** Нові номери поверх історії: поточним лишається останній з нових. */
+export const mergePhoneVersions = (history, next) => keepLastOccurrences(
+  [history, next].flatMap(value => normalizePhoneFieldValue(value) ?? []).filter(Boolean),
+);
 
 export const normalizePhoneState = currentState => {
   if (!currentState || !Object.prototype.hasOwnProperty.call(currentState, 'phone')) {

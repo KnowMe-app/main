@@ -257,6 +257,16 @@ const DELETION_REASON_LABELS = Object.freeze({
   other: 'інше',
   prefer_not: 'не захотіла вказувати',
 });
+// Стан публікації на момент запиту (`describePublicationHistory` у
+// `accountDeletion.js`) — підпис для сповіщення й короткий для звіту.
+const PUBLICATION_LABELS = Object.freeze({
+  feed: { full: 'Анкета була в публічній стрічці' },
+  liked: { full: 'Анкету показувала лише вподобаним', short: 'лише вподобаним' },
+  hidden: { full: 'Анкету публікувала, але сховала до видалення', short: 'сховали раніше' },
+  never: { full: 'Анкету ніколи не публікувала', short: 'ніколи не публікували' },
+  none30d: { full: 'За останні 30 днів анкету не публікувала, раніше — невідомо', short: 'не публікували за 30 днів' },
+  unknown: { full: 'Анкета не в публічній стрічці, історія публікацій невідома', short: 'історія невідома' },
+});
 const SEARCH_INTENT_LABELS = Object.freeze({ sm: 'СМ', ed: 'донорки', ag: 'агенції', ip: 'батьки', cl: 'клініки' });
 const SEARCH_INTENT_CHOICE_LABELS = Object.freeze({ find: 'шукала', become: 'хотіла стати', name: 'шукала як імʼя' });
 
@@ -282,6 +292,9 @@ const classifyAccountDeletion = ({ uid, before, after }) => {
     ...(DELETION_REASON_LABELS[after.reason] ? { reason: after.reason } : {}),
     ...(typeof after.reasonText === 'string' && after.reasonText ? { reasonText: maskDigits(clip(after.reasonText, 300)) } : {}),
     ...(typeof after.wasPublished === 'boolean' ? { wasPublished: after.wasPublished } : {}),
+    ...(PUBLICATION_LABELS[after.publication] ? { publication: after.publication } : {}),
+    ...(Number(after.publishedAt) > 0 ? { publishedAt: Number(after.publishedAt) } : {}),
+    ...(Number(after.hiddenAt) > 0 ? { hiddenAt: Number(after.hiddenAt) } : {}),
     ...(Number.isFinite(after.accountAgeSec) && after.accountAgeSec >= 0 ? { accountAgeSec: after.accountAgeSec } : {}),
     ...(Number.isFinite(after.filledFields) && after.filledFields >= 0 ? { filledFields: after.filledFields } : {}),
     ...(queries.length ? { queries } : {}),
@@ -315,7 +328,16 @@ const describeAccountDeletion = meta => {
   } else {
     lines.push('Причину не вказано');
   }
-  if (typeof meta.wasPublished === 'boolean') lines.push(meta.wasPublished ? 'Анкета була опублікована' : 'Анкету не публікувала');
+  if (PUBLICATION_LABELS[meta.publication]) {
+    const dates = [
+      meta.publishedAt ? `опублікована ${kyivShortDate(meta.publishedAt)}` : '',
+      meta.hiddenAt ? `знята ${kyivShortDate(meta.hiddenAt)}` : '',
+    ].filter(Boolean);
+    lines.push(`${PUBLICATION_LABELS[meta.publication].full}${dates.length ? ` (${dates.join(', ')})` : ''}`);
+  } else if (typeof meta.wasPublished === 'boolean') {
+    // Запис, зроблений до 22.12: відомо лише стан на момент запиту.
+    lines.push(meta.wasPublished ? 'Анкета була в публічній стрічці' : 'Анкета не була в публічній стрічці на момент запиту');
+  }
   const queries = Array.isArray(meta.queries) ? meta.queries : [];
   lines.push(queries.length ? `Останні запити:\n${queries.map(query => `• ${query}`).join('\n')}` : 'Пошуком не користувалась');
   return lines.join('\n');
@@ -673,13 +695,19 @@ const buildWeeklyReport = (events, now, { searchQueries = null } = {}) => {
       byReason.set(label, (byReason.get(label) || 0) + 1);
     });
     const fast = deletions.filter(event => event.meta && Number.isFinite(event.meta.accountAgeSec) && event.meta.accountAgeSec < 3600).length;
-    const notInFeed = deletions.filter(event => event.meta && event.meta.wasPublished === false).length;
+    const notInFeed = deletions.filter(event => event.meta && event.meta.wasPublished === false);
+    const byPublication = Object.entries(PUBLICATION_LABELS)
+      .map(([state, { short }]) => [short, notInFeed.filter(event => event.meta.publication === state).length])
+      .filter(([short, times]) => short && times)
+      .map(([short, times]) => `${short} — ${times}`);
     lines.push(
       '',
       `<b>Чому видаляли акаунти</b>: ${deletions.length}`,
       ...[...byReason.entries()].sort((a, b) => b[1] - a[1]).map(([label, times]) => `• ${escapeHtml(label)} — ${times}`),
       ...(fast ? [`Протягом години після реєстрації: ${fast}`] : []),
-      ...(notInFeed ? [`Не у публічній стрічці на момент запиту: ${notInFeed}`] : []),
+      ...(notInFeed.length
+        ? [`Не у публічній стрічці на момент запиту: ${notInFeed.length}${byPublication.length ? ` (${byPublication.join(', ')})` : ''}`]
+        : []),
     );
   }
   if (topCards.length) lines.push('', '<b>Найбільше інтересу</b>', ...topCards);

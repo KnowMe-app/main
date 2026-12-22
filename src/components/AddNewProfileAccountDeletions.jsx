@@ -185,6 +185,37 @@ const DELETION_REASON_LABELS = Object.freeze({
   other: 'Інше',
   prefer_not: 'Не захотіла вказувати',
 });
+const PUBLICATION_LABELS = Object.freeze({
+  feed: 'була в публічній стрічці',
+  liked: 'показувала лише вподобаним',
+  hidden: 'публікувала, але сховала до видалення',
+  never: 'ніколи не публікувала',
+  none30d: 'не публікувала за останні 30 днів, раніше — невідомо',
+  unknown: 'не в стрічці, історія публікацій невідома',
+});
+
+/** «через 40 с», «через 3 хв» — ті самі одиниці, що в сповіщенні Telegram. */
+const formatAccountAge = seconds => {
+  if (seconds < 60) return `${seconds} с`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} хв`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} год`;
+  return `${Math.floor(seconds / 86400)} дн`;
+};
+
+/** Знімок на момент запиту: вік акаунта, заповненість, публікація. */
+export const describeDeletionSnapshot = item => {
+  const dates = [
+    item.publishedAt ? `опублікована ${formatDate(item.publishedAt)}` : '',
+    item.hiddenAt ? `знята ${formatDate(item.hiddenAt)}` : '',
+  ].filter(Boolean);
+  const publication = PUBLICATION_LABELS[item.publication]
+    || (typeof item.wasPublished === 'boolean' ? (item.wasPublished ? PUBLICATION_LABELS.feed : 'не була в публічній стрічці') : '');
+  return [
+    Number.isFinite(item.accountAgeSec) ? `Видалила через ${formatAccountAge(item.accountAgeSec)} після реєстрації` : '',
+    Number.isFinite(item.filledFields) ? `Заповнено полів: ${item.filledFields}` : '',
+    publication ? `Анкета: ${publication}${dates.length ? ` (${dates.join(', ')})` : ''}` : '',
+  ].filter(Boolean);
+};
 const SEARCH_INTENT_LABELS = Object.freeze({ sm: 'СМ', ed: 'донорки', ag: 'агенції', ip: 'батьки', cl: 'клініки' });
 const SEARCH_INTENT_CHOICE_LABELS = Object.freeze({ find: 'шукала', become: 'хотіла стати', name: 'шукала як імʼя' });
 
@@ -493,6 +524,9 @@ export const AccountDeletionQueue = () => {
                 {' · '}
                 <Uid>{item.uid}</Uid>
               </ItemMeta>
+              {describeDeletionSnapshot(item).length > 0 && (
+                <ItemReason data-testid="account-deletion-snapshot">{describeDeletionSnapshot(item).join(' · ')}</ItemReason>
+              )}
               {(item.reason || item.reasonText) && (
                 <ItemReason data-testid="account-deletion-reason">
                   Причина: {DELETION_REASON_LABELS[item.reason] || 'Інше'}

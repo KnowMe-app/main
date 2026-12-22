@@ -228,6 +228,7 @@ const EN_BY_UK = {
   'Ваша анкета не опублікована': 'Your profile isn\'t published',
   'Її не видно в стрічці, а подробиці й контакти закриті для інших. Можна просто вийти й повернутися, коли буде зручно, — дані збережуться.': 'It isn\'t shown in the feed, and its details and contacts are closed to others. You can just sign out and come back whenever it suits you — your data will be kept.',
   'Вийти з акаунта': 'Sign out',
+  'Збережено кілька номерів. Основний — +{phone}': 'Several numbers saved. Main one: +{phone}',
   'Кілька слів, якщо хочете': 'A few words, if you like',
   'Можемо допомогти особисто': 'We can help personally',
   'Не знайшли потрібне чи щось незрозуміло — напишіть координаторові, підберемо анкети разом.': 'Didn\'t find what you need or something is unclear? Message a coordinator and we\'ll find profiles together.',
