@@ -100,6 +100,30 @@ jobs:
             exit 1
           fi
 
+      # Функція за розкладом (`onSchedule`) потребує Cloud Scheduler. Без прав
+      # деплой падав би вже після злиття, посеред розгортання, — тож питаємо на PR.
+      - name: Check Cloud Scheduler access
+        run: |
+          grep -q 'onSchedule(' functions/index.js || exit 0
+          TOKEN="$(gcloud auth print-access-token)"
+          echo "::add-mask::$TOKEN"
+          NEEDED='["cloudscheduler.jobs.get","cloudscheduler.jobs.create","cloudscheduler.jobs.update"]'
+          GRANTED="$(curl -sS --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"permissions\": $(jq -c '. + ["serviceusage.services.enable"]' <<< "$NEEDED")}" \
+            "https://cloudresourcemanager.googleapis.com/v1/projects/$PROJECT_ID:testIamPermissions" | jq -c '.permissions // []')"
+          MISSING="$(jq -rn --argjson n "$NEEDED" --argjson g "$GRANTED" '$n - $g | join(", ")')"
+          STATE="$(curl -sS -H "Authorization: Bearer $TOKEN" \
+            "https://serviceusage.googleapis.com/v1/projects/$PROJECT_ID/services/cloudscheduler.googleapis.com" | jq -r '.state // "UNKNOWN"')"
+          echo "Cloud Scheduler API: $STATE; granted: $GRANTED"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Сервісному акаунту CI бракує прав: $MISSING. Додайте роль «Cloud Scheduler Admin» в IAM."
+            exit 1
+          fi
+          if [ "$STATE" != ENABLED ] && ! jq -e 'index("serviceusage.services.enable")' <<< "$GRANTED" > /dev/null; then
+            echo "::error::Cloud Scheduler API не ввімкнено ($STATE), і CI не має права його ввімкнути. Увімкніть у Google Cloud Console."
+            exit 1
+          fi
+
       - name: Deploy functions
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy)
         run: |

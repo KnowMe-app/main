@@ -18,12 +18,11 @@
  *   частота кожного виду (вимкнено / одразу / щогодини / раз на день), канали
  *   (Telegram, push) і тихі години. Немає налаштувань — немає сповіщень
  *   (журнал пишеться однаково).
- * - **Дайджести без планувальника.** Окремої функції за розкладом немає:
- *   кожна подія (і кожен запис картки, зокрема щоденний вхід) перевіряє, чи
- *   не настав час дайджесту, і забирає його транзакцією (`claimDigest`), тож
- *   двічі він не піде. Ціна — дайджест приходить із першою подією після того,
- *   як мине година (чи після 9:00 за Києвом для щоденного); зате ні Cloud
- *   Scheduler, ні його прав у CI не треба, а без подій і слати нічого.
+ * - **Дайджести.** Кожна подія (і кожен запис картки, зокрема щоденний вхід)
+ *   перевіряє, чи не настав час дайджесту, і забирає його транзакцією
+ *   (`claimDigest`), тож двічі він не піде. Те саме вдень кожні 15 хвилин
+ *   робить `flushAdminDigests` за розкладом: без нього у тихі дні щоденне
+ *   зведення чекало чиєїсь дії й приходило із запізненням на добу й більше.
  *
  * Модуль — чиста логіка з підставними залежностями (`deps`), як `telegramAuth`.
  */
@@ -439,13 +438,35 @@ const buildInstantMessage = event => {
 const TELEGRAM_TEXT_BUDGET = 3800;
 
 /**
+ * Проміжок у заголовку зведення. «За добу» / «за годину» — лише коли це
+ * правда: після тихих днів чи ночі зведення охоплює більше, і тоді стоїть
+ * справжній період — дати, а в межах одного дня години.
+ */
+const describeDigestPeriod = (frequency, since, until) => {
+  const usual = frequency === 'daily' ? 26 * HOUR : 2 * HOUR;
+  if (!since || until - since <= usual) return frequency === 'daily' ? 'добу' : 'годину';
+  const from = kyivParts(since);
+  const to = kyivParts(until);
+  return from.date === to.date
+    ? `${from.time}–${to.time}`
+    : `${kyivShortDate(since)}–${kyivShortDate(until)}`;
+};
+
+/**
  * Зведення. Рядків — не більше `DIGEST_MAX_LINES` і не довше бюджету Telegram:
  * 25 відгуків з іменами давали ~7 тис. знаків, Telegram такий лист відкидав,
  * а відлік дайджесту вже пішов далі — і адмін не отримував того проміжку
  * зовсім. Тепер найновіші рядки беруться, доки влазять, решта — «…і ще N».
  */
-const buildDigestMessage = (events, frequency) => {
-  const title = frequency === 'daily' ? 'Активність за добу' : 'Активність за годину';
+const buildDigestMessage = (events, frequency, { since = 0, until = Date.now() } = {}) => {
+  const title = `Активність за ${describeDigestPeriod(frequency, since, until)}`;
+  const today = kyivParts(until).date;
+  // Подія не дня відправки — з датою: «22:17» у листі, що прийшов о 19:48,
+  // читалось як сьогоднішня подія, якої чомусь немає в журналі (24.12).
+  const eventTime = timestamp => {
+    const { date, time } = kyivParts(timestamp);
+    return date === today ? time : `${kyivShortDate(timestamp)} ${time}`;
+  };
   const counts = {};
   events.forEach(event => { counts[event.type] = (counts[event.type] || 0) + 1; });
   const summary = Object.entries(counts)
@@ -464,7 +485,7 @@ const buildDigestMessage = (events, frequency) => {
     const detail = detailLine(event).replace(/\n•?\s*/g, ' · ');
     // Обрізаємо текст до заміни `&`/`<`/`>` на сутності: обрізаний посеред
     // `&amp;` рядок робив увесь лист невалідним HTML, і Telegram його відкидав.
-    const line = escapeHtml(clip(`${kyivParts(event.t).time} ${def.emoji} ${summarizeEvent(event)}${detail ? ` — ${detail}` : ''}`, 300));
+    const line = escapeHtml(clip(`${eventTime(event.t)} ${def.emoji} ${summarizeEvent(event)}${detail ? ` — ${detail}` : ''}`, 300));
     if (line.length + 1 > budget) break;
     budget -= line.length + 1;
     picked.unshift(line);
@@ -1025,9 +1046,9 @@ const WEEKLY_REPORT_SLACK_MS = 7 * DAY + 12 * HOUR;
 const isDigestDue = (frequency, lastAt, now) => {
   if (frequency === 'hourly') return now - lastAt >= HOUR;
   if (frequency === 'weekly') {
-    // Щопонеділка після 9:00 за Києвом. Дайджести приходять із першою подією
-    // (планувальника немає), тож якщо в понеділок подій не було, звіт піде
-    // першою подією після 7,5 доби від попереднього.
+    // Щопонеділка після 9:00 за Києвом. Запасна межа — 7,5 доби від
+    // попереднього: якщо понеділок пропущено (розклад не спрацював), звіт
+    // піде найближчою перевіркою.
     const today = kyivParts(now);
     const mondayMorning = kyivWeekday(now) === 'Mon' && today.hour >= DAILY_DIGEST_HOUR && kyivParts(lastAt).date !== today.date;
     return mondayMorning || now - lastAt >= WEEKLY_REPORT_SLACK_MS;
@@ -1068,7 +1089,7 @@ const flushDueDigests = async deps => {
       const events = (await deps.db.queryEventsBetween(since, deps.now)).filter(event => types.includes(event.type));
       if (!events.length) continue;
       // eslint-disable-next-line no-await-in-loop
-      await deliverToAdmin(uid, settings, buildDigestMessage(events, frequency), deps, {
+      await deliverToAdmin(uid, settings, buildDigestMessage(events, frequency, { since, until: deps.now }), deps, {
         quiet: frequency === 'hourly' && settings.quietHours && isQuietTime(deps.now),
       });
     }

@@ -22,6 +22,7 @@ const { randomUUID } = require('node:crypto');
 
 const { onCall, onRequest, HttpsError } = require('firebase-functions/https');
 const { onValueCreated, onValueWritten } = require('firebase-functions/database');
+const { onSchedule } = require('firebase-functions/scheduler');
 const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const { initializeApp } = require('firebase-admin/app');
@@ -1103,6 +1104,26 @@ exports.recordAdminActivityShares = activityTrigger(
 );
 exports.recordAdminActivityDeletions = activityTrigger(
   'accountDeletions/{uid}', adminActivity.classifyAccountDeletion, '',
+);
+
+/**
+ * Зведення вчасно, навіть коли в застосунку тихо (24.12: щоденне за 22.12
+ * прийшло аж 24-го ввечері, бо його надсилала лише чиясь дія). Уночі
+ * (22–08) розклад мовчить: push у тихі години не шлеться, і зведення, забране
+ * вночі, для push зникло б. Дубля з тригерами немає — `claimDigest` забирає
+ * кожен проміжок транзакцією.
+ */
+exports.flushAdminDigests = onSchedule(
+  {
+    schedule: '*/15 8-21 * * *',
+    timeZone: 'Europe/Kyiv',
+    region: DATABASE_REGION,
+    secrets: [TELEGRAM_BOT_TOKEN],
+    memory: '256MiB',
+    timeoutSeconds: 120,
+    maxInstances: 1,
+  },
+  () => adminActivity.flushDueDigests(buildActivityDeps()),
 );
 
 /** Стан каналів для сторінки `/notifications`: Telegram привʼязано? скільки пристроїв? */
