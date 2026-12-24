@@ -194,6 +194,41 @@ test('щоденний дайджест — після 9:00 за Києвом, �
   assert.equal(activity.isDigestDue('daily', Date.UTC(2026, 10, 15, 7, 30, 0), Date.UTC(2026, 10, 15, 15, 0, 0)), false);
 });
 
+test('зведення після тихих днів: дата біля старої події й справжній період у заголовку', async () => {
+  // Випадок 24.12: події 22.12, а зведення прийшло 24.12 о 19:48.
+  const since = Date.UTC(2026, 11, 22, 14, 51);
+  const { deps, sent, data } = makeDeps({ now: Date.UTC(2026, 11, 24, 17, 48), settings: settingsWith({ dislike: 'daily' }) });
+  setPath(data, `${activity.DIGEST_PATH}/${ADMIN}/daily`, { lastAt: since });
+  setPath(data, `${activity.EVENTS_PATH}/a`, { t: Date.UTC(2026, 11, 22, 20, 17), type: 'dislike', actor: USER, card: DONOR });
+  setPath(data, `${activity.EVENTS_PATH}/b`, { t: Date.UTC(2026, 11, 24, 17, 40), type: 'dislike', actor: USER, card: DONOR });
+  await activity.flushDueDigests(deps);
+  assert.equal(sent.telegram.length, 1);
+  assert.match(sent.telegram[0].html, /Активність за 22\.12–24\.12</);
+  assert.match(sent.telegram[0].html, /\n22\.12 22:17 /);
+  assert.match(sent.telegram[0].html, /\n19:40 /); // сьогоднішня — без дати
+  // Повторна перевірка за розкладом того ж дня нічого не дублює.
+  await activity.flushDueDigests({ ...deps, now: deps.now + 15 * 60 * 1000 });
+  assert.equal(sent.telegram.length, 1);
+});
+
+test('заголовок зведення: звичайний проміжок — «за добу» / «за годину», довший — період', () => {
+  const HOUR = 60 * 60 * 1000;
+  const title = (frequency, hours) => activity
+    .buildDigestMessage([{ t: NOON, type: 'like' }], frequency, { since: NOON - hours * HOUR, until: NOON }).push.title;
+  assert.equal(title('daily', 24), '📊 Активність за добу');
+  assert.equal(title('daily', 48), '📊 Активність за 13.11–15.11');
+  assert.equal(title('hourly', 1.25), '📊 Активність за годину');
+  assert.equal(title('hourly', 4), '📊 Активність за 08:00–12:00');
+  assert.equal(title('hourly', 14), '📊 Активність за 14.11–15.11');
+});
+
+test('розклад: порожнє зведення не надсилається', async () => {
+  const { deps, sent, data } = makeDeps({ settings: settingsWith({ like: 'daily' }) });
+  setPath(data, `${activity.DIGEST_PATH}/${ADMIN}/daily`, { lastAt: NOON - 24 * 60 * 60 * 1000 });
+  await activity.flushDueDigests(deps);
+  assert.equal(sent.telegram.length, 0);
+});
+
 test('Telegram не привʼязано — сповіщення каже про це, push іде', async () => {
   const { deps, sent } = makeDeps({ telegram: false, data: { pushTokens: { [ADMIN]: { tokA: { at: 1 } } } }, settings: settingsWith({ like: 'instant' }) });
   const outcome = await activity.recordAdminEvents([{ type: 'like', card: DONOR }], user, deps);
