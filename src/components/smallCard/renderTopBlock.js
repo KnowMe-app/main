@@ -804,6 +804,13 @@ const OVERLAY_CONTACT_FIELDS = Object.freeze([
   'phone', 'phone2', 'phone3', 'telegram', 'email', 'facebook', 'instagram', 'ameblo',
   'tiktok', 'linkedin', 'youtube', 'twitter', 'line', 'otherLink', 'vk',
 ]);
+const OVERLAY_NAME_FIELDS = Object.freeze(['surname', 'name', 'fathersname']);
+const OVERLAY_IDENTITY_FIELDS = Object.freeze(['birth', 'maritalStatus', 'blood', 'height', 'weight']);
+const OVERLAY_DELIVERY_FIELDS = Object.freeze(['lastDelivery', 'ownKids', 'csection', 'region']);
+// Поля доповнень, які мають у блоці власний рядок.
+const OVERLAY_ROW_FIELDS = new Set([
+  ...OVERLAY_NAME_FIELDS, ...OVERLAY_IDENTITY_FIELDS, ...OVERLAY_DELIVERY_FIELDS, ...OVERLAY_CONTACT_FIELDS,
+]);
 const OVERLAY_CONTACT_LINK_FIELD = Object.freeze({ phone2: 'phone', phone3: 'phone' });
 
 /** Значення доповнення у форматі, яким блок показує саме це поле картки. */
@@ -1477,6 +1484,10 @@ export const TopBlock = ({
   topBlueAction = null,
   additionalActions = null,
   overlayFieldAdditions = {},
+  // Підпис поля (`fieldName => string`). Коли переданий, блок показує й ті
+  // доповнення, для яких власного рядка не має: у черзі пропозицій адмін може
+  // прийняти все одразу, тож мовчки пропущена зміна там неприпустима.
+  describeOtherOverlayField = null,
   onSubmitHistorySnapshot = null,
   stimulationScheduleToggle = null,
   // Вкладка «Історія вагітностей»: та сама форма, що й stimulationScheduleToggle
@@ -1763,6 +1774,9 @@ export const TopBlock = ({
               ? `${entry.fieldName}: пропозиція іншого користувача — прийміть або відхиліть у формі картки`
               : `${entry.fieldName}: ваша пропозиція`}
           >
+            {typeof describeOtherOverlayField === 'function' && entry.previousValue && (
+              <><s>{entry.previousValue}</s> →{' '}</>
+            )}
             {content}
           </span>
         );
@@ -2023,8 +2037,11 @@ export const TopBlock = ({
   const cardRole = cardData.role || cardData.userRole;
   const displayRole = cardRole || 'role';
   const identityMeta = renderIdentityMeta(cardData);
-  const overlayIdentityFacts = getOverlayFacts(['birth', 'maritalStatus', 'blood', 'height', 'weight']);
-  const overlayDeliveryFacts = getOverlayFacts(['lastDelivery', 'ownKids', 'csection', 'region']);
+  const overlayIdentityFacts = getOverlayFacts(OVERLAY_IDENTITY_FIELDS);
+  const overlayDeliveryFacts = getOverlayFacts(OVERLAY_DELIVERY_FIELDS);
+  const otherOverlayFieldNames = typeof describeOtherOverlayField === 'function'
+    ? Object.keys(overlayFieldAdditions || {}).filter(fieldName => !OVERLAY_ROW_FIELDS.has(fieldName))
+    : [];
   const updateContext = {
     mode: isFromListOfUsers ? 'list' : 'single',
     userId: cardData.userId,
@@ -2389,7 +2406,7 @@ export const TopBlock = ({
               </div>
             )}
             {(() => {
-              const nameFacts = getOverlayFacts(['surname', 'name', 'fathersname']);
+              const nameFacts = getOverlayFacts(OVERLAY_NAME_FIELDS);
               return nameFacts.length ? <div style={bioRowStyle}>{nameFacts}</div> : null;
             })()}
             <div style={cardIdRowStyle}>
@@ -2511,6 +2528,18 @@ export const TopBlock = ({
         {fieldContacts(cardData)}
         {getOverlayFacts(OVERLAY_CONTACT_FIELDS)}
       </div>
+      {otherOverlayFieldNames.map(fieldName => (
+        <div key={`other-overlay-${fieldName}`} style={{ ...bioRowStyle, overflowWrap: 'anywhere' }}>
+          <span>{describeOtherOverlayField(fieldName)}:</span>
+          {joinBioFacts([
+            // Чинного значення такого поля блок ніде більше не показує.
+            formatValueVersions(cardData[fieldName], String) && (
+              <span key="current" style={factChipStyle}>{formatValueVersions(cardData[fieldName], String)}</span>
+            ),
+            ...getOverlayFacts(fieldName),
+          ])}
+        </div>
+      ))}
       <div style={commentsSectionStyle}>
         {fieldWriter({ userData: cardData, setUsers, setState, submitOptions, updateContext })}
         <FieldComment

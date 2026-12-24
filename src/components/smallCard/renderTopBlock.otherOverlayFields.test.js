@@ -1,0 +1,55 @@
+import '@testing-library/jest-dom';
+import { render, screen } from '@testing-library/react';
+import { TopBlock } from './renderTopBlock';
+
+jest.mock('../config', () => ({
+  auth: { currentUser: { uid: 'me' } },
+  database: {},
+  storage: {},
+  getAllUserPhotos: async () => [],
+  getUserStorageAvatarPhotoFiles: async () => [],
+  fetchUserById: async () => null,
+  fetchAllCommentsByCardId: async () => [],
+  fetchInspectorNote: async () => null,
+  fetchUserComment: async () => null,
+  fetchPublicProfileCommentsStrict: async () => ({}),
+}));
+
+const overlay = {
+  profession: [{ value: 'лікарка', editorUserId: 'other', isDeleted: false }],
+  ownKids: [{ value: '2', editorUserId: 'other', isDeleted: false }],
+};
+
+const renderBlock = props => render(
+  <TopBlock userData={{ userId: 'CARD1', name: 'Оксана' }} isFromListOfUsers overlayFieldAdditions={overlay} {...props} />,
+);
+
+describe('доповнення полів без власного рядка в блоці', () => {
+  it('черга бачить їх із назвою поля й кольором пропозиції', async () => {
+    renderBlock({ describeOtherOverlayField: name => (name === 'profession' ? 'Професія' : name) });
+    expect(await screen.findByText('Професія:')).toBeInTheDocument();
+    expect(screen.getByText('лікарка')).toHaveStyle({ color: '#ffe27a' });
+    // Поле з власним рядком удруге не повторюється.
+    expect(screen.getAllByText('всього 2')).toHaveLength(1);
+  });
+
+  it('показує чинне значення й те, що прибирає заміна', async () => {
+    renderBlock({
+      userData: { userId: 'CARD1', city: 'Київ' },
+      overlayFieldAdditions: {
+        city: [{ value: 'Львів', editorUserId: 'other' }],
+        phone: [{ value: '380501112233', previousValue: '380501110000', editorUserId: 'other' }],
+      },
+      describeOtherOverlayField: name => name,
+    });
+    expect(await screen.findByText('Київ')).toBeInTheDocument();
+    expect(screen.getByText('Львів')).toBeInTheDocument();
+    expect(screen.getByText('380501110000').tagName).toBe('S');
+  });
+
+  it('звичайна картка лишається без них', async () => {
+    renderBlock();
+    expect(await screen.findByText('всього 2')).toBeInTheDocument();
+    expect(screen.queryByText('лікарка')).toBeNull();
+  });
+});
