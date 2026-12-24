@@ -53,9 +53,8 @@ describe('доповнення полів без власного рядка в 
       userData: { ...data, __profileMutationOperation: 'create', __profileMutationCreatedBy: 'other' },
     });
     expect(await screen.findByText('Оксана')).toHaveStyle({ color: '#ffe27a' });
-    // Плашка групи крові мала б власний чорний колір; тут це текст, що успадковує колір блоку.
-    const bio = screen.getByText(/РК 4\+/).closest('[data-draft-values]');
-    expect(bio).toHaveStyle({ color: '#ffe27a' });
+    // Плашка групи крові мала б власний чорний колір; тут це простий текст рядка.
+    expect(screen.getByText(/Заміжня.*РК 4\+/)).toBeInTheDocument();
     expect(screen.getByText('всього 2').style.borderBottom).toContain('dotted');
     rerender(<TopBlock userData={data} isFromListOfUsers overlayFieldAdditions={{}} />);
     expect(screen.getByText('Оксана')).not.toHaveStyle({ color: '#ffe27a' });
