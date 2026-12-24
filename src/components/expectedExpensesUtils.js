@@ -12,8 +12,9 @@
 // automatically whenever the package price changes instead of going stale. Admins can freely add,
 // edit, or remove any row - catalog-linked, custom, or percent - on any group.
 //
-// The whole plan is stored as invoiceBuilder/expectedExpenses - a single object, not a list of
-// documents - so it lives right next to the rest of the invoice-builder JSON on the backend. A
+// Every payer case has its own plan, stored as invoiceBuilder/expectedExpensesByCase/{payerCaseId}.
+// invoiceBuilder/expectedExpenses is the single plan shared by all cases before 24.12.2026: it is
+// only ever read (offered as a base to copy from), because nothing records whose plan it was. A
 // group's title/date/stage is never stored on the group itself - it's read from the package's
 // payment schedule by index (mirrors the schedule 1:1) - but the plan does cache the resolved
 // title on each milestone at build time (same "frozen snapshot" convention the rest of the
@@ -21,9 +22,11 @@
 // schedule still existing unchanged in the catalog.
 
 import {
+  cloneEntryWithNewId,
   computeInvoiceSubtotal,
   computeInvoiceTotal,
   createEntryId,
+  getEntryIdentityKey,
   makeCatalogItemEntry,
   makeCustomEntry,
   makePercentOfPackageEntry,
@@ -357,7 +360,7 @@ export const isExpectedExpensesShape = raw => Boolean(
   && Array.isArray(raw.milestones)
 );
 
-// The compact form persisted to invoiceBuilder/expectedExpenses: every editable field a milestone
+// The compact form persisted to invoiceBuilder/expectedExpensesByCase/{payerCaseId}: every editable field a milestone
 // can carry (title/tax/overview/services), with no resolved amounts - the inverse of
 // normalizeExpectedExpensesData, so persistExpectedExpenses can round-trip through it.
 export const serializeExpectedExpensesData = plan => (plan ? {
@@ -377,6 +380,42 @@ export const serializeExpectedExpensesData = plan => (plan ? {
     services: normalizeServiceEntries(milestone.services),
   })),
 } : null);
+
+// --- Plans by payer case ------------------------------------------------------------------------
+
+// Object.entries, а не ключі напряму: числові id кейсів RTDB повертає масивом із дірками.
+export const normalizeExpectedExpensesByCase = raw => Object.fromEntries(
+  Object.entries(raw && typeof raw === 'object' ? raw : {})
+    .map(([caseId, plan]) => [caseId, normalizeExpectedExpensesData(plan)])
+    .filter(([, plan]) => plan),
+);
+
+// План іншого кейсу як база: повна копія з новими id, щоб правки в копії не торкались оригіналу.
+export const cloneExpectedExpensesPlan = plan => {
+  const source = normalizeExpectedExpensesData(plan);
+  if (!source) return null;
+  return {
+    ...source,
+    milestones: source.milestones.map(milestone => ({
+      ...milestone,
+      id: createEntryId(),
+      services: milestone.services.map(cloneEntryWithNewId),
+    })),
+  };
+};
+
+// Ті самі «Recent», що й на вкладці Invoice, але лише послуги: пакет і частка пакета в етапі
+// зламали б перевірку «частки складаються у 100% ціни програми».
+export const getMilestoneRecentServices = (recentServices, milestoneServices, limit = 8) => {
+  const seen = new Set((Array.isArray(milestoneServices) ? milestoneServices : []).map(getEntryIdentityKey));
+  return (Array.isArray(recentServices) ? recentServices : []).filter(entry => {
+    if (entry?.kind !== 'item' && entry?.kind !== 'custom') return false;
+    const key = getEntryIdentityKey(entry);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, limit);
+};
 
 // --- Editing ------------------------------------------------------------
 
