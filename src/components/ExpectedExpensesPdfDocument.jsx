@@ -81,6 +81,16 @@ const styles = StyleSheet.create({
     paddingLeft: 8,
     marginTop: 1,
   },
+  // Опис послуги під назвою — той самий вигляд, що в розбивці PDF рахунка (breakdownDescription).
+  additionalDescription: {
+    fontFamily: PDF_FONT.body,
+    fontSize: 7.5,
+    lineHeight: 1.4,
+    color: PDF_COLOR.inkSoft,
+    marginTop: 1,
+    marginBottom: 3,
+    paddingRight: 90,
+  },
   additionalPrice: {
     fontFamily: PDF_FONT.body,
     fontSize: 8.5,
@@ -140,9 +150,12 @@ const PaymentBlock = ({ index, milestone, rows, currency, gap, catalogItemsById,
           </Text>
         )))}
       {additionalRows.map(row => (
-        <View key={row.key} style={styles.additionalRow}>
-          <Text style={styles.additionalName}>{sanitizePdfText(row.name)}</Text>
-          <Text style={styles.additionalPrice}>{row.priceLabel || formatMoney(row.price, currency)}</Text>
+        <View key={row.key}>
+          <View style={styles.additionalRow}>
+            <Text style={styles.additionalName}>{sanitizePdfText(row.name)}</Text>
+            <Text style={styles.additionalPrice}>{row.priceLabel || formatMoney(row.price, currency)}</Text>
+          </View>
+          {row.description ? <Text style={styles.additionalDescription}>{sanitizePdfText(row.description)}</Text> : null}
         </View>
       ))}
       {/* Spec §3 fix: this used to show only the pre-tax subtotal, silently dropping the milestone's

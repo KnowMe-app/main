@@ -286,6 +286,8 @@ async function checkExpectedExpenses() {
   checkNoBlankPages('Expected Expenses', pagesText);
   checkStringsRoundTrip('Expected Expenses', pagesText, [
     NAMES[32], NAMES[61], NAMES[62], NAMES[63], NAMES[64],
+    // Опис послуги друкується лише в етапах платежів, тож його наявність перевіряє саме їх.
+    items[0].description,
   ]);
 
   // This document is one flowing, auto-paginating <Page> (spec's "Consolidate UKRCOM document
