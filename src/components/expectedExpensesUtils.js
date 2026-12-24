@@ -29,6 +29,7 @@ import {
   getEntryIdentityKey,
   makeCatalogItemEntry,
   makeCustomEntry,
+  makePaymentShareEntry,
   makePercentOfPackageEntry,
   normalizeServiceEntries,
   resolveServiceRow,
@@ -52,8 +53,7 @@ const buildGroupFromSchedulePayment = (pkg, payment) => {
   const listedPrice = Number(pkg?.listedPrice) || 0;
   const amount = resolvePaymentAmount(payment, listedPrice) || 0;
   if (!listedPrice || !amount) return [];
-  const percent = Math.round((amount / listedPrice) * 1e6) / 1e4;
-  return [makePercentOfPackageEntry(pkg?.id, percent, { expectedExpenseRole: 'scheduled' })];
+  return [makePaymentShareEntry(pkg?.id, amount, listedPrice, { expectedExpenseRole: 'scheduled' })];
 };
 
 // A package needs a resolved, positive listed price before a plan can be built from it - otherwise

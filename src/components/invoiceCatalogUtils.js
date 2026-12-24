@@ -665,6 +665,15 @@ const resolvePercentAmount = (packageAmount, percent) => {
   return Math.round((whole / packageAmount) * 1e6) / 1e4 === percent ? whole : exact;
 };
 
+// Рядок частки пакета під платіж графіка. Коли відсоток до 4 знаків не відтворює суму графіка до
+// цента (у графіку справді є копійки), поруч зберігається сама сума — і рахується саме вона.
+export const makePaymentShareEntry = (packageId, paymentAmount, packageAmount, options = {}) => {
+  const amount = roundMoney(paymentAmount);
+  const percent = Math.round((paymentAmount / packageAmount) * 1e6) / 1e4;
+  const isExact = resolvePercentAmount(packageAmount, percent) === amount;
+  return makePercentOfPackageEntry(packageId, percent, isExact ? options : { ...options, amount });
+};
+
 export const resolveServiceRow = (entry, catalogItemsById, priceContext = {}) => {
   if (entry?.kind === 'percent') {
     const pkg = priceContext.packagesById?.get?.(String(entry.packageId));

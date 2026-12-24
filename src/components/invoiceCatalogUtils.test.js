@@ -1,4 +1,5 @@
 import {
+  makePaymentShareEntry,
   buildPayerDocumentFileName,
   describeNegativeRowsLabel,
   addCatalogChildToPackage,
@@ -844,6 +845,13 @@ describe('percent-of-package amounts without stray cents', () => {
   it('restores the whole schedule amounts, so the shares add up to the package price', () => {
     const amounts = [34.0909, 11.3636, 13.6364, 13.6364, 13.6364, 13.6364].map(percent => price(percent, 44000));
     expect(amounts).toEqual([15000, 5000, 6000, 6000, 6000, 6000]);
+  });
+
+  it('bills a schedule payment that really has cents exactly, and keeps whole ones as a percent', () => {
+    const packagesById = new Map([['1', { id: '1', name: 'P', listedPrice: 44000 }]]);
+    const billed = amount => resolveServiceRow(makePaymentShareEntry('1', amount, 44000), new Map(), { packagesById }).price;
+    expect([6000.02, 1234.56, 6000].map(billed)).toEqual([6000.02, 1234.56, 6000]);
+    expect(makePaymentShareEntry('1', 6000, 44000)).not.toHaveProperty('amount');
   });
 
   it('keeps real cents of typed percents and of schedule amounts that are not whole', () => {
