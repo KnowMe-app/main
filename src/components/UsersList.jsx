@@ -20,9 +20,9 @@ const EMPTY_OVERLAY_ADDITIONS = Object.freeze({});
 
 // Доповнення редакторів у картці списку — лише адміну (`listOverlayAdditions`):
 // той самий верхній блок, що й у відкритій картці, показує їх своїм кольором.
-const useListOverlayAdditions = userData => {
+const useListOverlayAdditions = (userData, provided) => {
   const cardId = userData?.userId || '';
-  const enabled = Boolean(cardId) && isAdminUid(auth.currentUser?.uid);
+  const enabled = !provided && Boolean(cardId) && isAdminUid(auth.currentUser?.uid);
   const [loaded, setLoaded] = React.useState({ cardId: '', fields: EMPTY_OVERLAY_ADDITIONS });
   React.useEffect(() => {
     if (!enabled) return undefined;
@@ -32,12 +32,15 @@ const useListOverlayAdditions = userData => {
       .catch(error => console.warn('[UsersList] overlay additions unavailable', { userId: cardId, message: error?.message }));
     return () => { cancelled = true; };
   }, [cardId, enabled]);
-  return React.useMemo(() => (
-    enabled && loaded.cardId === cardId ? dropEntriesPresentInCard(loaded.fields, userData) : EMPTY_OVERLAY_ADDITIONS
-  ), [enabled, loaded, cardId, userData]);
+  return React.useMemo(() => {
+    if (provided) return provided;
+    return enabled && loaded.cardId === cardId
+      ? dropEntriesPresentInCard(loaded.fields, userData)
+      : EMPTY_OVERLAY_ADDITIONS;
+  }, [provided, enabled, loaded, cardId, userData]);
 };
 
-const cardActionButtonStyle = {
+export const cardActionButtonStyle = {
   width: '30px',
   height: '30px',
   minHeight: '30px',
@@ -68,6 +71,10 @@ const UserCard = ({
   currentFilter,
   isDateInRange,
   actions,
+  // Черга пропозицій уже тримає доповнення картки й передає їх сама: друге
+  // читання дало б інший знімок, ніж той, про який адмін ухвалює рішення.
+  overlayFieldAdditions: providedOverlayFieldAdditions,
+  describeOtherOverlayField,
 }) => {
   const effectiveStatus = getEffectiveCycleStatus(userData);
   const scheduleUserData = {
@@ -77,7 +84,7 @@ const UserCard = ({
   const shouldShowSchedule = ['stimulation', 'pregnant'].includes(effectiveStatus);
   const [isStimulationScheduleVisible, setIsStimulationScheduleVisible] = React.useState(false);
   const role = userData?.role || userData?.userRole;
-  const overlayFieldAdditions = useListOverlayAdditions(userData);
+  const overlayFieldAdditions = useListOverlayAdditions(userData, providedOverlayFieldAdditions);
 
   return (
     <div>
@@ -99,6 +106,7 @@ const UserCard = ({
           setSearch={setSearch}
           additionalActions={actions}
           overlayFieldAdditions={overlayFieldAdditions}
+          describeOtherOverlayField={describeOtherOverlayField}
           stimulationScheduleToggle={shouldShowSchedule
             ? {
                 visible: isStimulationScheduleVisible,

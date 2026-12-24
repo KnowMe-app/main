@@ -1220,6 +1220,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const [extendedMode, setExtendedMode] = useState(readBackendLinksEnabled);
   // Пропозиції редакторів до відкритої картки — їх читає `ProfileForm`, а
   // верхній блок показує ті самі значення поруч із даними анкети.
+  const [proposalQueuePage, setProposalQueuePage] = useState(1);
   const [topBlockOverlay, setTopBlockOverlay] = useState({ cardId: '', fields: EMPTY_TOP_BLOCK_OVERLAY });
   const excelImportInputRef = useRef(null);
   const [showSearchKeyIndexPanel, setShowSearchKeyIndexPanel] = useState(false);
@@ -6293,6 +6294,22 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 onOpenCard={handleOpenProfileById}
                 onOpenDraft={cardId => navigate(`/matching/create-profile?cardId=${encodeURIComponent(cardId)}`)}
                 readOnly={!canGrantProfilePrivileges(auth.currentUser?.uid)}
+                page={proposalQueuePage}
+                onPageChange={setProposalQueuePage}
+                cardProps={{
+                  setSearch,
+                  setState,
+                  setShowInfoModal,
+                  setUserIdToDelete,
+                  onOpenMoreActions: openMoreActionsModal,
+                  onOpenMedications: openMedicationsModal,
+                  favoriteUsers: favoriteUsersData,
+                  setFavoriteUsers: setFavoriteUsersData,
+                  dislikeUsers: dislikeUsersData,
+                  setDislikeUsers: setDislikeUsersData,
+                  currentFilter,
+                  isDateInRange,
+                }}
               />
             )}
             {currentFilter === CARD_LIST_FILTER && !searchListIsolated && !searchLoading && !hasMore

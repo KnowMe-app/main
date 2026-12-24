@@ -1,20 +1,24 @@
 // Адмінська черга чернеток нових анкет і доповнень до наявних.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RULES_DEPLOY_HINT } from '../utils/rulesDeployHint';
 import toast from 'react-hot-toast';
 import styled from 'styled-components';
 
 import {
   buildOverlayFieldEntries,
-  getCanonicalCard,
   listPendingOverlayCards,
   sortOverlaysByAppliedOrder,
 } from 'utils/multiAccountEdits';
 import { INDEXABLE_DRAFT_STATUSES } from 'utils/profileDraftIndexing';
-import { resolveCanonicalFieldName } from 'utils/profileNodeSchema';
+import { dropEntriesPresentInCard } from 'utils/listOverlayAdditions';
+import { draftProposalToRecentCard } from 'utils/recentChangesList';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { getFieldLabel, pickerFields } from './formFields';
-import { auth, database, fetchMatchingCardsByIds } from './config';
+import { auth, database, fetchMatchingCardsByIds, fetchUsersByIds } from './config';
+import { PAGE_SIZE } from './constants';
+import { Pagination } from './Pagination';
+import { UserCard, cardActionButtonStyle } from './UsersList';
+import { btnMore } from './smallCard/btnMore';
 import { hasFilledProfileDraftData } from 'utils/profileDraftContent';
 import { backfillProfileDraftCards } from 'utils/profileDraftCard';
 import { loadAllCreateProfileMutations } from 'utils/profileMutations';
@@ -84,59 +88,20 @@ const CardMeta = styled.div`
   overflow-wrap: anywhere;
 `;
 
-const FieldBlock = styled.div`
-  padding: 8px 12px;
-
-  & + & {
-    border-top: 1px solid var(--km-border);
+// `coloredCard` несе зовнішні відступи списку; у рамці черги вони лишали б
+// білу смугу над кольоровим блоком.
+const CardBody = styled.div`
+  & > div > div {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
   }
 `;
 
-const FieldName = styled.div`
-  margin-bottom: 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+const CardNote = styled.div`
+  padding: 10px 12px;
+  font-size: 12px;
   color: var(--km-muted);
-`;
-
-const ValueRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 4px 0;
-
-  & + & {
-    border-top: 1px dashed var(--km-border);
-  }
-`;
-
-const ValueText = styled.div`
-  flex: 1;
-  min-width: 120px;
-  font-size: 13px;
-  color: var(--km-text);
   overflow-wrap: anywhere;
-`;
-
-// Дописане значення й те, що воно заміняє, стоять поруч: рішення «прийняти» —
-// це завжди рішення про пару, а не про рядок.
-const PreviousValue = styled.span`
-  color: var(--km-muted);
-  text-decoration: line-through;
-  margin-right: 6px;
-`;
-
-const RemovalMark = styled.span`
-  color: var(--km-danger);
-  font-weight: 700;
-  margin-right: 4px;
-`;
-
-const CurrentValues = styled.div`
-  padding: 6px 12px 0;
 `;
 
 const CardActions = styled.footer`
@@ -279,17 +244,69 @@ const proposalMeta = ({ author, authorNames, revision, date }) => [
   date,
 ].filter(Boolean).join(' · ');
 
-const currentValueLabel = value => {
-  const values = (Array.isArray(value) ? value : [value]).filter(item => item !== '' && item != null);
-  return values.length ? values.join(' · ') : 'Порожньо';
+const EMPTY_FIELDS = Object.freeze({});
+
+const pendingFieldsOf = entry => buildOverlayFieldEntries(
+  entry.overlaysByEditor, { recordsByEditor: entry.recordsByEditor },
+);
+
+// Чернетка вже в памʼяті черги; анкети читаються повністю й повз кеш: рішення
+// ухвалюють про чинні значення, а кешована картка могла відстати від бази.
+const loadReviewCards = async entries => {
+  const cards = {};
+  entries.forEach(({ operation, entry, targetDraft }) => {
+    const draft = operation === 'create' ? entry : targetDraft;
+    const card = draft && draftProposalToRecentCard(draft);
+    if (card) cards[card.userId] = card;
+  });
+  const ids = entries
+    .filter(({ operation, entry }) => operation === 'update' && !cards[entry.cardUserId])
+    .map(({ entry }) => entry.cardUserId);
+  return ids.length ? { ...cards, ...await fetchUsersByIds(ids, { skipCache: true }) } : cards;
 };
 
-const ProposalCardHeader = ({ title, caption, metadata, busy, onOpen }) => (
+/** Картка списку з доповненнями — той самий верхній блок, що й усюди в картотеці. */
+const ReviewCardBody = ({ card, loading, fields, cardProps }) => {
+  const { onOpenMoreActions, ...userCardProps } = cardProps || {};
+  const visibleFields = useMemo(() => (card ? dropEntriesPresentInCard(fields, card) : fields), [card, fields]);
+  if (!card && loading) return <CardNote role="status">Читаємо анкету…</CardNote>;
+  if (!card) {
+    return (
+      <CardNote role="status">
+        <div>Не вдалося прочитати анкету. Запропоновані значення:</div>
+        {Object.entries(fields).map(([fieldName, rows]) => (
+          <div key={fieldName}>
+            {labelForField(fieldName)}: {rows.map(row => (row.isDeleted ? `− ${row.value}` : row.value)).join(' · ')}
+          </div>
+        ))}
+      </CardNote>
+    );
+  }
+  return (
+    <>
+      <CardBody>
+        <UserCard
+          {...userCardProps}
+          userData={card}
+          overlayFieldAdditions={visibleFields}
+          describeOtherOverlayField={labelForField}
+          actions={btnMore(card, onOpenMoreActions, { ...cardActionButtonStyle, backgroundColor: '#1976d2' })}
+        />
+      </CardBody>
+      {fields !== EMPTY_FIELDS && Object.keys(visibleFields).length === 0 && (
+        <CardNote>Усі запропоновані значення вже є в анкеті.</CardNote>
+      )}
+    </>
+  );
+};
+
+// Імʼя показує сама картка; заголовок потрібен, лише поки її немає.
+const ProposalCardHeader = ({ title, caption, metadata = [], busy, onOpen }) => (
   <CardHead>
     <CardHeadText>
-      <CardName>{title}</CardName>
+      {title && <CardName>{title}</CardName>}
       <CardMeta>{caption}</CardMeta>
-      {metadata && <CardMeta>{metadata}</CardMeta>}
+      {metadata.map(({ key, text }) => <CardMeta key={key}>{text}</CardMeta>)}
     </CardHeadText>
     <ToolButton type="button" onClick={onOpen} disabled={busy}>
       Відкрити
@@ -297,17 +314,21 @@ const ProposalCardHeader = ({ title, caption, metadata, busy, onOpen }) => (
   </CardHead>
 );
 
-const CreateCard = ({ entry, authorNames, busy, readOnly, onOpen, onAccept, onReject }) => {
+const CreateCard = ({ entry, card, loading, cardProps, authorNames, busy, readOnly, onOpen, onAccept, onReject }) => {
   const { reservedCardId, createdBy, data, revision, updatedAt } = entry;
   return (
     <CardShell>
       <ProposalCardHeader
-        title={describeCard(data) || reservedCardId}
-        caption={`Нова анкета · ${reservedCardId}`}
-        metadata={proposalMeta({ author: createdBy, authorNames, revision, date: formatUpdatedAt(updatedAt) })}
+        title={card ? '' : describeCard(data) || reservedCardId}
+        caption="Нова анкета"
+        metadata={[{
+          key: createdBy,
+          text: proposalMeta({ author: createdBy, authorNames, revision, date: formatUpdatedAt(updatedAt) }),
+        }]}
         busy={busy}
         onOpen={() => onOpen(reservedCardId)}
       />
+      <ReviewCardBody card={card} loading={loading} fields={EMPTY_FIELDS} cardProps={cardProps} />
       <CardActions>
         <ToolButton type="button" $tone="primary" disabled={busy || readOnly} onClick={() => onAccept(entry)}>
           Створити анкету
@@ -321,107 +342,38 @@ const CreateCard = ({ entry, authorNames, busy, readOnly, onOpen, onAccept, onRe
 };
 
 const OverlayCard = ({
-  entry, card, targetDraft, authorNames, busy, readOnly, onAcceptValue, onDiscardValue, onAcceptAll, onDiscardAll, onOpen,
+  entry, projection, card, loading, cardProps, targetDraft, authorNames, busy, readOnly,
+  onAcceptAll, onDiscardAll, onOpen,
 }) => {
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [current, setCurrent] = useState({ status: 'idle', values: null });
-  useEffect(() => {
-    if (!showCurrent) return undefined;
-    let active = true;
-    setCurrent({ status: 'loading', values: null });
-    getCanonicalCard(entry.cardUserId).then(values => {
-      if (active) setCurrent({ status: 'ready', values });
-    }).catch(() => {
-      if (active) setCurrent({ status: 'error', values: null });
-    });
-    return () => { active = false; };
-  }, [entry, showCurrent]);
-  // Та сама розкладка «по значенню», що й у формі редагування
-  // (`buildOverlayFieldEntries`): рішення ухвалюють про значення, тож і список
-  // мусить бути списком значень, а не полів.
-  const pendingByField = useMemo(
-    () => buildOverlayFieldEntries(entry.overlaysByEditor, { recordsByEditor: entry.recordsByEditor }),
-    [entry.overlaysByEditor, entry.recordsByEditor],
-  );
-  const fieldNames = Object.keys(pendingByField);
-  const targetsDraft = showCurrent && current.status === 'ready'
-    ? current.values?.__profileMutationOperation === 'create'
-    : Boolean(targetDraft);
-  const targetLocation = targetsDraft ? 'в чернетку' : 'в анкету';
-  const caption = [
-    targetsDraft ? 'Доповнення до чернетки' : 'Зміни до анкети',
-    entry.cardUserId,
-    editorCountLabel(entry.editorIds.length),
-    formatUpdatedAt(entry.updatedAt),
-  ].filter(Boolean).join(' · ');
-
+  const fields = useMemo(() => pendingFieldsOf(entry), [entry]);
   return (
     <CardShell>
       <ProposalCardHeader
-        title={describeCard(card ?? targetDraft?.data) || entry.cardUserId}
-        caption={caption}
+        title={card ? '' : describeCard(projection ?? targetDraft?.data) || entry.cardUserId}
+        caption={[
+          targetDraft ? 'Доповнення до чернетки' : 'Зміни до анкети',
+          editorCountLabel(entry.editorIds.length),
+        ].join(' · ')}
+        metadata={entry.editorIds.map(editorUserId => ({
+          key: editorUserId,
+          text: proposalMeta({
+            author: editorUserId,
+            authorNames,
+            revision: entry.recordsByEditor?.[editorUserId]?.proposal?.revision,
+            date: formatUpdatedAt(entry.overlaysByEditor?.[editorUserId]?.updatedAt),
+          }),
+        }))}
         busy={busy}
         onOpen={() => onOpen(entry.cardUserId)}
       />
-
-      <CurrentValues>
-        <ToolButton type="button" aria-expanded={showCurrent} onClick={() => setShowCurrent(value => !value)}>
-          {showCurrent ? 'Сховати поточні значення' : 'Поточні значення'}
-        </ToolButton>
-        {showCurrent && current.status === 'loading' && <CardMeta role="status">Читаємо анкету…</CardMeta>}
-        {showCurrent && current.status === 'error' && <CardMeta role="status">Не вдалося прочитати анкету.</CardMeta>}
-      </CurrentValues>
-      {fieldNames.map(fieldName => (
-        <FieldBlock key={fieldName}>
-          <FieldName>{labelForField(fieldName)}</FieldName>
-          {showCurrent && current.status === 'ready' && (
-            <CardMeta>
-              Поточне значення · {currentValueLabel(current.values?.[resolveCanonicalFieldName(fieldName)] ?? current.values?.[fieldName])}
-            </CardMeta>
-          )}
-          {pendingByField[fieldName].map(row => (
-            <ValueRow key={JSON.stringify([row.editorUserId, row.value, row.isDeleted, row.replacement])}>
-              <ValueText>
-                {row.isDeleted && <RemovalMark aria-hidden="true">−</RemovalMark>}
-                {row.previousValue != null && <PreviousValue>{row.previousValue}</PreviousValue>}
-                {row.isDeleted ? <PreviousValue>{row.value}</PreviousValue> : row.value}
-                <CardMeta>{proposalMeta({
-                  author: row.editorUserId,
-                  authorNames,
-                  revision: entry.recordsByEditor?.[row.editorUserId]?.proposal?.revision,
-                  date: formatUpdatedAt(entry.overlaysByEditor?.[row.editorUserId]?.updatedAt),
-                })}</CardMeta>
-              </ValueText>
-              <ToolButton
-                type="button"
-                $tone="primary"
-                disabled={busy || readOnly}
-                onClick={() => onAcceptValue(entry, fieldName, row)}
-                title={`Записати значення ${targetLocation} і прибрати з черги`}
-              >
-                Прийняти
-              </ToolButton>
-              <ToolButton
-                type="button"
-                $tone="danger"
-                disabled={busy || readOnly}
-                onClick={() => onDiscardValue(entry, fieldName, row)}
-                title="Прибрати запропоноване значення з черги"
-              >
-                Видалити
-              </ToolButton>
-            </ValueRow>
-          ))}
-        </FieldBlock>
-      ))}
-
+      <ReviewCardBody card={card} loading={loading} fields={fields} cardProps={cardProps} />
       <CardActions>
         <ToolButton
           type="button"
           $tone="primary"
           disabled={busy || readOnly}
           onClick={() => onAcceptAll(entry)}
-          title={`Записати всі запропоновані значення ${targetLocation}`}
+          title={`Записати всі запропоновані значення ${targetDraft ? 'в чернетку' : 'в анкету'}`}
         >
           Прийняти все
         </ToolButton>
@@ -433,9 +385,16 @@ const OverlayCard = ({
   );
 };
 
-export const ProposalReviewQueue = ({ onOpenCard, onOpenDraft, readOnly = false }) => {
+// `page` тримає екран, а не черга: на час відкритої картки черга зникає, і
+// повернення мусить вести на ту саму сторінку, а не на першу.
+export const ProposalReviewQueue = ({
+  onOpenCard, onOpenDraft, readOnly = false, page = 1, onPageChange = () => {}, cardProps,
+}) => {
   const [state, setState] = useState({ status: 'idle', entries: [], cards: {}, error: '' });
   const [busy, setBusy] = useState(false);
+  const [reviewCards, setReviewCards] = useState({});
+  const [loadedEntries, setLoadedEntries] = useState(null);
+  const headerRef = useRef(null);
 
   const refresh = useCallback(async () => {
     setState(prev => ({ ...prev, status: 'loading', error: '' }));
@@ -480,28 +439,6 @@ export const ProposalReviewQueue = ({ onOpenCard, onOpenDraft, readOnly = false 
     }
   }, [refresh]);
 
-  const acceptValue = useCallback((entry, fieldName, row) => runAction(
-    () => reviewValue('accept', {
-      cardUserId: entry.cardUserId,
-      fieldName,
-      ...rowDecision(row),
-      expectedCurrent: entry.recordsByEditor?.[row.editorUserId],
-    }),
-    `Прийнято: ${row.value}`,
-    'Не вдалося прийняти доповнення',
-  ), [runAction]);
-
-  const discardValue = useCallback((entry, fieldName, row) => runAction(
-    () => reviewValue('reject', {
-      cardUserId: entry.cardUserId,
-      fieldName,
-      ...rowDecision(row),
-      expectedCurrent: entry.recordsByEditor?.[row.editorUserId],
-    }),
-    `Видалено: ${row.value}`,
-    'Не вдалося видалити доповнення',
-  ), [runAction]);
-
   const acceptAll = useCallback(entry => runAction(
     () => reviewAllValues(entry, 'accept'),
     'Усі доповнення картки прийнято',
@@ -514,6 +451,35 @@ export const ProposalReviewQueue = ({ onOpenCard, onOpenDraft, readOnly = false 
     'Не вдалося видалити доповнення',
   ), [runAction]);
 
+  const totalPages = Math.max(1, Math.ceil(state.entries.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageEntries = useMemo(
+    () => state.entries.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [state.entries, currentPage],
+  );
+
+  // Повні анкети — лише для показаної сторінки: у черзі понад тисяча карток.
+  useEffect(() => {
+    if (!pageEntries.length) return undefined;
+    let active = true;
+    loadReviewCards(pageEntries).catch(error => {
+      console.warn('[ProposalReviewQueue] анкети не прочитано', error);
+      return {};
+    }).then(cards => {
+      if (!active) return;
+      setReviewCards(cards);
+      setLoadedEntries(pageEntries);
+    });
+    return () => { active = false; };
+  }, [pageEntries]);
+  const cardsLoading = loadedEntries !== pageEntries;
+  const listCardProps = { ...cardProps, setUsers: setReviewCards };
+
+  const changePage = nextPage => {
+    onPageChange(nextPage);
+    headerRef.current?.scrollIntoView?.({ block: 'start' });
+  };
+
   const reviewCreate = (entry, action, successMessage, failureMessage) => runAction(
     () => profileProposalService.reviewDraft({
       operation: 'create', action, cardId: entry.reservedCardId, creatorUid: entry.createdBy,
@@ -525,7 +491,7 @@ export const ProposalReviewQueue = ({ onOpenCard, onOpenDraft, readOnly = false 
 
   return (
     <Wrap>
-      <QueueHeader>
+      <QueueHeader ref={headerRef}>
         <QueueTitle>
           Черга пропозицій
           {state.status === 'ready' && state.entries.length > 0 && (
@@ -550,10 +516,13 @@ export const ProposalReviewQueue = ({ onOpenCard, onOpenDraft, readOnly = false 
         <ToolDrawerNote>Пропозицій на розгляд немає.</ToolDrawerNote>
       )}
 
-      {state.entries.map(({ operation, key, entry, targetDraft }) => operation === 'create' ? (
+      {pageEntries.map(({ operation, key, entry, targetDraft }) => operation === 'create' ? (
         <CreateCard
           key={`${operation}:${key}`}
           entry={entry}
+          card={reviewCards[entry.reservedCardId]}
+          loading={cardsLoading}
+          cardProps={listCardProps}
           authorNames={state.authorNames}
           busy={busy}
           readOnly={readOnly}
@@ -565,18 +534,21 @@ export const ProposalReviewQueue = ({ onOpenCard, onOpenDraft, readOnly = false 
         <OverlayCard
           key={`${operation}:${key}`}
           entry={entry}
-          card={state.cards[entry.cardUserId]}
+          projection={state.cards[entry.cardUserId]}
+          card={reviewCards[entry.cardUserId]}
+          loading={cardsLoading}
+          cardProps={listCardProps}
           targetDraft={targetDraft}
           authorNames={state.authorNames}
           busy={busy}
           readOnly={readOnly}
-          onAcceptValue={acceptValue}
-          onDiscardValue={discardValue}
           onAcceptAll={acceptAll}
           onDiscardAll={discardAll}
           onOpen={onOpenCard}
         />
       ))}
+
+      <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={changePage} />
     </Wrap>
   );
 };
