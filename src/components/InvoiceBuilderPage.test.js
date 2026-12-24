@@ -756,7 +756,7 @@ describe('InvoiceBuilderPage', () => {
       expect(container.innerHTML).toContain('Due: €171');
       expect(container.innerHTML).toContain('Due: €114');
 
-      const persistedCalls = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses');
+      const persistedCalls = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy');
       expect(persistedCalls.length).toBeGreaterThan(0);
       const plan = persistedCalls[persistedCalls.length - 1][1];
       expect(plan.packageId).toBe('p1');
@@ -784,7 +784,7 @@ describe('InvoiceBuilderPage', () => {
       await act(async () => { packageButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
-      const persistedCalls = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses');
+      const persistedCalls = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy');
       expect(persistedCalls.length).toBeGreaterThan(0);
       const plan = persistedCalls[persistedCalls.length - 1][1];
       expect(plan.packageId).toBe('p7');
@@ -835,7 +835,7 @@ describe('InvoiceBuilderPage', () => {
       expect(container.innerHTML).toContain('Deposit for transportation of SM');
       expect(container.innerHTML).toContain('Due: €513');
 
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan.milestones[0].services).toHaveLength(2);
       expect(plan.milestones[0].services[1]).toMatchObject({ name: 'Deposit for transportation of SM', price: 300 });
       expect(plan.milestones[1].services).toHaveLength(1);
@@ -844,33 +844,28 @@ describe('InvoiceBuilderPage', () => {
     });
 
     it('recalculates scheduled package rows while preserving extra services', async () => {
+      const savedPlan = {
+        packageId: 'p1',
+        packageSnapshot: { name: 'Full program', listedPrice: 250, currency: 'EUR', children: [] },
+        milestones: [
+          {
+            id: 'm1', title: 'Old title 1', taxPercent: 14, showPackageOverview: true,
+            services: [
+              { id: 'stale-1', kind: 'percent', packageId: 'p1', percent: 10, expectedExpenseRole: 'scheduled' },
+              { id: 'custom-1', kind: 'custom', name: 'Deposit for transportation of SM', price: 300 },
+            ],
+          },
+          {
+            id: 'm2', title: 'Old title 2', taxPercent: 14, showPackageOverview: false,
+            services: [{ id: 'stale-2', kind: 'percent', packageId: 'p1', percent: 10, expectedExpenseRole: 'scheduled' }],
+          },
+        ],
+      };
       get.mockImplementation(path => {
-        if (path === 'invoiceBuilder') return Promise.resolve({ exists: () => true, val: () => fixtureInvoiceData });
+        if (path === 'invoiceBuilder') return Promise.resolve({ exists: () => true, val: () => ({ ...fixtureInvoiceData, expectedExpensesByCase: { legacy: savedPlan } }) });
         if (path === 'budget/items') return Promise.resolve({ exists: () => true, val: () => fixtureItems });
         if (path === 'budget/packages') return Promise.resolve({ exists: () => true, val: () => fixturePackages });
         if (path === 'budget/technical') return Promise.resolve({ exists: () => true, val: () => fixtureTechnical });
-        if (path === 'invoiceBuilder/expectedExpenses') {
-          return Promise.resolve({
-            exists: () => true,
-            val: () => ({
-              packageId: 'p1',
-              packageSnapshot: { name: 'Full program', listedPrice: 250, currency: 'EUR', children: [] },
-              milestones: [
-                {
-                  id: 'm1', title: 'Old title 1', taxPercent: 14, showPackageOverview: true,
-                  services: [
-                    { id: 'stale-1', kind: 'percent', packageId: 'p1', percent: 10, expectedExpenseRole: 'scheduled' },
-                    { id: 'custom-1', kind: 'custom', name: 'Deposit for transportation of SM', price: 300 },
-                  ],
-                },
-                {
-                  id: 'm2', title: 'Old title 2', taxPercent: 14, showPackageOverview: false,
-                  services: [{ id: 'stale-2', kind: 'percent', packageId: 'p1', percent: 10, expectedExpenseRole: 'scheduled' }],
-                },
-              ],
-            }),
-          });
-        }
         return Promise.resolve({ exists: () => false, val: () => null });
       });
       const root = mount();
@@ -882,7 +877,7 @@ describe('InvoiceBuilderPage', () => {
       await act(async () => { recalculateButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan.milestones[0].services).toHaveLength(2);
       expect(plan.milestones[0].services[0]).toMatchObject({ kind: 'percent', packageId: 'p1', percent: 60, expectedExpenseRole: 'scheduled' });
       expect(plan.milestones[0].services[1]).toMatchObject({ name: 'Deposit for transportation of SM', price: 300 });
@@ -893,23 +888,18 @@ describe('InvoiceBuilderPage', () => {
     });
 
     it('replaces legacy unmarked scheduled package rows while preserving extra services', async () => {
+      const savedPlan = {
+        packageId: 'p1',
+        milestones: [
+          { id: 'm1', title: 'Old title 1', taxPercent: 14, showPackageOverview: true, services: ['idp1 || 10%', 'Deposit for transportation of SM || 300'] },
+          { id: 'm2', title: 'Old title 2', taxPercent: 14, showPackageOverview: false, services: ['idp1 || 10%'] },
+        ],
+      };
       get.mockImplementation(path => {
-        if (path === 'invoiceBuilder') return Promise.resolve({ exists: () => true, val: () => fixtureInvoiceData });
+        if (path === 'invoiceBuilder') return Promise.resolve({ exists: () => true, val: () => ({ ...fixtureInvoiceData, expectedExpensesByCase: { legacy: savedPlan } }) });
         if (path === 'budget/items') return Promise.resolve({ exists: () => true, val: () => fixtureItems });
         if (path === 'budget/packages') return Promise.resolve({ exists: () => true, val: () => fixturePackages });
         if (path === 'budget/technical') return Promise.resolve({ exists: () => true, val: () => fixtureTechnical });
-        if (path === 'invoiceBuilder/expectedExpenses') {
-          return Promise.resolve({
-            exists: () => true,
-            val: () => ({
-              packageId: 'p1',
-              milestones: [
-                { id: 'm1', title: 'Old title 1', taxPercent: 14, showPackageOverview: true, services: ['idp1 || 10%', 'Deposit for transportation of SM || 300'] },
-                { id: 'm2', title: 'Old title 2', taxPercent: 14, showPackageOverview: false, services: ['idp1 || 10%'] },
-              ],
-            }),
-          });
-        }
         return Promise.resolve({ exists: () => false, val: () => null });
       });
       const root = mount();
@@ -921,7 +911,7 @@ describe('InvoiceBuilderPage', () => {
       await act(async () => { recalculateButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan.milestones[0].services).toHaveLength(2);
       expect(plan.milestones[0].services[0]).toMatchObject({ kind: 'percent', packageId: 'p1', percent: 60, expectedExpenseRole: 'scheduled' });
       expect(plan.milestones[0].services[1]).toMatchObject({ kind: 'custom', name: 'Deposit for transportation of SM', price: 300 });
@@ -932,23 +922,18 @@ describe('InvoiceBuilderPage', () => {
     });
 
     it('preserves user-added package percent rows when recalculating', async () => {
+      const savedPlan = {
+        packageId: 'p1',
+        milestones: [
+          { id: 'm1', title: 'Old title 1', taxPercent: 14, showPackageOverview: true, services: [{ id: 'manual-percent', kind: 'percent', packageId: 'p1', percent: 10 }] },
+          { id: 'm2', title: 'Old title 2', taxPercent: 14, showPackageOverview: false, services: [] },
+        ],
+      };
       get.mockImplementation(path => {
-        if (path === 'invoiceBuilder') return Promise.resolve({ exists: () => true, val: () => fixtureInvoiceData });
+        if (path === 'invoiceBuilder') return Promise.resolve({ exists: () => true, val: () => ({ ...fixtureInvoiceData, expectedExpensesByCase: { legacy: savedPlan } }) });
         if (path === 'budget/items') return Promise.resolve({ exists: () => true, val: () => fixtureItems });
         if (path === 'budget/packages') return Promise.resolve({ exists: () => true, val: () => fixturePackages });
         if (path === 'budget/technical') return Promise.resolve({ exists: () => true, val: () => fixtureTechnical });
-        if (path === 'invoiceBuilder/expectedExpenses') {
-          return Promise.resolve({
-            exists: () => true,
-            val: () => ({
-              packageId: 'p1',
-              milestones: [
-                { id: 'm1', title: 'Old title 1', taxPercent: 14, showPackageOverview: true, services: [{ id: 'manual-percent', kind: 'percent', packageId: 'p1', percent: 10 }] },
-                { id: 'm2', title: 'Old title 2', taxPercent: 14, showPackageOverview: false, services: [] },
-              ],
-            }),
-          });
-        }
         return Promise.resolve({ exists: () => false, val: () => null });
       });
       const root = mount();
@@ -960,7 +945,7 @@ describe('InvoiceBuilderPage', () => {
       await act(async () => { recalculateButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan.milestones[0].services).toHaveLength(2);
       expect(plan.milestones[0].services[0]).toMatchObject({ kind: 'percent', packageId: 'p1', percent: 60, expectedExpenseRole: 'scheduled' });
       expect(plan.milestones[0].services[1]).toMatchObject({ kind: 'percent', packageId: 'p1', percent: 10 });
@@ -987,13 +972,144 @@ describe('InvoiceBuilderPage', () => {
 
       expect(container.innerHTML).not.toContain('To start the program');
       expect(container.innerHTML).toContain('Choose a package');
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan).toBeNull();
 
       await act(async () => { root.unmount(); });
     });
 
-    it('uploads a standalone expected-expenses JSON straight into invoiceBuilder/expectedExpenses', async () => {
+    describe('plans by payer case', () => {
+      const plan = (name, price) => ({
+        packageId: 'p1',
+        packageSnapshot: { name, listedPrice: 250, currency: 'EUR', children: [] },
+        milestones: [{ id: 'm1', title: 'Stage', taxPercent: 0, showPackageOverview: true, services: [{ id: 's1', kind: 'custom', name: `${name} service`, price }] }],
+      });
+      const seed = overrides => {
+        const base = get.getMockImplementation();
+        const invoice = {
+          ...fixtureInvoiceData,
+          payerCases: [{ id: 'c1', customers: [{ name: 'Anna Example' }] }, { id: 'c2', customers: [{ name: 'Berta Example' }] }],
+          payerCaseIds: ['c1', 'c2'],
+          ...overrides,
+        };
+        get.mockImplementation(path => (path === 'invoiceBuilder'
+          ? Promise.resolve({ exists: () => true, val: () => invoice })
+          : base(path)));
+      };
+      const planWrites = () => set.mock.calls.filter(([path]) => path.startsWith('invoiceBuilder/expectedExpenses') && !path.includes('Templates'));
+      const pick = async (label, value) => {
+        await act(async () => { selectOption(container.querySelector(`select[aria-label="${label}"]`), value); });
+        await flush();
+      };
+
+      it('shows the plan of the selected case and saves edits only to that case', async () => {
+        seed({ expectedExpensesByCase: { c1: plan('Alpha', 100), c2: plan('Beta', 200) } });
+        const root = mount();
+        await flush();
+        await switchToExpectedExpensesTab();
+        expect(container.innerHTML).toContain('Alpha service');
+        expect(container.innerHTML).not.toContain('Beta service');
+
+        await pick('Active case', 'c2');
+        expect(container.innerHTML).toContain('Beta service');
+        expect(container.innerHTML).not.toContain('Alpha service');
+
+        await act(async () => { findButton('Delete plan').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        await flush();
+        expect(planWrites()).toEqual([['invoiceBuilder/expectedExpensesByCase/c2', null]]);
+
+        await pick('Active case', 'c1');
+        expect(container.innerHTML).toContain('Alpha service');
+        await act(async () => { root.unmount(); });
+      });
+
+      it('copies another case\'s plan as a base with fresh ids, leaving the source untouched', async () => {
+        seed({ expectedExpensesByCase: { c2: plan('Beta', 200) } });
+        const root = mount();
+        await flush();
+        await switchToExpectedExpensesTab();
+        await pick('Copy a plan from another case', 'case:c2');
+
+        expect(window.confirm).not.toHaveBeenCalled();
+        const writes = planWrites();
+        expect(writes).toHaveLength(1);
+        expect(writes[0][0]).toBe('invoiceBuilder/expectedExpensesByCase/c1');
+        expect(writes[0][1].milestones[0].services[0]).toMatchObject({ name: 'Beta service', price: 200 });
+        expect(writes[0][1].milestones[0].id).not.toBe('m1');
+        expect(writes[0][1].milestones[0].services[0].id).not.toBe('s1');
+        await act(async () => { root.unmount(); });
+      });
+
+      it('keeps the case\'s own plan when replacing it with a copy is not confirmed', async () => {
+        window.confirm = jest.fn(() => false);
+        seed({ expectedExpensesByCase: { c1: plan('Alpha', 100), c2: plan('Beta', 200) } });
+        const root = mount();
+        await flush();
+        await switchToExpectedExpensesTab();
+        await pick('Copy a plan from another case', 'case:c2');
+        expect(window.confirm).toHaveBeenCalledTimes(1);
+        expect(planWrites()).toHaveLength(0);
+        expect(container.innerHTML).toContain('Alpha service');
+        await act(async () => { root.unmount(); });
+      });
+
+      it('offers the old shared plan as a base without assigning it to any case', async () => {
+        seed({});
+        const base = get.getMockImplementation();
+        get.mockImplementation(path => (path === 'invoiceBuilder/expectedExpenses'
+          ? Promise.resolve({ exists: () => true, val: () => plan('Old', 300) })
+          : base(path)));
+        const root = mount();
+        await flush();
+        await switchToExpectedExpensesTab();
+        expect(container.innerHTML).not.toContain('Old service');
+        await pick('Copy a plan from another case', 'legacy-plan');
+        expect(container.innerHTML).toContain('Old service');
+        expect(planWrites().map(([path]) => path)).toEqual(['invoiceBuilder/expectedExpensesByCase/c1']);
+        await act(async () => { root.unmount(); });
+      });
+
+      it('deletes the plan together with its case', async () => {
+        seed({ expectedExpensesByCase: { c1: plan('Alpha', 100), c2: plan('Beta', 200) } });
+        const root = mount();
+        await flush();
+        const payer = Array.from(container.querySelectorAll('[role="button"]')).find(node => node.textContent.includes('Payer'));
+        await act(async () => { payer.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        await act(async () => { findButton('Delete case').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        await flush();
+        expect(window.confirm.mock.calls[0][0]).toContain('expected expenses plan');
+        expect(planWrites()).toEqual([['invoiceBuilder/expectedExpensesByCase/c1', null]]);
+        await act(async () => { root.unmount(); });
+      });
+
+      it('adds a Recent service to a milestone, offering neither packages nor services already there', async () => {
+        seed({
+          expectedExpensesByCase: { c1: plan('Alpha', 100) },
+          recentServices: [
+            { id: 'r1', kind: 'custom', name: 'Recent gift', price: 55 },
+            { id: 'r2', kind: 'package', catalogId: 'p1', children: [] },
+            { id: 'r3', kind: 'percent', packageId: 'p1', percent: 10 },
+            { id: 'r4', kind: 'custom', name: 'Alpha service', price: 100 },
+            { id: 'r5', kind: 'item', catalogId: '11' },
+          ],
+        });
+        const root = mount();
+        await flush();
+        await switchToExpectedExpensesTab();
+        const chips = () => Array.from(container.querySelectorAll('details button')).map(b => b.textContent.trim()).filter(text => text.includes(' · '));
+        expect(chips()).toEqual(['Recent gift · €55', 'Airport transfer · €90']);
+        await act(async () => { findButton('Recent gift').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        await flush();
+        const [path, saved] = planWrites().pop();
+        expect(path).toBe('invoiceBuilder/expectedExpensesByCase/c1');
+        expect(saved.milestones[0].services[1]).toMatchObject({ kind: 'custom', name: 'Recent gift', price: 55 });
+        expect(saved.milestones[0].services[1].id).not.toBe('r1');
+        expect(chips()).toEqual(['Airport transfer · €90']);
+        await act(async () => { root.unmount(); });
+      });
+    });
+
+    it('uploads a standalone expected-expenses JSON straight into the active case', async () => {
       const root = mount();
       await flush();
       await switchToExpectedExpensesTab();
@@ -1016,7 +1132,7 @@ describe('InvoiceBuilderPage', () => {
       expect(container.innerHTML).toContain('To start the program');
       expect(container.innerHTML).toContain('On the 36th week of pregnancy');
 
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan.packageId).toBe('3');
       expect(plan.milestones).toHaveLength(6);
       expect(plan.milestones[1].services[1]).toMatchObject({ name: 'Deposit for transportation of SM', price: 300 });
@@ -1066,7 +1182,7 @@ describe('InvoiceBuilderPage', () => {
       await act(async () => { findButton('Create plan').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await flush();
 
-      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpenses').pop()[1];
+      const plan = set.mock.calls.filter(([path]) => path === 'invoiceBuilder/expectedExpensesByCase/legacy').pop()[1];
       expect(plan.packageId).toBe('');
       expect(plan.packageSnapshot).toMatchObject({ name: 'Bespoke concierge programme', listedPrice: 10000 });
       expect(plan.milestones).toHaveLength(2);

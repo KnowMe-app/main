@@ -79,6 +79,9 @@ import {
   addMilestoneService,
   buildExpectedExpensesPlan,
   buildExpectedExpensesPlanFromRawGroups,
+  cloneExpectedExpensesPlan,
+  getMilestoneRecentServices,
+  normalizeExpectedExpensesByCase,
   buildInitialPaymentOfferMilestones,
   buildInitialPaymentOfferOverview,
   buildInitialPaymentOfferPlan,
@@ -110,7 +113,10 @@ const INVOICE_DATA_PATH = 'invoiceBuilder';
 const CATALOG_ITEMS_PATH = 'budget/items';
 const CATALOG_PACKAGES_PATH = 'budget/packages';
 const CATALOG_TECHNICAL_PATH = 'budget/technical';
-const EXPECTED_EXPENSES_PATH = 'invoiceBuilder/expectedExpenses';
+// Спільний план до 24.12.2026: лише читається — як база для плану кейсу.
+const LEGACY_EXPECTED_EXPENSES_PATH = 'invoiceBuilder/expectedExpenses';
+const EXPECTED_EXPENSES_BY_CASE_PATH = 'invoiceBuilder/expectedExpensesByCase';
+const LEGACY_PLAN_SOURCE = 'legacy-plan';
 const EXPECTED_EXPENSES_TEMPLATES_PATH = 'invoiceBuilder/expectedExpensesTemplates';
 
 const toArray = value => {
@@ -1625,6 +1631,8 @@ const MilestoneCard = ({
   onResetService,
   onAddCustomService,
   onAddCatalogService,
+  recentServices,
+  onAddRecentService,
 }) => {
   const [taxDraft, setTaxDraft, taxEditingRef] = useFieldDraft(String(milestone.taxPercent ?? ''));
 
@@ -1691,6 +1699,20 @@ const MilestoneCard = ({
           onAddCustom={onAddCustomService}
           onAddCatalogItem={onAddCatalogService}
         />
+        {recentServices.length ? (
+          <>
+            <PanelNote style={{ marginTop: 14, marginBottom: 4 }}>Recent (click to add)</PanelNote>
+            <ChipRow>
+              {recentServices.map(({ entry, row }) => (
+                <ChipContainer key={entry.id}>
+                  <ChipButton type="button" onClick={() => onAddRecentService(entry)}>
+                    <span>{row.name} · {row.priceLabel || formatEuroPreview(row.price)}</span>
+                  </ChipButton>
+                </ChipContainer>
+              ))}
+            </ChipRow>
+          </>
+        ) : null}
       </MilestoneBody>
     </MilestoneDetails>
   );
@@ -2162,7 +2184,10 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   const [catalogItems, setCatalogItems] = useState([]);
   const [catalogPackages, setCatalogPackages] = useState([]);
   const [catalogTechnical, setCatalogTechnical] = useState({});
-  const [expectedExpenses, setExpectedExpenses] = useState(null);
+  const [expectedExpensesByCase, setExpectedExpensesByCase] = useState({});
+  const [legacyExpectedExpenses, setLegacyExpectedExpenses] = useState(null);
+  const activePayerCaseId = data.payerCaseIds[0];
+  const expectedExpenses = expectedExpensesByCase[activePayerCaseId] || null;
   const [exchangeRates, setExchangeRates] = useState(null);
   const [exchangeRatesLoading, setExchangeRatesLoading] = useState(false);
   const [exchangeRatesError, setExchangeRatesError] = useState('');
@@ -2215,7 +2240,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
         get(ref(database, CATALOG_ITEMS_PATH)),
         get(ref(database, CATALOG_PACKAGES_PATH)),
         get(ref(database, CATALOG_TECHNICAL_PATH)),
-        get(ref(database, EXPECTED_EXPENSES_PATH)),
+        get(ref(database, LEGACY_EXPECTED_EXPENSES_PATH)),
       ]);
       setData(normalizeInvoiceData(invoiceSnapshot.exists() ? invoiceSnapshot.val() : null));
       const rawTemplates = invoiceSnapshot.exists() ? invoiceSnapshot.val()?.expectedExpensesTemplates : null;
@@ -2227,7 +2252,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
       // Agency identity (wordmark/footer of every generated PDF) is backend data, shared with the
       // other documents through pdfTheme's config store.
       setPdfAgencyConfig(technicalValue?.agency);
-      setExpectedExpenses(normalizeExpectedExpensesData(expectedExpensesSnapshot.exists() ? expectedExpensesSnapshot.val() : null));
+      setExpectedExpensesByCase(normalizeExpectedExpensesByCase(invoiceSnapshot.exists() ? invoiceSnapshot.val()?.expectedExpensesByCase : null));
+      setLegacyExpectedExpenses(normalizeExpectedExpensesData(expectedExpensesSnapshot.exists() ? expectedExpensesSnapshot.val() : null));
     } catch (loadError) {
       console.error('Unable to load invoice builder data', loadError);
       setError('Invoice data is not available right now.');
@@ -2402,7 +2428,6 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   const payerName = useMemo(() => buildPayerName(data.customers), [data.customers]);
   const payerLocation = useMemo(() => buildPayerLocation(data.customers), [data.customers]);
   const caseTitle = useMemo(() => buildCaseTitle(data.customers), [data.customers]);
-  const activePayerCaseId = data.payerCaseIds[0];
 
   // Issued invoices are stored once, flat, newest first - the section only ever shows the active
   // payer's own history (design-tasks-3 §7).
@@ -2593,10 +2618,12 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
         set(ref(database, `${INVOICE_DATA_PATH}/payerCaseIds`), nextPayerCaseIds),
       ]);
       if (successMessage) toast.success(successMessage);
+      return true;
     } catch (saveError) {
       console.error('Unable to save payer cases', saveError);
       toast.error('Unable to save. Reloading latest data.');
       loadInvoiceData();
+      return false;
     }
   };
 
@@ -2656,7 +2683,9 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
       return;
     }
     const activeId = data.payerCaseIds[0];
-    if (typeof window !== 'undefined' && !window.confirm(`Delete case "${payerName || activeId}" from history?`)) return;
+    if (typeof window !== 'undefined' && !window.confirm(
+      `Delete case "${payerName || activeId}"${expectedExpenses ? ' and its expected expenses plan' : ''} from history?`,
+    )) return;
     const nextPayerCases = data.payerCases.filter(payerCase => String(payerCase.id) !== String(activeId));
     const nextPayerCaseIds = data.payerCaseIds.filter(id => String(id) !== String(activeId));
     const nextActiveCase = nextPayerCases.find(payerCase => String(payerCase.id) === String(nextPayerCaseIds[0])) || nextPayerCases[0];
@@ -2666,7 +2695,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
       payerCaseIds: nextPayerCaseIds,
       customers: nextActiveCase?.customers || [],
     }));
-    await persistPayerCases(nextPayerCases, nextPayerCaseIds, 'Case deleted.');
+    const deleted = await persistPayerCases(nextPayerCases, nextPayerCaseIds, 'Case deleted.');
+    if (deleted && expectedExpenses) persistExpectedExpenses(null, '', activeId);
   };
 
   // Invoice services ------------------------------------------------------------
@@ -3031,11 +3061,46 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
 
   // Expected expenses ------------------------------------------------------------
   // A whole program's billing forecast: one milestone per payment-schedule entry, auto-computed
-  // from the chosen budget/packages program, stored as its own object at invoiceBuilder/expectedExpenses.
+  // from the chosen budget/packages program, stored per payer case at
+  // invoiceBuilder/expectedExpensesByCase/{payerCaseId}; the page always edits the active case's plan.
 
-  const persistExpectedExpenses = (nextPlan, successMessage) => {
-    setExpectedExpenses(nextPlan);
-    persistPath(EXPECTED_EXPENSES_PATH, serializeExpectedExpensesData(nextPlan), successMessage);
+  const setCaseExpectedExpenses = (caseId, nextPlan) => setExpectedExpensesByCase(current => {
+    const { [caseId]: previous, ...rest } = current;
+    return nextPlan ? { ...rest, [caseId]: nextPlan } : rest;
+  });
+
+  const persistExpectedExpenses = (nextPlan, successMessage, caseId = activePayerCaseId) => {
+    setCaseExpectedExpenses(caseId, nextPlan);
+    persistPath(`${EXPECTED_EXPENSES_BY_CASE_PATH}/${caseId}`, serializeExpectedExpensesData(nextPlan), successMessage);
+  };
+
+  const getPayerCaseLabel = id => {
+    const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
+    return buildPayerName(payerCase?.customers) || `Case ${id}`;
+  };
+
+  // Плани інших кейсів, які можна взяти за базу. Копія лягає в активний кейс, оригінал незмінний.
+  const expectedExpensesSources = [
+    ...data.payerCaseIds
+      .filter(id => String(id) !== String(activePayerCaseId) && expectedExpensesByCase[id])
+      .map(id => ({ value: `case:${id}`, label: getPayerCaseLabel(id), plan: expectedExpensesByCase[id] })),
+    ...(legacyExpectedExpenses
+      ? [{ value: LEGACY_PLAN_SOURCE, label: 'Earlier plan (no case)', plan: legacyExpectedExpenses }]
+      : []),
+  ].map(source => ({
+    ...source,
+    label: [source.label, source.plan.packageSnapshot?.name].filter(Boolean).join(' · '),
+  }));
+
+  const payerCaseOptions = data.payerCaseIds.map(id => ({ value: String(id), label: getPayerCaseLabel(id) }));
+
+  const copyExpectedExpensesFrom = sourceValue => {
+    const source = expectedExpensesSources.find(candidate => candidate.value === sourceValue);
+    if (!source) return;
+    if (expectedExpenses && typeof window !== 'undefined' && !window.confirm(
+      `Replace the plan of "${getPayerCaseLabel(activePayerCaseId)}" with a copy of "${source.label}"?`,
+    )) return;
+    persistExpectedExpenses(cloneExpectedExpensesPlan(source.plan), 'Plan copied to this case.');
   };
 
   const getResolvedExpectedExpensesPackage = pkg => {
@@ -3313,7 +3378,9 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   };
 
   const deleteExpectedExpensesPlan = () => {
-    if (typeof window !== 'undefined' && !window.confirm('Delete the whole expected expenses template?')) return;
+    if (typeof window !== 'undefined' && !window.confirm(
+      `Delete the whole expected expenses plan of "${getPayerCaseLabel(activePayerCaseId)}"?`,
+    )) return;
     persistExpectedExpenses(null, 'Expected expenses template deleted.');
   };
 
@@ -3360,6 +3427,13 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   const addMilestoneCatalogService = (milestoneId, catalogId) => {
     const nextMilestones = expectedExpenses.milestones.map(milestone => (milestone.id === milestoneId
       ? addMilestoneService(milestone, makeCatalogItemEntry(catalogId))
+      : milestone));
+    persistExpectedExpensesMilestones(nextMilestones, 'Service added.');
+  };
+
+  const addMilestoneRecentService = (milestoneId, entry) => {
+    const nextMilestones = expectedExpenses.milestones.map(milestone => (milestone.id === milestoneId
+      ? addMilestoneService(milestone, cloneEntryWithNewId(entry))
       : milestone));
     persistExpectedExpensesMilestones(nextMilestones, 'Service added.');
   };
@@ -3499,7 +3573,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
   // "idX || Y%" rows inside the groups) or an already-normalized { packageId, packageSnapshot,
   // milestones } plan. Returns the persisted plan, or null if nothing could be built/persisted
   // (a toast has already explained why).
-  const uploadExpectedExpenses = async rawExpectedExpenses => {
+  const uploadExpectedExpenses = async (rawExpectedExpenses, caseId = activePayerCaseId) => {
     let nextPlan;
     if (isRawExpectedExpensesGroups(rawExpectedExpenses)) {
       const { plan, missingPackage, missingSchedule, droppedGroupsCount } = buildExpectedExpensesPlanFromRawGroups(rawExpectedExpenses, {
@@ -3523,8 +3597,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     } else {
       return null;
     }
-    await set(ref(database, EXPECTED_EXPENSES_PATH), nextPlan);
-    setExpectedExpenses(nextPlan);
+    await set(ref(database, `${EXPECTED_EXPENSES_BY_CASE_PATH}/${caseId}`), serializeExpectedExpensesData(nextPlan));
+    setCaseExpectedExpenses(caseId, nextPlan);
     return nextPlan;
   };
 
@@ -3583,7 +3657,8 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
       // The combined invoice-template upload (beneficiaries/customers/services/notes) may also
       // carry an `expectedExpenses` field - build/persist that plan too, in the same upload.
       if (parsed.expectedExpenses !== undefined) {
-        await uploadExpectedExpenses(parsed.expectedExpenses);
+        // План із файлу належить кейсу з файлу, а не тому, що був активним до завантаження.
+        await uploadExpectedExpenses(parsed.expectedExpenses, uploadedActiveCase.id);
       }
       toast.success('Invoice JSON uploaded to backend.');
     } catch (uploadError) {
@@ -3594,7 +3669,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
 
   // Upload a standalone expected-expenses JSON (see src/data/expectedExpensesSeed.json for the
   // normalized shape, or the invoice-template upload for the lean array-of-groups shape) straight
-  // into invoiceBuilder/expectedExpenses, replacing any existing plan.
+  // into the active case, replacing its existing plan.
   const handleExpectedExpensesUploadClick = () => expectedExpensesFileInputRef.current?.click();
 
   const handleExpectedExpensesFileChange = async event => {
@@ -3948,10 +4023,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                 ariaLabel="Active case"
                 value={activePayerCaseId || ''}
                 onChange={id => { if (id) selectPayerCase(id); }}
-                options={data.payerCaseIds.flatMap(id => {
-                  const payerCase = data.payerCases.find(candidate => String(candidate.id) === String(id));
-                  return payerCase ? [{ value: String(id), label: buildPayerName(payerCase.customers) || `Case ${id}` }] : [];
-                })}
+                options={payerCaseOptions}
                 style={{ marginBottom: 8 }}
               >
                 <SmallButton type="button" onClick={startNewPayerCase}><FaPlus /> New case</SmallButton>
@@ -4573,6 +4645,24 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                   ) : null}
                 </div>
               </PanelHeading>
+              <CaseSelectRow
+                ariaLabel="Active case"
+                value={activePayerCaseId || ''}
+                onChange={id => { if (id) selectPayerCase(id); }}
+                options={payerCaseOptions}
+                style={{ marginBottom: 8 }}
+              />
+              {expectedExpensesSources.length ? (
+                <CaseSelectRow
+                  label="Base"
+                  ariaLabel="Copy a plan from another case"
+                  value=""
+                  onChange={copyExpectedExpensesFrom}
+                  options={expectedExpensesSources}
+                  placeholder="Copy a plan from another case…"
+                  style={{ marginBottom: 8 }}
+                />
+              ) : null}
               {!expectedExpenses ? (
                 <div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -4756,7 +4846,7 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
 
                   {expectedExpensesView?.milestoneRows.map(({ milestone, serviceRows, subtotal, amountDue }, index) => (
                     <MilestoneCard
-                      key={`${expectedExpenses.packageId}-${index}`}
+                      key={`${activePayerCaseId}-${expectedExpenses.packageId}-${index}`}
                       index={index}
                       milestone={milestone}
                       serviceRows={serviceRows}
@@ -4770,6 +4860,9 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
                       onResetService={entryId => resetMilestoneServiceEntry(milestone.id, entryId)}
                       onAddCustomService={fields => addMilestoneCustomService(milestone.id, fields)}
                       onAddCatalogService={catalogId => addMilestoneCatalogService(milestone.id, catalogId)}
+                      recentServices={getMilestoneRecentServices(data.recentServices, milestone.services)
+                        .map(entry => ({ entry, row: resolveServiceRow(entry, catalogItemsById, priceContext) }))}
+                      onAddRecentService={entry => addMilestoneRecentService(milestone.id, entry)}
                     />
                   ))}
                 </>
