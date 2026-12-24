@@ -833,3 +833,22 @@ describe('invoice package inclusion', () => {
     expect(getIncludedInvoiceEntries(entries, true)).toEqual(entries);
   });
 });
+
+describe('percent-of-package amounts without stray cents', () => {
+  const price = (percent, listedPrice) => resolveServiceRow(
+    { id: 's', kind: 'percent', packageId: '1', percent },
+    new Map(),
+    { packagesById: new Map([['1', { id: '1', name: 'P', listedPrice }]]) },
+  ).price;
+
+  it('restores the whole schedule amounts, so the shares add up to the package price', () => {
+    const amounts = [34.0909, 11.3636, 13.6364, 13.6364, 13.6364, 13.6364].map(percent => price(percent, 44000));
+    expect(amounts).toEqual([15000, 5000, 6000, 6000, 6000, 6000]);
+  });
+
+  it('keeps real cents of typed percents and of schedule amounts that are not whole', () => {
+    expect(price(33.33, 44000)).toBe(14665.2);
+    expect(price(8.5, 8305)).toBe(705.93);
+    expect(price(13.6375, 44000)).toBe(6000.5); // 6 000.50 EUR у графіку
+  });
+});
