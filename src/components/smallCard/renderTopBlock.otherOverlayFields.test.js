@@ -33,6 +33,20 @@ describe('доповнення полів без власного рядка в 
     expect(screen.getAllByText('всього 2')).toHaveLength(1);
   });
 
+  it('показує чинне значення й те, що прибирає заміна', async () => {
+    renderBlock({
+      userData: { userId: 'CARD1', city: 'Київ' },
+      overlayFieldAdditions: {
+        city: [{ value: 'Львів', editorUserId: 'other' }],
+        phone: [{ value: '380501112233', previousValue: '380501110000', editorUserId: 'other' }],
+      },
+      describeOtherOverlayField: name => name,
+    });
+    expect(await screen.findByText('Київ')).toBeInTheDocument();
+    expect(screen.getByText('Львів')).toBeInTheDocument();
+    expect(screen.getByText('380501110000').tagName).toBe('S');
+  });
+
   it('звичайна картка лишається без них', async () => {
     renderBlock();
     expect(await screen.findByText('всього 2')).toBeInTheDocument();

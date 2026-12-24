@@ -104,10 +104,10 @@ describe('ProposalReviewQueue', () => {
     expect(screen.getByTestId('user-card')).toHaveTextContent('Змінене');
   });
 
-  it('says so when the card already holds every proposed value', async () => {
+  it('does not hide a proposed value the card already holds, since accepting all submits it too', async () => {
     fetchUsersByIds.mockResolvedValue({ CARD1: { userId: 'CARD1', phone: '380501112233' } });
     render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
-    expect(await screen.findByText('Усі запропоновані значення вже є в анкеті.')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-card')).toHaveTextContent('380501112233');
   });
 
   it('still names the proposed values when the profile cannot be read', async () => {

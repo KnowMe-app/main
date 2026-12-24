@@ -10,7 +10,6 @@ import {
   sortOverlaysByAppliedOrder,
 } from 'utils/multiAccountEdits';
 import { INDEXABLE_DRAFT_STATUSES } from 'utils/profileDraftIndexing';
-import { dropEntriesPresentInCard } from 'utils/listOverlayAdditions';
 import { draftProposalToRecentCard } from 'utils/recentChangesList';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { getFieldLabel, pickerFields } from './formFields';
@@ -268,7 +267,6 @@ const loadReviewCards = async entries => {
 /** Картка списку з доповненнями — той самий верхній блок, що й усюди в картотеці. */
 const ReviewCardBody = ({ card, loading, fields, cardProps }) => {
   const { onOpenMoreActions, ...userCardProps } = cardProps || {};
-  const visibleFields = useMemo(() => (card ? dropEntriesPresentInCard(fields, card) : fields), [card, fields]);
   if (!card && loading) return <CardNote role="status">Читаємо анкету…</CardNote>;
   if (!card) {
     return (
@@ -276,27 +274,27 @@ const ReviewCardBody = ({ card, loading, fields, cardProps }) => {
         <div>Не вдалося прочитати анкету. Запропоновані значення:</div>
         {Object.entries(fields).map(([fieldName, rows]) => (
           <div key={fieldName}>
-            {labelForField(fieldName)}: {rows.map(row => (row.isDeleted ? `− ${row.value}` : row.value)).join(' · ')}
+            {labelForField(fieldName)}: {rows.map(row => {
+              if (row.isDeleted) return `− ${row.value}`;
+              return row.previousValue ? `${row.previousValue} → ${row.value}` : row.value;
+            }).join(' · ')}
           </div>
         ))}
       </CardNote>
     );
   }
   return (
-    <>
-      <CardBody>
-        <UserCard
-          {...userCardProps}
-          userData={card}
-          overlayFieldAdditions={visibleFields}
-          describeOtherOverlayField={labelForField}
-          actions={btnMore(card, onOpenMoreActions, { ...cardActionButtonStyle, backgroundColor: '#1976d2' })}
-        />
-      </CardBody>
-      {fields !== EMPTY_FIELDS && Object.keys(visibleFields).length === 0 && (
-        <CardNote>Усі запропоновані значення вже є в анкеті.</CardNote>
-      )}
-    </>
+    <CardBody>
+      {/* Усі рядки без відсіву вже наявних: «Прийняти все» записує саме їх, і
+          заміна на наявне значення однаково прибирає старе. */}
+      <UserCard
+        {...userCardProps}
+        userData={card}
+        overlayFieldAdditions={fields}
+        describeOtherOverlayField={labelForField}
+        actions={btnMore(card, onOpenMoreActions, { ...cardActionButtonStyle, backgroundColor: '#1976d2' })}
+      />
+    </CardBody>
   );
 };
 

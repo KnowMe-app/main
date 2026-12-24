@@ -1774,6 +1774,9 @@ export const TopBlock = ({
               ? `${entry.fieldName}: пропозиція іншого користувача — прийміть або відхиліть у формі картки`
               : `${entry.fieldName}: ваша пропозиція`}
           >
+            {typeof describeOtherOverlayField === 'function' && entry.previousValue && (
+              <><s>{entry.previousValue}</s> →{' '}</>
+            )}
             {content}
           </span>
         );
@@ -2528,7 +2531,13 @@ export const TopBlock = ({
       {otherOverlayFieldNames.map(fieldName => (
         <div key={`other-overlay-${fieldName}`} style={{ ...bioRowStyle, overflowWrap: 'anywhere' }}>
           <span>{describeOtherOverlayField(fieldName)}:</span>
-          {joinBioFacts(getOverlayFacts(fieldName))}
+          {joinBioFacts([
+            // Чинного значення такого поля блок ніде більше не показує.
+            formatValueVersions(cardData[fieldName], String) && (
+              <span key="current" style={factChipStyle}>{formatValueVersions(cardData[fieldName], String)}</span>
+            ),
+            ...getOverlayFacts(fieldName),
+          ])}
         </div>
       ))}
       <div style={commentsSectionStyle}>
