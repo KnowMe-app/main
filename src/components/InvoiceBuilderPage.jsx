@@ -53,6 +53,7 @@ import {
   makeCustomEntry,
   makeCustomPackageEntry,
   makeIssuedInvoiceRecord,
+  makePaymentShareEntry,
   makePercentOfPackageEntry,
   movePackageChild,
   normalizeInvoiceData,
@@ -2892,10 +2893,10 @@ const InvoiceBuilderPage = ({ isAdmin = false }) => {
     const usedPercentTotal = existingPercentRows.reduce((sum, entry) => sum + getEntrySharePercent(entry), 0);
     const nextPayment = schedule?.payments?.[existingPercentRows.length];
     const nextPaymentAmount = nextPayment ? resolvePaymentAmount(nextPayment, listedPriceAmount) : null;
-    const defaultPercent = (nextPaymentAmount != null && listedPriceAmount)
-      ? Math.round((nextPaymentAmount / listedPriceAmount) * 1e6) / 1e4
-      : Math.max(0, Math.round((100 - usedPercentTotal) * 100) / 100);
-    addEntryToInvoice(makePercentOfPackageEntry(packageId, defaultPercent), 'Service added.');
+    const entry = (nextPaymentAmount != null && listedPriceAmount)
+      ? makePaymentShareEntry(packageId, nextPaymentAmount, listedPriceAmount)
+      : makePercentOfPackageEntry(packageId, Math.max(0, Math.round((100 - usedPercentTotal) * 100) / 100));
+    addEntryToInvoice(entry, 'Service added.');
   };
 
   // Clicking a Recent package while another package is active swaps them (design-tasks-2 §5): the

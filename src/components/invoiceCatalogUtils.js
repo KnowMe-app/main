@@ -654,6 +654,26 @@ export const resolvePackageEntrySchedule = (entry, listedPriceAmount, billedPric
   });
 };
 
+// Частка з графіка зберігається відсотком до 4 знаків (6 000 із 44 000 → 13.6364%), і зворотний
+// рахунок давав 6 000.02, а вся програма — 44 000.06. Якщо найближча ціла сума дає рівно той самий
+// збережений відсоток, він і був порахований з неї, тож рахуємо її. Відсоток до 2 знаків (25, 8.5) —
+// це введена частка, а не похідна: її рахуємо як є.
+const resolvePercentAmount = (packageAmount, percent) => {
+  const exact = roundMoney((packageAmount * percent) / 100);
+  if (Math.round(percent * 100) / 100 === percent) return exact;
+  const whole = Math.round(exact);
+  return Math.round((whole / packageAmount) * 1e6) / 1e4 === percent ? whole : exact;
+};
+
+// Рядок частки пакета під платіж графіка. Коли відсоток до 4 знаків не відтворює суму графіка до
+// цента (у графіку справді є копійки), поруч зберігається сама сума — і рахується саме вона.
+export const makePaymentShareEntry = (packageId, paymentAmount, packageAmount, options = {}) => {
+  const amount = roundMoney(paymentAmount);
+  const percent = Math.round((paymentAmount / packageAmount) * 1e6) / 1e4;
+  const isExact = resolvePercentAmount(packageAmount, percent) === amount;
+  return makePercentOfPackageEntry(packageId, percent, isExact ? options : { ...options, amount });
+};
+
 export const resolveServiceRow = (entry, catalogItemsById, priceContext = {}) => {
   if (entry?.kind === 'percent') {
     const pkg = priceContext.packagesById?.get?.(String(entry.packageId));
@@ -669,7 +689,7 @@ export const resolveServiceRow = (entry, catalogItemsById, priceContext = {}) =>
       : (Number(entry.percent) || 0);
     const price = hasFixedAmount
       ? fixedAmount
-      : (packageAmount == null ? 0 : roundMoney((packageAmount * percent) / 100));
+      : (packageAmount == null ? 0 : resolvePercentAmount(packageAmount, percent));
     const packageName = pkg?.name ?? `Package ${entry.packageId}`;
     return {
       key: entry.id,

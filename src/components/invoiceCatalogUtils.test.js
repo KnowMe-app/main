@@ -1,4 +1,5 @@
 import {
+  makePaymentShareEntry,
   buildPayerDocumentFileName,
   describeNegativeRowsLabel,
   addCatalogChildToPackage,
@@ -831,5 +832,31 @@ describe('invoice package inclusion', () => {
     const entries = [{ kind: 'package', price: 300 }];
     expect(getIncludedInvoiceEntries(entries, false)).toEqual([]);
     expect(getIncludedInvoiceEntries(entries, true)).toEqual(entries);
+  });
+});
+
+describe('percent-of-package amounts without stray cents', () => {
+  const price = (percent, listedPrice) => resolveServiceRow(
+    { id: 's', kind: 'percent', packageId: '1', percent },
+    new Map(),
+    { packagesById: new Map([['1', { id: '1', name: 'P', listedPrice }]]) },
+  ).price;
+
+  it('restores the whole schedule amounts, so the shares add up to the package price', () => {
+    const amounts = [34.0909, 11.3636, 13.6364, 13.6364, 13.6364, 13.6364].map(percent => price(percent, 44000));
+    expect(amounts).toEqual([15000, 5000, 6000, 6000, 6000, 6000]);
+  });
+
+  it('bills a schedule payment that really has cents exactly, and keeps whole ones as a percent', () => {
+    const packagesById = new Map([['1', { id: '1', name: 'P', listedPrice: 44000 }]]);
+    const billed = amount => resolveServiceRow(makePaymentShareEntry('1', amount, 44000), new Map(), { packagesById }).price;
+    expect([6000.02, 1234.56, 6000].map(billed)).toEqual([6000.02, 1234.56, 6000]);
+    expect(makePaymentShareEntry('1', 6000, 44000)).not.toHaveProperty('amount');
+  });
+
+  it('keeps real cents of typed percents and of schedule amounts that are not whole', () => {
+    expect(price(33.33, 44000)).toBe(14665.2);
+    expect(price(8.5, 8305)).toBe(705.93);
+    expect(price(13.6375, 44000)).toBe(6000.5); // 6 000.50 EUR у графіку
   });
 });
