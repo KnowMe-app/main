@@ -47,6 +47,19 @@ describe('доповнення полів без власного рядка в 
     expect(screen.getByText('380501110000').tagName).toBe('S');
   });
 
+  it('чернетка вся стоїть кольором пропозиції, а доповнення до неї підкреслене', async () => {
+    const data = { userId: 'CARD1', name: 'Оксана', maritalStatus: 'Yes', blood: '4+' };
+    const { rerender } = renderBlock({
+      userData: { ...data, __profileMutationOperation: 'create', __profileMutationCreatedBy: 'other' },
+    });
+    expect(await screen.findByText('Оксана')).toHaveStyle({ color: '#ffe27a' });
+    // Плашка групи крові мала б власний чорний колір; тут це простий текст рядка.
+    expect(screen.getByText(/Заміжня.*РК 4\+/)).toBeInTheDocument();
+    expect(screen.getByText('всього 2').style.borderBottom).toContain('dotted');
+    rerender(<TopBlock userData={data} isFromListOfUsers overlayFieldAdditions={{}} />);
+    expect(screen.getByText('Оксана')).not.toHaveStyle({ color: '#ffe27a' });
+  });
+
   it('звичайна картка лишається без них', async () => {
     renderBlock();
     expect(await screen.findByText('всього 2')).toBeInTheDocument();

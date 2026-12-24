@@ -785,12 +785,16 @@ const buildName = data => {
 // Ці поля живуть у базі з історією версій (масивом після перенесення з
 // дубліката чи правки). Адмін бачить усі версії, кожну у форматі скаляра, і
 // стирання теж (`formatValueVersions`); ІМТ рахується з поточних.
-const renderIdentityMeta = data => {
+// `plain` — для чернетки: плашки сімейного стану й групи крові мають власні
+// кольори й перебили б колір пропозиції.
+const renderIdentityMeta = (data, { plain = false } = {}) => {
   const parts = [];
   const height = formatValueVersions(data.height);
   const weight = formatValueVersions(data.weight);
-  const maritalStatus = fieldMaritalStatus(data.maritalStatus);
-  const blood = fieldBlood(data.blood);
+  const maritalStatus = plain
+    ? formatValueVersions(data.maritalStatus, value => formatMaritalStatus(value) || String(value))
+    : fieldMaritalStatus(data.maritalStatus);
+  const blood = plain ? formatValueVersions(data.blood, value => `РК ${value}`) : fieldBlood(data.blood);
   if (maritalStatus) parts.push(maritalStatus);
   if (blood) parts.push(blood);
   if (height) parts.push(height);
@@ -1767,7 +1771,12 @@ export const TopBlock = ({
         return (
           <span
             key={`overlay-${entry.fieldName}-${entry.editorUserId || 'unknown'}-${String(entry.value)}-${idx}`}
-            style={{ ...factChipStyle, ...getOverlayEntryStyle(entry, overlayViewerUid) }}
+            style={{
+              ...factChipStyle,
+              ...getOverlayEntryStyle(entry, overlayViewerUid),
+              // На чернетці кольорове все, тож доповнення до неї ще й підкреслене.
+              ...(isDraftProfileRecord(cardData) && { borderBottom: '1px dotted currentColor' }),
+            }}
             data-overlay-entry={isForeign ? 'foreign' : 'own'}
             data-overlay-field={entry.fieldName}
             title={isForeign
@@ -2036,7 +2045,13 @@ export const TopBlock = ({
 
   const cardRole = cardData.role || cardData.userRole;
   const displayRole = cardRole || 'role';
-  const identityMeta = renderIdentityMeta(cardData);
+  // Чернетка — ще не анкета: усі її значення хтось запропонував, тож стоять
+  // тим самим кольором, що й доповнення (чужі жовтим, власні мʼятним).
+  const isDraft = isDraftProfileRecord(cardData);
+  const draftValueStyle = isDraft
+    ? { color: getOverlayEntryStyle({ editorUserId: getDraftRecordCreator(cardData) }, overlayViewerUid).color }
+    : null;
+  const identityMeta = renderIdentityMeta(cardData, { plain: isDraft });
   const overlayIdentityFacts = getOverlayFacts(OVERLAY_IDENTITY_FIELDS);
   const overlayDeliveryFacts = getOverlayFacts(OVERLAY_DELIVERY_FIELDS);
   const otherOverlayFieldNames = typeof describeOtherOverlayField === 'function'
@@ -2385,7 +2400,7 @@ export const TopBlock = ({
         <div style={topBlockHeaderContentStyle}>
           <div style={cardHeaderStyle}>
             <div style={cardNameRowStyle}>
-              <div style={cardNameStyle}>{buildName(cardData)}</div>
+              <div style={{ ...cardNameStyle, ...draftValueStyle }}>{buildName(cardData)}</div>
               <button
                 type="button"
                 style={roleBadgeStyle(cardRole)}
@@ -2488,7 +2503,7 @@ export const TopBlock = ({
           </div>
         )}
       </div>
-      <div style={bioSectionStyle}>
+      <div style={{ ...bioSectionStyle, ...draftValueStyle }} data-draft-values={isDraft || undefined}>
         {/* Два рядки, а не один на перенос: хто людина (вік, статус, група,
             метрики) і що з нею вже було (пологи, регіон). Ділити рядок віддали
             не переносу, а змісту — інакше крапка-роздільник регулярно лишалась
@@ -2524,7 +2539,7 @@ export const TopBlock = ({
           </div>
         )}
       </div>
-      <div style={contactsSectionStyle}>
+      <div style={{ ...contactsSectionStyle, ...draftValueStyle }}>
         {fieldContacts(cardData)}
         {getOverlayFacts(OVERLAY_CONTACT_FIELDS)}
       </div>

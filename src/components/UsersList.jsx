@@ -16,6 +16,7 @@ import { comparisonValuesForKey, currentPersonalComment } from 'utils/comparison
 import { isAdminUid } from 'utils/accessLevel';
 import { dropEntriesPresentInCard, loadListOverlayAdditions } from 'utils/listOverlayAdditions';
 
+const PROPOSAL_GRADIENT_INDEX = 1; // фіолетово-синій у `gradients`
 const EMPTY_OVERLAY_ADDITIONS = Object.freeze({});
 
 // Доповнення редакторів у картці списку — лише адміну (`listOverlayAdditions`):
@@ -85,10 +86,14 @@ const UserCard = ({
   const [isStimulationScheduleVisible, setIsStimulationScheduleVisible] = React.useState(false);
   const role = userData?.role || userData?.userRole;
   const overlayFieldAdditions = useListOverlayAdditions(userData, providedOverlayFieldAdditions);
+  // Без ролі тло випадкове, і на світло-помаранчевому жовтий та мʼятний текст
+  // пропозицій не читається. Картка з пропозиціями бере темний градієнт.
+  const hasProposedValues = isDraftProfileRecord(userData) || Object.keys(overlayFieldAdditions).length > 0;
+  const surface = role || (hasProposedValues ? PROPOSAL_GRADIENT_INDEX : undefined);
 
   return (
     <div>
-      <div style={{ ...coloredCard(role), marginBottom: '8px' }}>
+      <div style={{ ...coloredCard(surface), marginBottom: '8px' }}>
         <TopBlock
           userData={userData}
           setUsers={setUsers}
@@ -116,7 +121,7 @@ const UserCard = ({
         />
       </div>
       {shouldShowSchedule && isStimulationScheduleVisible && (
-        <div style={{ ...coloredCard(role), marginBottom: '8px' }}>
+        <div style={{ ...coloredCard(surface), marginBottom: '8px' }}>
           <StimulationSchedule
             userData={scheduleUserData}
             setUsers={setUsers}
