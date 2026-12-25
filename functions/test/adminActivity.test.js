@@ -606,8 +606,11 @@ test('тижневий звіт: «Чому видаляли акаунти» �
 
 test('перенесена пропозиція не сповіщає адмінів, а її пізніша правка — так', () => {
   const after = { fields: { city: {} }, transferredAt: 5 };
-  assert.deepEqual(activity.classifyDraftWrite({ cardId: 'c1', before: null, after }), []);
-  assert.deepEqual(activity.classifyEditsWrite({ cardId: 'c1', before: null, after }), []);
+  assert.deepEqual(activity.classifyDraftWrite({ cardId: 'c1', before: null, after, authType: 'admin' }), []);
+  assert.deepEqual(activity.classifyEditsWrite({ cardId: 'c1', before: null, after, authType: 'admin' }), []);
+  // Клієнт не сховає свою чернетку, дописавши позначку сам.
+  assert.equal(activity.classifyDraftWrite({ cardId: 'c1', before: null, after, authType: 'app_user' }).length, 1);
+  assert.equal(activity.classifyEditsWrite({ cardId: 'c1', before: null, after, authType: 'app_user' }).length, 1);
   assert.equal(activity.classifyDraftWrite({ cardId: 'c1', before: after, after: { a: 1 } })[0].type, 'draft_updated');
   assert.equal(activity.classifyEditsWrite({ cardId: 'c1', before: after, after: { a: 1 } }).length, 1);
 });

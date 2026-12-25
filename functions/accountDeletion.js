@@ -114,11 +114,12 @@ const listDraftCardIds = drafts => Object.keys(isPlainObject(drafts) ? drafts : 
  * - немає Auth-акаунта з таким id;
  * - ніхто інший не має чернетки або покажчика з тим самим id у старому,
  *   новому чи архівному сховищі. Чуже доповнення до нашої чернетки саме
- *   собою не є іншою чернеткою.
+ *   собою не є іншою чернеткою, а злитий акаунт — та сама людина.
  * Не пройшов — знімається лише власний запис людини (`profileMutations/{uid}`
  * іде в `buildOwnedPaths` цілком), а картка й усе навколо лишаються.
  */
-const verifyDraftCardIds = async (deps, uid, drafts, archive) => {
+const verifyDraftCardIds = async (deps, uid, drafts, archive, mergedUids = []) => {
+  const own = new Set([uid, ...mergedUids]);
   const live = archive?.live;
   const liveDrafts = live?.heads?.create?.[uid];
   const candidates = [...new Set([...listDraftCardIds(drafts), ...listDraftCardIds(liveDrafts)])];
@@ -136,11 +137,11 @@ const verifyDraftCardIds = async (deps, uid, drafts, archive) => {
       !isPlainObject(record) || record.operation !== 'create' || record.createdBy !== uid || record.cardId !== id
     ))) continue;
     const sharedWithOthers = draftRoots.some(root => Object.entries(root)
-      .some(([creator, cards]) => creator !== uid && isPlainObject(cards) && Object.prototype.hasOwnProperty.call(cards, id)));
+      .some(([creator, cards]) => !own.has(creator) && isPlainObject(cards) && Object.prototype.hasOwnProperty.call(cards, id)));
     if (sharedWithOthers) continue;
     const foreignPointer = [owners?.[id], live?.owners?.[id], archive?.legacyRelationships?.profileMutationOwners?.[id]]
-      .some(owner => owner != null && owner !== uid);
-    if (foreignPointer || [...(recordedOwners.get(id) || [])].some(owner => owner !== uid)) continue;
+      .some(owner => owner != null && !own.has(owner));
+    if (foreignPointer || [...(recordedOwners.get(id) || [])].some(owner => !own.has(owner))) continue;
     // eslint-disable-next-line no-await-in-loop
     const nodes = await Promise.all(PROFILE_NODE_ROOTS.map(root => deps.read(`${root}/${id}`)));
     if (nodes.some(value => value !== null && value !== undefined)) continue;
@@ -746,6 +747,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   let drafts;
   let owners;
   let mergedUids = [];
+  let mergedSources = {};
   let draftIds = [];
   await step('drafts', async () => {
     let aliases;
@@ -756,7 +758,14 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
       read('accountAliases'),
     ]);
     mergedUids = Object.entries(aliases || {}).filter(([, alias]) => alias?.primary === uid).map(([id]) => id);
-    draftIds = await verifyDraftCardIds(deps, uid, drafts, archive);
+    draftIds = await verifyDraftCardIds(deps, uid, drafts, archive, mergedUids);
+    // Перенесена злиттям чернетка лишає стару копію під другорядним uid.
+    const copies = mergedUids.flatMap(id => draftIds.map(card => `${legacyProposalPaths.create}/${id}/${card}`));
+    const present = await Promise.all(copies.map(read));
+    mergedSources = Object.fromEntries([
+      ...copies.filter((_path, index) => present[index] != null),
+      ...mergedUids.map(id => `accountAliases/${id}`),
+    ].map(path => [path, null]));
   });
   // Без обох наборів чернеток видалення могло б стерти доказ, потрібний
   // для очищення посилань та фото після повторного запуску.
@@ -772,6 +781,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   const live = archive?.live;
   const liveUpdates = buildLiveProposalCleanup(live, uid, cardIds, mergedUids);
   const sources = {
+    ...mergedSources,
     [`${legacyProposalPaths.create}/${uid}`]: null,
     ...Object.fromEntries([...cardIds].map(id => [`${legacyProposalPaths.owners}/${id}`, null])),
     ...buildDraftOwnerUpdates(owners, legacyProposalPaths.owners, uid, cardIds),
@@ -851,6 +861,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   if (dryRun) {
     if (deps.listLegacyDocs) await step('legacyDocs', async () => { plan.legacyDocs = await deps.listLegacyDocs(uid); });
     const presentSources = {
+      ...mergedSources,
       ...(drafts != null && { [`${legacyProposalPaths.create}/${uid}`]: null }),
       ...buildDraftOwnerUpdates(owners, legacyProposalPaths.owners, uid, cardIds),
       ...liveSources,

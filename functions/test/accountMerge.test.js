@@ -303,3 +303,14 @@ test('у старому сховищі пропозицій злиття їх н
   const { deps } = createDb(data);
   assert.deepEqual((await merge(deps)).proposals, { moved: 0, skipped: 0 });
 });
+
+test('видалений головний не отримує пропозицій: зливаємо в акаунт, де людина сидить', async () => {
+  const data = withProposals({ heads: { create: { [SECONDARY]: { d1: draft('d1') } } } });
+  data.accountAliases = { [PRIMARY]: { primary: OTHER } };
+  const { root, deps } = createDb(data);
+  const result = await merge({ ...deps, userExists: async uid => uid !== OTHER });
+  assert.equal(result.primaryUid, PRIMARY);
+  assert.deepEqual(Object.keys(root.multiData.profileProposals.live.heads.create[PRIMARY]), ['d1']);
+  assert.equal(root.accountAliases[PRIMARY], undefined);
+  assert.equal(root.accountAliases[SECONDARY].primary, PRIMARY);
+});

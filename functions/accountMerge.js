@@ -250,7 +250,13 @@ const mergeAccounts = async (deps, { primaryUid, secondaryUid, via = '', now = D
     const providers = deps.listProviders ? await deps.listProviders(secondaryUid) : null;
     if (!Array.isArray(providers) || providers.length) return { status: 'refused', reason: 'secondary-has-sign-in' };
   }
-  const primary = await resolvePrimaryUid(deps, primaryUid);
+  let primary = await resolvePrimaryUid(deps, primaryUid);
+  if (primary !== primaryUid && deps.userExists && !(await deps.userExists(primary))) {
+    // Головний видалили: зливаємо в той акаунт, у якому людина справді сидить,
+    // а не переносимо пропозиції в нікуди.
+    await deps.update({ [`${ALIASES_ROOT}/${primaryUid}`]: null });
+    primary = primaryUid;
+  }
   if (primary === secondaryUid) return { status: 'refused', reason: 'cycle' };
   if (primary === (await resolvePrimaryUid(deps, secondaryUid))) {
     return { status: 'already-merged', primaryUid: primary };

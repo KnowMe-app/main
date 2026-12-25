@@ -1081,7 +1081,7 @@ const ACTIVITY_TRIGGER_OPTIONS = {
 const activityTrigger = (ref, classify, actorParam, writer) => onValueWritten(
   { ...ACTIVITY_TRIGGER_OPTIONS, ref },
   async event => {
-    const events = classify({ ...event.params, before: event.data.before.val(), after: event.data.after.val(), now: Date.now() });
+    const events = classify({ ...event.params, before: event.data.before.val(), after: event.data.after.val(), now: Date.now(), authType: event.authType });
     if (!events.length) return;
     if (writer) {
       const control = (await getDatabase().ref(PROFILE_PROPOSAL_CONTROL).get()).val();

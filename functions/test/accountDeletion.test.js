@@ -651,3 +651,22 @@ test('очищення головного знімає й журнал його 
   });
   assert.deepEqual(buildLiveProposalCleanup(live, UID, new Set([UID])), {});
 });
+
+test('чернетка, перенесена злиттям, видаляється разом зі старою копією другорядного', async () => {
+  const record = createdBy => ({ operation: 'create', createdBy, cardId: DRAFT });
+  const data = {
+    accountAliases: { second: { primary: UID }, unrelated: { primary: 'other' } },
+    [legacyProposals.create]: { second: { [DRAFT]: record('second') } },
+    [`${legacyProposals.create}/second/${DRAFT}`]: record('second'),
+    [legacyProposals.owners]: { [DRAFT]: 'second' },
+    [PROFILE_PROPOSAL_ARCHIVE]: { live: { heads: { create: { [UID]: { [DRAFT]: record(UID) } } }, owners: { [DRAFT]: UID } } },
+  };
+  const { deps, updates } = fakeDeps(data, { getAuthUser: async () => { throw notFound(); } });
+  const result = await purgeAccountData(deps, UID);
+  assert.deepEqual(result.failed, []);
+  assert.deepEqual(result.draftIds, [DRAFT]);
+  const merged = Object.assign({}, ...updates);
+  assert.equal(merged[`${legacyProposals.create}/second/${DRAFT}`], null);
+  assert.equal(merged['accountAliases/second'], null);
+  assert.ok(!('accountAliases/unrelated' in merged));
+});
