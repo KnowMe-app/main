@@ -6,22 +6,14 @@ import styled from 'styled-components';
 
 import {
   buildOverlayFieldEntries,
-  listPendingOverlayCards,
   sortOverlaysByAppliedOrder,
 } from 'utils/multiAccountEdits';
-import { INDEXABLE_DRAFT_STATUSES } from 'utils/profileDraftIndexing';
-import { draftProposalToRecentCard } from 'utils/recentChangesList';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { getFieldLabel, pickerFields } from './formFields';
-import { auth, database, fetchMatchingCardsByIds, fetchUsersByIds } from './config';
-import { PAGE_SIZE } from './constants';
+import { describeCard, openProposalReviewQueue } from './proposalReviewQueueLoader';
 import { Pagination } from './Pagination';
 import { UserCard, cardActionButtonStyle } from './UsersList';
 import { btnMore } from './smallCard/btnMore';
-import { hasFilledProfileDraftData } from 'utils/profileDraftContent';
-import { backfillProfileDraftCards } from 'utils/profileDraftCard';
-import { loadAllCreateProfileMutations } from 'utils/profileMutations';
-import { ADMIN_UIDS } from 'utils/accessLevel';
 import { ToolButton, ToolCount, ToolDrawerNote } from './AddNewProfileAdminPanel.styled';
 
 const Wrap = styled.div`
@@ -136,77 +128,6 @@ const formatUpdatedAt = updatedAt => {
   }
 };
 
-// Ім'я в черзі береться з картки стрічки, а не з анкети: черга показує десятки
-// карток, а `matchingCards` — рівно той мінімум, який видно поза стрічкою, і
-// коштує він на два порядки менше за повну анкету (docs/matching-feed-traffic.md).
-const describeCard = card => {
-  if (!card) return '';
-  const values = [card.name, card.surname, card.surnameShort]
-    .map(value => (Array.isArray(value) ? value[value.length - 1] : value))
-    .map(value => String(value ?? '').trim())
-    .filter(Boolean);
-  return values.join(' ');
-};
-
-const getLinkedCreateDraft = (entry, activeDrafts, cards) => {
-  if (cards[entry.cardUserId]) return null;
-  const draft = activeDrafts.get(entry.cardUserId);
-  if (!draft) return null;
-  const linkedIds = Object.values(entry.recordsByEditor || {})
-    .map(record => record?.proposal?.targetCreateProposalId)
-    .filter(Boolean);
-  return linkedIds.length === 0 || linkedIds.includes(draft.id) ? draft : null;
-};
-
-// Доповнення групуються за карткою, щоб адмін бачив усіх авторів разом.
-// Для підписів достатньо карток стрічки. Повну анкету читаємо за запитом.
-export const loadProposalReviewQueue = async () => {
-  const [drafts, overlays] = await Promise.all([
-    profileProposalService.listDrafts({ review: true, operation: 'create' }),
-    listPendingOverlayCards({ includeRecords: true }),
-  ]);
-  // Порожня чернетка (форму відкрили й покинули) — не пропозиція: адмінові в
-  // ній нема чого вирішувати. Запис лишається в базі, у черзі його немає.
-  const creates = drafts.filter(draft => draft.status === 'pendingReview' && hasFilledProfileDraftData(draft.data));
-  const authorIds = [
-    ...creates.map(draft => draft.createdBy),
-    ...overlays.flatMap(entry => Object.keys(entry.overlaysByEditor || {})),
-  ];
-  const [{ cards }, { cards: authorCards }] = await Promise.all([
-    overlays.length ? fetchMatchingCardsByIds(overlays.map(entry => entry.cardUserId)) : { cards: {} },
-    authorIds.length ? fetchMatchingCardsByIds(authorIds).catch(() => ({ cards: {} })) : { cards: {} },
-  ]);
-  // Автор — людина, а не uid: імʼя з його картки, а без картки — сам uid.
-  const authorNames = Object.fromEntries(Object.entries(authorCards || {})
-    .map(([uid, card]) => [uid, describeCard(card)])
-    .filter(([, name]) => name));
-  const activeDrafts = new Map(drafts.filter(draft => INDEXABLE_DRAFT_STATUSES.has(draft.status))
-    .map(draft => [draft.reservedCardId, draft]));
-  const entries = [
-    ...creates.map(entry => ({ operation: 'create', key: entry.id, entry })),
-    ...overlays.map(entry => ({
-      operation: 'update', key: entry.cardUserId, entry,
-      targetDraft: getLinkedCreateDraft(entry, activeDrafts, cards),
-    })),
-  ].sort((left, right) => (right.entry.updatedAt ?? 0) - (left.entry.updatedAt ?? 0));
-  return { entries, cards, authorNames };
-};
-
-// Картки чернеток, заведених до появи `cards` (див. `utils/profileDraftCard`),
-// дописує повний адмін, відкривши чергу. Раз на вкладку; запис ідемпотентний.
-let draftCardsBackfilled = false;
-export const backfillDraftCardsOnce = async actorUid => {
-  if (draftCardsBackfilled || !ADMIN_UIDS.includes(actorUid)) return 0;
-  draftCardsBackfilled = true;
-  try {
-    return await backfillProfileDraftCards(database, await loadAllCreateProfileMutations());
-  } catch (error) {
-    draftCardsBackfilled = false;
-    console.warn('[ProposalReviewQueue] картки чернеток не дописано', error);
-    return 0;
-  }
-};
-
 const reviewValue = async (action, decision) => {
   if (!decision.expectedCurrent) throw Object.assign(new Error('REVISION_CONFLICT'), { code: 'REVISION_CONFLICT' });
   const result = await profileProposalService.reviewDraft({ operation: 'update', action, ...decision });
@@ -249,25 +170,9 @@ const pendingFieldsOf = entry => buildOverlayFieldEntries(
   entry.overlaysByEditor, { recordsByEditor: entry.recordsByEditor },
 );
 
-// Чернетка вже в памʼяті черги; анкети читаються повністю й повз кеш: рішення
-// ухвалюють про чинні значення, а кешована картка могла відстати від бази.
-const loadReviewCards = async entries => {
-  const cards = {};
-  entries.forEach(({ operation, entry, targetDraft }) => {
-    const draft = operation === 'create' ? entry : targetDraft;
-    const card = draft && draftProposalToRecentCard(draft);
-    if (card) cards[card.userId] = card;
-  });
-  const ids = entries
-    .filter(({ operation, entry }) => operation === 'update' && !cards[entry.cardUserId])
-    .map(({ entry }) => entry.cardUserId);
-  return ids.length ? { ...cards, ...await fetchUsersByIds(ids, { skipCache: true }) } : cards;
-};
-
 /** Картка списку з доповненнями — той самий верхній блок, що й усюди в картотеці. */
-const ReviewCardBody = ({ card, loading, fields, cardProps }) => {
+const ReviewCardBody = ({ card, fields, cardProps }) => {
   const { onOpenMoreActions, ...userCardProps } = cardProps || {};
-  if (!card && loading) return <CardNote role="status">Читаємо анкету…</CardNote>;
   if (!card) {
     return (
       <CardNote role="status">
@@ -312,7 +217,7 @@ const ProposalCardHeader = ({ title, caption, metadata = [], busy, onOpen }) => 
   </CardHead>
 );
 
-const CreateCard = ({ entry, card, loading, cardProps, authorNames, busy, readOnly, onOpen, onAccept, onReject }) => {
+const CreateCard = ({ entry, card, cardProps, authorNames, busy, readOnly, onOpen, onAccept, onReject }) => {
   const { reservedCardId, createdBy, data, revision, updatedAt } = entry;
   return (
     <CardShell>
@@ -326,7 +231,7 @@ const CreateCard = ({ entry, card, loading, cardProps, authorNames, busy, readOn
         busy={busy}
         onOpen={() => onOpen(reservedCardId)}
       />
-      <ReviewCardBody card={card} loading={loading} fields={EMPTY_FIELDS} cardProps={cardProps} />
+      <ReviewCardBody card={card} fields={EMPTY_FIELDS} cardProps={cardProps} />
       <CardActions>
         <ToolButton type="button" $tone="primary" disabled={busy || readOnly} onClick={() => onAccept(entry)}>
           Створити анкету
@@ -340,7 +245,7 @@ const CreateCard = ({ entry, card, loading, cardProps, authorNames, busy, readOn
 };
 
 const OverlayCard = ({
-  entry, projection, card, loading, cardProps, targetDraft, authorNames, busy, readOnly,
+  entry, projection, card, cardProps, targetDraft, authorNames, busy, readOnly,
   onAcceptAll, onDiscardAll, onOpen,
 }) => {
   const fields = useMemo(() => pendingFieldsOf(entry), [entry]);
@@ -364,7 +269,7 @@ const OverlayCard = ({
         busy={busy}
         onOpen={() => onOpen(entry.cardUserId)}
       />
-      <ReviewCardBody card={card} loading={loading} fields={fields} cardProps={cardProps} />
+      <ReviewCardBody card={card} fields={fields} cardProps={cardProps} />
       <CardActions>
         <ToolButton
           type="button"
@@ -388,41 +293,61 @@ const OverlayCard = ({
 export const ProposalReviewQueue = ({
   onOpenCard, onOpenDraft, readOnly = false, page = 1, onPageChange = () => {}, cardProps,
 }) => {
-  const [state, setState] = useState({ status: 'idle', entries: [], cards: {}, error: '' });
+  const [state, setState] = useState({ status: 'loading', entries: [], cards: {}, count: 0, totalPages: 1, error: '' });
   const [busy, setBusy] = useState(false);
-  const [reviewCards, setReviewCards] = useState({});
-  const [loadedEntries, setLoadedEntries] = useState(null);
   const headerRef = useRef(null);
+  const queueRef = useRef(null);
+  // Лише остання відповідь стає на екран: гортання швидше за мережу.
+  const requestRef = useRef(0);
+  // Рішення триває секунди: за цей час сторінку могли перегорнути.
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
-  const refresh = useCallback(async () => {
+  const showPage = useCallback(async ({ fresh = false } = {}) => {
+    requestRef.current += 1;
+    const request = requestRef.current;
     setState(prev => ({ ...prev, status: 'loading', error: '' }));
     try {
-      const { entries, cards, authorNames } = await loadProposalReviewQueue();
-      setState({ status: 'ready', entries, cards, authorNames, error: '' });
+      const queue = await openProposalReviewQueue({ fresh });
+      const loaded = await queue.loadPage(pageRef.current);
+      if (request !== requestRef.current) return;
+      queueRef.current = queue;
+      setState({ status: 'ready', error: '', ...loaded });
     } catch (error) {
+      if (request !== requestRef.current) return;
       // Відмова читання — не порожня черга. Найчастіша причина в тому, що
       // `database.rules.json` не викотили руками: код уже вміє читати корінь,
       // база ще ні.
       setState({
-        status: 'error',
-        entries: [],
-        cards: {},
+        status: 'error', entries: [], cards: {}, count: 0, totalPages: 1,
         error: error?.code || error?.message || 'unknown',
       });
     }
   }, []);
 
   useEffect(() => {
-    refresh();
-    if (!readOnly) backfillDraftCardsOnce(auth?.currentUser?.uid);
-  }, [refresh, readOnly]);
+    showPage();
+    return () => { requestRef.current += 1; };
+  }, [showPage, page]);
 
-  const runAction = useCallback(async (action, successMessage, failureMessage) => {
+  const refresh = () => showPage({ fresh: true });
+
+  // Правка просто на картці черги мусить пережити гортання: кеш і екран — одне.
+  const setReviewCards = useCallback(updater => {
+    setState(prev => {
+      const cards = typeof updater === 'function' ? updater(prev.cards) : updater;
+      queueRef.current?.rememberCards(cards);
+      return { ...prev, cards };
+    });
+  }, []);
+
+  // Після рішення перечитується лише ця картка, а не вся черга. Відмова так
+  // само: конфлікт означає, що показане вже застаріло.
+  const runAction = useCallback(async (cardId, action, successMessage, failureMessage) => {
     setBusy(true);
     try {
       await action();
       toast.success(successMessage);
-      await refresh();
     } catch (error) {
       if (error?.code === 'REVISION_CONFLICT') {
         toast.error('Анкету або пропозицію вже змінено. Перевірте оновлені дані.');
@@ -431,46 +356,38 @@ export const ProposalReviewQueue = ({
       } else {
         toast.error(`${failureMessage}: ${error?.code || error?.message || 'unknown'}`);
       }
-      await refresh();
     } finally {
+      queueRef.current?.forget(cardId);
+      await showPage();
       setBusy(false);
     }
-  }, [refresh]);
+  }, [showPage]);
+
+  // У відкритій картці ухвалюють рішення по полях, тож її запис після
+  // повернення читається знову; решта сторінки лишається з кешу.
+  const openEntry = (cardId, open) => {
+    queueRef.current?.forget(cardId);
+    open(cardId);
+  };
 
   const acceptAll = useCallback(entry => runAction(
+    entry.cardUserId,
     () => reviewAllValues(entry, 'accept'),
     'Усі доповнення картки прийнято',
     'Не вдалося прийняти доповнення',
   ), [runAction]);
 
   const discardAll = useCallback(entry => runAction(
+    entry.cardUserId,
     () => reviewAllValues(entry, 'reject'),
     'Усі доповнення картки видалено',
     'Не вдалося видалити доповнення',
   ), [runAction]);
 
-  const totalPages = Math.max(1, Math.ceil(state.entries.length / PAGE_SIZE));
+  const { entries: pageEntries, totalPages, cards } = state;
   const currentPage = Math.min(page, totalPages);
-  const pageEntries = useMemo(
-    () => state.entries.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
-    [state.entries, currentPage],
-  );
-
-  // Повні анкети — лише для показаної сторінки: у черзі понад тисяча карток.
-  useEffect(() => {
-    if (!pageEntries.length) return undefined;
-    let active = true;
-    loadReviewCards(pageEntries).catch(error => {
-      console.warn('[ProposalReviewQueue] анкети не прочитано', error);
-      return {};
-    }).then(cards => {
-      if (!active) return;
-      setReviewCards(cards);
-      setLoadedEntries(pageEntries);
-    });
-    return () => { active = false; };
-  }, [pageEntries]);
-  const cardsLoading = loadedEntries !== pageEntries;
+  const loading = state.status === 'loading';
+  const actionsBusy = busy || loading;
   const listCardProps = { ...cardProps, setUsers: setReviewCards };
 
   const changePage = nextPage => {
@@ -479,6 +396,7 @@ export const ProposalReviewQueue = ({
   };
 
   const reviewCreate = (entry, action, successMessage, failureMessage) => runAction(
+    entry.reservedCardId,
     () => profileProposalService.reviewDraft({
       operation: 'create', action, cardId: entry.reservedCardId, creatorUid: entry.createdBy,
       expectedRevision: entry.revision, expected: entry, ...(action === 'accept' && { finalData: entry.data }),
@@ -492,17 +410,17 @@ export const ProposalReviewQueue = ({
       <QueueHeader ref={headerRef}>
         <QueueTitle>
           Черга пропозицій
-          {state.status === 'ready' && state.entries.length > 0 && (
-            <ToolCount>{state.entries.length}</ToolCount>
+          {state.count > 0 && (
+            <ToolCount>{state.count}</ToolCount>
           )}
         </QueueTitle>
         <QueueSpacer />
-        <ToolButton type="button" onClick={refresh} disabled={busy || state.status === 'loading'}>
+        <ToolButton type="button" onClick={refresh} disabled={actionsBusy}>
           {state.status === 'loading' ? 'Читаємо…' : 'Оновити'}
         </ToolButton>
       </QueueHeader>
 
-      {state.status === 'loading' && <ToolDrawerNote>Читаємо пропозиції…</ToolDrawerNote>}
+      {loading && <ToolDrawerNote>Читаємо пропозиції…</ToolDrawerNote>}
 
       {state.status === 'error' && (
         <ToolDrawerNote>
@@ -514,17 +432,16 @@ export const ProposalReviewQueue = ({
         <ToolDrawerNote>Пропозицій на розгляд немає.</ToolDrawerNote>
       )}
 
-      {pageEntries.map(({ operation, key, entry, targetDraft }) => operation === 'create' ? (
+      {pageEntries.map(({ operation, key, entry, targetDraft, projection }) => operation === 'create' ? (
         <CreateCard
           key={`${operation}:${key}`}
           entry={entry}
-          card={reviewCards[entry.reservedCardId]}
-          loading={cardsLoading}
+          card={cards[entry.reservedCardId]}
           cardProps={listCardProps}
           authorNames={state.authorNames}
-          busy={busy}
+          busy={actionsBusy}
           readOnly={readOnly}
-          onOpen={onOpenDraft}
+          onOpen={cardId => openEntry(cardId, onOpenDraft)}
           onAccept={draft => reviewCreate(draft, 'accept', 'Анкету створено', 'Не вдалося створити анкету')}
           onReject={draft => reviewCreate(draft, 'reject', 'Чернетку повернуто автору', 'Не вдалося повернути чернетку')}
         />
@@ -532,17 +449,16 @@ export const ProposalReviewQueue = ({
         <OverlayCard
           key={`${operation}:${key}`}
           entry={entry}
-          projection={state.cards[entry.cardUserId]}
-          card={reviewCards[entry.cardUserId]}
-          loading={cardsLoading}
+          projection={projection}
+          card={cards[entry.cardUserId]}
           cardProps={listCardProps}
           targetDraft={targetDraft}
           authorNames={state.authorNames}
-          busy={busy}
+          busy={actionsBusy}
           readOnly={readOnly}
           onAcceptAll={acceptAll}
           onDiscardAll={discardAll}
-          onOpen={onOpenCard}
+          onOpen={cardId => openEntry(cardId, onOpenCard)}
         />
       ))}
 

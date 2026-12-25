@@ -1,0 +1,227 @@
+// Читання черги пропозицій частинами.
+//
+// Доти кожне відкриття, рішення й повернення з картки качало обидва корені
+// пропозицій цілком (~1 МБ на понад тисячу записів) заради двадцяти карток на
+// екрані. Тепер черга — це перелік адрес із часом правки (самі ключі), а
+// записи, анкети й імена читаються лише для відкритої сторінки й лежать у
+// памʼяті вкладки. На пристрій нічого не пишеться: тут контакти анкет.
+import { get, ref } from 'firebase/database';
+
+import { ADMIN_UIDS, READONLY_ADMIN_UIDS } from 'utils/accessLevel';
+import { readPendingOverlayCard } from 'utils/multiAccountEdits';
+import { backfillProfileDraftCards, getProfileDraftCardPath } from 'utils/profileDraftCard';
+import { hasFilledProfileDraftData } from 'utils/profileDraftContent';
+import { INDEXABLE_DRAFT_STATUSES } from 'utils/profileDraftIndexing';
+import { loadProfileMutation } from 'utils/profileMutations';
+import { profileProposalService } from 'utils/profileProposalRepository';
+import { profileProposalPaths, usesUnifiedProposalStorage } from 'utils/profileProposalStoragePaths';
+import { draftProposalToRecentCard } from 'utils/recentChangesList';
+import { auth, database, fetchMatchingCardsByIds, fetchUsersByIds } from './config';
+import { listNodeKeys } from './flowOwnersRemote';
+
+export const PROPOSAL_PAGE_SIZE = 10;
+// Довше показане не тримаємо: рішення ухвалюють про чинні значення.
+export const PROPOSAL_QUEUE_TTL_MS = 10 * 60 * 1000;
+
+// Імʼя береться з картки стрічки: коштує на два порядки менше за анкету.
+export const describeCard = card => {
+  if (!card) return '';
+  return [card.name, card.surname, card.surnameShort]
+    .map(value => (Array.isArray(value) ? value[value.length - 1] : value))
+    .map(value => String(value ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+};
+
+const readValue = async path => {
+  const snapshot = await get(ref(database, path));
+  return snapshot.exists() ? snapshot.val() : null;
+};
+
+const refKey = (operation, cardId, createdBy = '') => `${operation}:${cardId}:${createdBy}`;
+
+const readCreateRefs = async () => {
+  const creators = await listNodeKeys(profileProposalPaths.create);
+  const lists = await Promise.all(creators.map(async createdBy => (
+    (await listNodeKeys(`${profileProposalPaths.create}/${createdBy}`)).map(cardId => ({ cardId, createdBy }))
+  )));
+  const refs = await Promise.all(lists.flat().map(async ({ cardId, createdBy }) => {
+    const item = { key: refKey('create', cardId, createdBy), operation: 'create', cardId, createdBy };
+    // Час правки чернетки — у її публічній картці.
+    const cardUpdatedAt = usesUnifiedProposalStorage
+      ? await readValue(`${getProfileDraftCardPath(cardId)}/updatedAt`).catch(() => null)
+      : null;
+    if (cardUpdatedAt) return { ...item, updatedAt: Number(cardUpdatedAt) };
+    // Без картки лишаються прийняті чернетки (їхній запис — архів, у черзі йому
+    // не місце), заведені до появи карток і старе сховище: питаємо сам запис.
+    const recordPath = `${profileProposalPaths.create}/${createdBy}/${cardId}`;
+    const [status, updatedAt] = await Promise.all([
+      readValue(`${recordPath}/status`), readValue(`${recordPath}/updatedAt`),
+    ]);
+    if (status === 'accepted') return null;
+    return { ...item, updatedAt: Number(updatedAt) || 0, withoutCard: usesUnifiedProposalStorage };
+  }));
+  return refs.filter(Boolean);
+};
+
+// Час доповнень знає перелік карток кожного дописувача (`byEditor`). Корінь
+// того переліку не читається, тож питаємо відомих: авторів чернеток і адмінів.
+const readUpdateRefs = async editorIds => {
+  const [cardIds, ...targets] = await Promise.all([
+    listNodeKeys(profileProposalPaths.update),
+    ...editorIds.map(uid => readValue(`${profileProposalPaths.byEditor}/${uid}`).catch(() => null)),
+  ]);
+  return cardIds.map(cardId => ({
+    key: refKey('update', cardId), operation: 'update', cardId,
+    // Невідомий дописувач — теж догори: загубити чужу правку в кінці черги
+    // гірше, ніж показати її зарано.
+    updatedAt: Math.max(0, ...targets.map(target => Number(target?.[cardId]) || 0)) || Infinity,
+  }));
+};
+
+const mergeRefs = async () => {
+  const creates = await readCreateRefs();
+  const editorIds = [...new Set([
+    ...creates.map(item => item.createdBy), ...ADMIN_UIDS, ...READONLY_ADMIN_UIDS,
+  ])];
+  const updates = await readUpdateRefs(editorIds);
+  const refs = [...creates, ...updates];
+  return refs.sort((left, right) => {
+    if (left.updatedAt === right.updatedAt) return left.key.localeCompare(right.key);
+    return right.updatedAt > left.updatedAt ? 1 : -1;
+  });
+};
+
+const createQueue = refsAtStart => {
+  let refs = refsAtStart;
+  const loaded = new Map();
+  let cards = {};
+  const projections = {};
+  const authorNames = {};
+  const knownAuthors = new Set();
+  const creatorByCard = new Map(refs
+    .filter(item => item.operation === 'create').map(item => [item.cardId, item.createdBy]));
+
+  const readCreate = async ({ cardId, createdBy, withoutCard }) => {
+    const draft = await profileProposalService.getDraft({ operation: 'create', cardId, createdBy });
+    if (draft && withoutCard && ADMIN_UIDS.includes(auth?.currentUser?.uid)) {
+      loadProfileMutation(createdBy, cardId)
+        .then(record => backfillProfileDraftCards(database, [record]))
+        .catch(error => console.warn('[proposalReviewQueue] картку чернетки не дописано', error));
+    }
+    // Порожня чернетка (форму відкрили й покинули) — не пропозиція: адмінові в
+    // ній нема чого вирішувати. Запис лишається в базі, у черзі його немає.
+    if (draft?.status !== 'pendingReview' || !hasFilledProfileDraftData(draft.data)) return null;
+    return { operation: 'create', key: draft.id, entry: draft, authors: [createdBy] };
+  };
+
+  // Доповнення групуються за карткою, щоб адмін бачив усіх авторів разом.
+  const readUpdate = async ({ cardId }) => {
+    const entry = await readPendingOverlayCard(cardId);
+    return entry && { operation: 'update', key: cardId, entry, authors: entry.editorIds };
+  };
+
+  const linkDraft = async item => {
+    const { cardUserId, recordsByEditor } = item.entry;
+    const createdBy = creatorByCard.get(cardUserId);
+    if (projections[cardUserId] || !createdBy) return item;
+    const draft = await profileProposalService.getDraft({ operation: 'create', cardId: cardUserId, createdBy });
+    if (!draft || !INDEXABLE_DRAFT_STATUSES.has(draft.status)) return item;
+    const linkedIds = Object.values(recordsByEditor || {})
+      .map(record => record?.proposal?.targetCreateProposalId).filter(Boolean);
+    return linkedIds.length === 0 || linkedIds.includes(draft.id) ? { ...item, targetDraft: draft } : item;
+  };
+
+  const readEntries = async missing => {
+    const items = await Promise.all(missing.map(item => (
+      item.operation === 'create' ? readCreate(item) : readUpdate(item)
+    )));
+    const updateIds = items.filter(item => item?.operation === 'update').map(item => item.entry.cardUserId);
+    const authorIds = [...new Set(items.flatMap(item => item?.authors || []))].filter(uid => !knownAuthors.has(uid));
+    const [found, authors] = await Promise.all([
+      updateIds.length ? fetchMatchingCardsByIds(updateIds) : { cards: {} },
+      // Автор — людина, а не uid: імʼя з його картки, а без картки — сам uid.
+      authorIds.length ? fetchMatchingCardsByIds(authorIds).catch(() => ({ cards: {} })) : { cards: {} },
+    ]);
+    updateIds.forEach(id => { projections[id] = found.cards?.[id]; });
+    authorIds.forEach(uid => {
+      knownAuthors.add(uid);
+      const name = describeCard(authors.cards?.[uid]);
+      if (name) authorNames[uid] = name;
+    });
+    const linked = await Promise.all(items.map(item => (item?.operation === 'update' ? linkDraft(item) : item)));
+
+    // Анкети — повністю й повз спільний кеш: кешована картка могла відстати.
+    const profileIds = [];
+    const nextCards = {};
+    linked.filter(Boolean).forEach(item => {
+      const draft = item.operation === 'create' ? item.entry : item.targetDraft;
+      const card = draft && draftProposalToRecentCard(draft);
+      if (card) nextCards[card.userId] = card;
+      else if (item.operation === 'update') profileIds.push(item.entry.cardUserId);
+    });
+    if (profileIds.length) {
+      Object.assign(nextCards, await fetchUsersByIds(profileIds, { skipCache: true }).catch(error => {
+        console.warn('[proposalReviewQueue] анкети не прочитано', error);
+        return {};
+      }));
+    }
+    cards = { ...cards, ...nextCards };
+    missing.forEach((item, index) => {
+      const value = linked[index];
+      loaded.set(item.key, value && { ...value, projection: projections[item.cardId] });
+    });
+  };
+
+  const loadPage = async requestedPage => {
+    for (;;) {
+      const totalPages = Math.max(1, Math.ceil(refs.length / PROPOSAL_PAGE_SIZE));
+      const start = (Math.min(requestedPage, totalPages) - 1) * PROPOSAL_PAGE_SIZE;
+      const pageRefs = refs.slice(start, start + PROPOSAL_PAGE_SIZE);
+      const missing = pageRefs.filter(item => !loaded.has(item.key));
+      // eslint-disable-next-line no-await-in-loop
+      if (missing.length) await readEntries(missing);
+      // Вирішене, порожнє й повернуте автору вибуває, а сторінка добирається
+      // наступними записами.
+      const isGone = item => loaded.has(item.key) && !loaded.get(item.key);
+      if (!pageRefs.some(isGone)) {
+        const entries = pageRefs.map(item => loaded.get(item.key)).filter(Boolean);
+        // Поки читали, запис могли забути (`forget`) — тоді ще одне коло.
+        if (entries.length === pageRefs.length) {
+          return { entries, cards, authorNames: { ...authorNames }, count: refs.length, totalPages };
+        }
+      } else {
+        refs = refs.filter(item => !isGone(item));
+      }
+    }
+  };
+
+  return {
+    loadPage,
+    // Рішення по чернетці міняє й доповнення до неї, тож забуваються обидва.
+    forget: cardId => {
+      refs.filter(item => item.cardId === cardId).forEach(item => loaded.delete(item.key));
+      const { [cardId]: stale, ...rest } = cards;
+      cards = rest;
+    },
+    rememberCards: next => { cards = { ...cards, ...next }; },
+  };
+};
+
+let current = null;
+
+/** Черга цієї вкладки: одна на всі повернення з карток, поки не застаріла. */
+export const openProposalReviewQueue = ({ fresh = false } = {}) => {
+  const uid = auth?.currentUser?.uid || '';
+  if (fresh || !current || current.uid !== uid || Date.now() - current.at > PROPOSAL_QUEUE_TTL_MS) {
+    const opened = { uid, at: Date.now() };
+    opened.queue = mergeRefs().then(createQueue).catch(error => {
+      if (current === opened) current = null;
+      throw error;
+    });
+    current = opened;
+  }
+  return current.queue;
+};
+
+export const resetProposalReviewQueue = () => { current = null; };

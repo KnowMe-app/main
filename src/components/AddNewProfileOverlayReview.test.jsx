@@ -31,19 +31,33 @@ jest.mock('./UsersList', () => ({
 }));
 
 jest.mock('utils/profileProposalRepository', () => ({
-  profileProposalService: { listDrafts: jest.fn(), reviewDraft: jest.fn() },
+  profileProposalService: { getDraft: jest.fn(), reviewDraft: jest.fn() },
 }));
 
 jest.mock('utils/multiAccountEdits', () => ({
   ...jest.requireActual('utils/multiAccountEdits'),
-  listPendingOverlayCards: jest.fn(),
+  readPendingOverlayCard: jest.fn(),
 }));
 
-const { listPendingOverlayCards } = require('utils/multiAccountEdits');
-const { profileProposalService: { listDrafts, reviewDraft } } = require('utils/profileProposalRepository');
+jest.mock('./flowOwnersRemote', () => ({ listNodeKeys: jest.fn() }));
+jest.mock('firebase/database', () => ({ ...jest.requireActual('firebase/database'), get: jest.fn(), ref: jest.fn() }));
+
+const { get, ref } = require('firebase/database');
+const { listNodeKeys } = require('./flowOwnersRemote');
+const { readPendingOverlayCard } = require('utils/multiAccountEdits');
+const { profileProposalService: { getDraft, reviewDraft } } = require('utils/profileProposalRepository');
 const { default: toast } = require('react-hot-toast');
 const { fetchMatchingCardsByIds, fetchUsersByIds } = require('./config');
 const { ProposalReviewQueue } = require('./AddNewProfileOverlayReview');
+const { PROPOSAL_QUEUE_TTL_MS, resetProposalReviewQueue } = require('./proposalReviewQueueLoader');
+const { profileProposalPaths } = require('utils/profileProposalStoragePaths');
+
+// База за чергою: ключі вузлів, час правок і самі записи — окремими читаннями.
+const ADMIN_UID = require('utils/accessLevel').ADMIN_UIDS[0];
+let drafts;
+let overlays;
+const setDrafts = value => { drafts = value; };
+const setOverlays = value => { overlays = value; };
 
 const LAYER = {
   cardUserId: 'CARD1',
@@ -72,8 +86,27 @@ describe('ProposalReviewQueue', () => {
     // CRA вмикає `resetMocks`, тож реалізації з фабрики `jest.mock` не
     // доживають до тесту — кожен мок ставиться тут заново.
     jest.clearAllMocks();
-    listPendingOverlayCards.mockResolvedValue([QUEUE_ENTRY]);
-    listDrafts.mockResolvedValue([]);
+    resetProposalReviewQueue();
+    ref.mockImplementation((db, path) => path);
+    listNodeKeys.mockImplementation(async path => {
+      if (path === profileProposalPaths.update) return overlays.map(entry => entry.cardUserId);
+      if (path === profileProposalPaths.create) return [...new Set(drafts.map(draft => draft.createdBy))];
+      return drafts.filter(draft => path.endsWith(`/${draft.createdBy}`)).map(draft => draft.reservedCardId);
+    });
+    get.mockImplementation(async path => {
+      const isAdminTargets = path === `${profileProposalPaths.byEditor}/${ADMIN_UID}`;
+      const [field, cardId] = String(path).split('/').reverse();
+      const draft = String(path).startsWith(`${profileProposalPaths.create}/`)
+        && drafts.find(item => item.reservedCardId === cardId);
+      const value = isAdminTargets
+        ? Object.fromEntries(overlays.map(entry => [entry.cardUserId, entry.updatedAt]))
+        : (draft && draft[field]) || null;
+      return { exists: () => value !== null, val: () => value };
+    });
+    readPendingOverlayCard.mockImplementation(async id => overlays.find(entry => entry.cardUserId === id) || null);
+    getDraft.mockImplementation(async ({ cardId }) => drafts.find(draft => draft.reservedCardId === cardId) || null);
+    setOverlays([QUEUE_ENTRY]);
+    setDrafts([]);
     reviewDraft.mockResolvedValue({ value: '380501112233', remainingOverlay: null });
     fetchUsersByIds.mockResolvedValue({
       CARD1: { userId: 'CARD1', name: 'Оксана', surname: 'Коваленко', phone: ['380671111122'] },
@@ -118,19 +151,95 @@ describe('ProposalReviewQueue', () => {
     expect(screen.getByText('Оксана Коваленко')).toBeInTheDocument();
   });
 
-  it('reads full profiles only for the shown page', async () => {
-    const entries = Array.from({ length: 25 }, (_, index) => ({ ...QUEUE_ENTRY, cardUserId: `C${index}`, updatedAt: 100 - index }));
-    listPendingOverlayCards.mockResolvedValue(entries);
+  const manyCards = count => Array.from({ length: count }, (_, index) => ({
+    ...QUEUE_ENTRY, cardUserId: `C${String(index).padStart(2, '0')}`, updatedAt: 1000 - index,
+  }));
+  const readIds = () => readPendingOverlayCard.mock.calls.map(([id]) => id);
+
+  it('reads ten newest records, then the next ten, and takes a visited page from memory', async () => {
+    setOverlays(manyCards(25).reverse());
     fetchUsersByIds.mockImplementation(async ids => Object.fromEntries(ids.map(id => [id, { userId: id, name: id }])));
     const onPageChange = jest.fn();
-    const { rerender } = render(<ProposalReviewQueue onOpenCard={jest.fn()} onPageChange={onPageChange} />);
-    await waitFor(() => expect(screen.getAllByTestId('user-card')).toHaveLength(20));
-    expect(fetchUsersByIds.mock.calls[0][0]).toHaveLength(20);
+    const queue = page => <ProposalReviewQueue onOpenCard={jest.fn()} onPageChange={onPageChange} page={page} />;
+    const { rerender } = render(queue(1));
+    await waitFor(() => expect(screen.getAllByTestId('user-card')).toHaveLength(10));
+    const firstTen = manyCards(10).map(entry => entry.cardUserId);
+    expect(readIds()).toEqual(firstTen);
+    expect(fetchUsersByIds).toHaveBeenCalledWith(firstTen, { skipCache: true });
+    expect(screen.getByText('25')).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: 'Наступна сторінка' }));
     expect(onPageChange).toHaveBeenCalledWith(2);
-    rerender(<ProposalReviewQueue onOpenCard={jest.fn()} onPageChange={onPageChange} page={2} />);
-    await waitFor(() => expect(screen.getAllByTestId('user-card')).toHaveLength(5));
-    expect(fetchUsersByIds).toHaveBeenLastCalledWith(['C20', 'C21', 'C22', 'C23', 'C24'], { skipCache: true });
+    rerender(queue(2));
+    await screen.findByText('C10');
+    expect(readIds()).toHaveLength(20);
+
+    rerender(queue(1));
+    await screen.findByText('C00');
+    expect(readIds()).toHaveLength(20);
+    expect(fetchUsersByIds).toHaveBeenCalledTimes(2);
+  });
+
+  it('rereads only the opened card on return, and everything after «Оновити» or the time limit', async () => {
+    setOverlays(manyCards(12));
+    const view = render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Відкрити' }))[3]);
+    view.unmount();
+    readPendingOverlayCard.mockClear();
+    listNodeKeys.mockClear();
+
+    const { unmount } = render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(10));
+    expect(readIds()).toEqual(['C03']);
+    expect(listNodeKeys).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Оновити' }));
+    await waitFor(() => expect(readIds()).toHaveLength(11));
+    unmount();
+    readPendingOverlayCard.mockClear();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + PROPOSAL_QUEUE_TTL_MS + 1000);
+    render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+    await waitFor(() => expect(readIds()).toHaveLength(10));
+    clock.mockRestore();
+  });
+
+  it('after a decision drops that card and tops the page up without rereading the rest', async () => {
+    setOverlays(manyCards(12));
+    reviewDraft.mockImplementation(async ({ cardUserId }) => {
+      setOverlays(overlays.filter(entry => entry.cardUserId !== cardUserId));
+      return { remainingOverlay: null };
+    });
+    render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+    const accept = await screen.findAllByRole('button', { name: 'Прийняти все' });
+    readPendingOverlayCard.mockClear();
+    listNodeKeys.mockClear();
+    fireEvent.click(accept[0]);
+
+    expect(await screen.findByText('11')).toBeInTheDocument();
+    expect(readIds()).toEqual(['C00', 'C10']);
+    expect(listNodeKeys).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('article')).toHaveLength(10);
+  });
+
+  it('orders drafts by their own edit time and never reads published ones', async () => {
+    setOverlays(manyCards(12));
+    setDrafts([
+      { ...CREATE, id: 'old', reservedCardId: 'OLD', updatedAt: 1 },
+      { ...CREATE, id: 'new', reservedCardId: 'NEW', updatedAt: 5000 },
+      { ...CREATE, id: 'published', reservedCardId: 'PUBLISHED', status: 'accepted', updatedAt: 9000 },
+    ]);
+    render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={jest.fn()} />);
+    await screen.findAllByRole('article');
+    expect(getDraft.mock.calls.map(([locator]) => locator.cardId)).toEqual(['NEW']);
+    expect(readIds()).toHaveLength(9);
+    expect(screen.getByText('14')).toBeInTheDocument();
+  });
+
+  it('puts a contribution by an unlisted editor first instead of losing it at the end', async () => {
+    setOverlays([...manyCards(12), { ...QUEUE_ENTRY, cardUserId: 'UNLISTED', updatedAt: 0 }]);
+    render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+    await screen.findAllByRole('article');
+    expect(readIds()[0]).toBe('UNLISTED');
   });
 
   it('discards all the displayed values through guarded per-value settlement', async () => {
@@ -146,7 +255,7 @@ describe('ProposalReviewQueue', () => {
     const secondPhone = '380671112233';
     const original = { ...LAYER, fields: { phone: { added: ['380501112233', secondPhone] } } };
     const remaining = { ...LAYER, fields: { phone: { added: [secondPhone] } } };
-    listPendingOverlayCards.mockResolvedValue([{
+    setOverlays([{
       ...QUEUE_ENTRY,
       overlaysByEditor: { editorA: original },
       recordsByEditor: { editorA: original },
@@ -168,7 +277,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('names the reason when the queue cannot be read instead of showing it empty', async () => {
-    listPendingOverlayCards.mockRejectedValueOnce(
+    listNodeKeys.mockRejectedValue(
       Object.assign(new Error('denied'), { code: 'PERMISSION_DENIED' }),
     );
 
@@ -179,7 +288,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('says plainly when there is nothing to review', async () => {
-    listPendingOverlayCards.mockResolvedValueOnce([]);
+    setOverlays([]);
 
     render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
 
@@ -187,7 +296,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('shows pending create and update proposals in the same queue and opens the draft editor', async () => {
-    listDrafts.mockResolvedValue([CREATE, { ...CREATE, id: 'returned', status: 'private', data: { name: 'Повернута' } }]);
+    setDrafts([CREATE, { ...CREATE, id: 'returned', reservedCardId: 'DRAFT2', status: 'private', data: { name: 'Повернута' } }]);
     const onOpenDraft = jest.fn();
     render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={onOpenDraft} />);
 
@@ -201,12 +310,11 @@ describe('ProposalReviewQueue', () => {
     expect(screen.queryByText('Повернута')).not.toBeInTheDocument();
     fireEvent.click(within(createCard).getByRole('button', { name: 'Відкрити' }));
     expect(onOpenDraft).toHaveBeenCalledWith('DRAFT1');
-    expect(listDrafts).toHaveBeenCalledWith({ review: true, operation: 'create' });
   });
 
   it('names the author from their card and leaves abandoned empty drafts out of the queue', async () => {
-    listPendingOverlayCards.mockResolvedValue([]);
-    listDrafts.mockResolvedValue([CREATE, { ...CREATE, id: 'empty', reservedCardId: 'EMPTY1', data: { userId: 'EMPTY1' } }]);
+    setOverlays([]);
+    setDrafts([CREATE, { ...CREATE, id: 'empty', reservedCardId: 'EMPTY1', data: { userId: 'EMPTY1' } }]);
     fetchMatchingCardsByIds.mockImplementation(async ids => ({
       cards: ids.includes('authorA') ? { authorA: { name: 'Ірина' } } : {}, missingIds: [],
     }));
@@ -224,8 +332,8 @@ describe('ProposalReviewQueue', () => {
       cardUserId: CREATE.reservedCardId,
       ...(linkedId && { proposal: { targetCreateProposalId: linkedId } }),
     };
-    listDrafts.mockResolvedValue([{ ...CREATE, status: 'private' }]);
-    listPendingOverlayCards.mockResolvedValue([{
+    setDrafts([{ ...CREATE, status: 'private' }]);
+    setOverlays([{
       ...QUEUE_ENTRY,
       cardUserId: CREATE.reservedCardId,
       recordsByEditor: { editorA: record },
@@ -248,7 +356,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('shows an existing canonical projection for an update even when its old draft is present', async () => {
-    listDrafts.mockResolvedValue([{ ...CREATE, reservedCardId: 'CARD1', status: 'publishing' }]);
+    setDrafts([{ ...CREATE, reservedCardId: 'CARD1', status: 'publishing' }]);
 
     render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
 
@@ -258,7 +366,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('publishes a new card through the shared service with the displayed revision', async () => {
-    listDrafts.mockResolvedValue([CREATE]);
+    setDrafts([CREATE]);
     render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Створити анкету' }));
     await waitFor(() => expect(reviewDraft).toHaveBeenCalledWith({
@@ -268,7 +376,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('returns a new card proposal to its author through the shared service', async () => {
-    listDrafts.mockResolvedValue([CREATE]);
+    setDrafts([CREATE]);
     render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Повернути автору' }));
     await waitFor(() => expect(reviewDraft).toHaveBeenCalledWith({
@@ -278,7 +386,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('leaves a duplicate pending and tells the admin to review the match', async () => {
-    listDrafts.mockResolvedValue([CREATE]);
+    setDrafts([CREATE]);
     reviewDraft.mockRejectedValueOnce(Object.assign(new Error('duplicate'), { code: 'DUPLICATE_PROFILE' }));
     render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Створити анкету' }));
@@ -290,7 +398,7 @@ describe('ProposalReviewQueue', () => {
   it('names every proposal author with the revision', async () => {
     const record = { ...LAYER, proposal: { revision: 7 } };
     const otherRecord = { ...LAYER, editorUserId: 'editorB', fields: { phone: { added: ['380501113344'] } } };
-    listPendingOverlayCards.mockResolvedValue([{
+    setOverlays([{
       ...QUEUE_ENTRY, editorIds: ['editorA', 'editorB'],
       recordsByEditor: { editorA: record, editorB: otherRecord },
       overlaysByEditor: { editorA: record, editorB: otherRecord },
@@ -301,7 +409,7 @@ describe('ProposalReviewQueue', () => {
   });
 
   it('lets the inspector read both operations with review actions disabled', async () => {
-    listDrafts.mockResolvedValue([CREATE]);
+    setDrafts([CREATE]);
     render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={jest.fn()} readOnly />);
     expect(await screen.findByRole('button', { name: 'Створити анкету' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Повернути автору' })).toBeDisabled();
@@ -318,7 +426,7 @@ describe('ProposalReviewQueue', () => {
       fields: { phone: { removed: [replacement.from], added: [replacement.to] } },
       proposal: { replacements: JSON.stringify({ phone: [replacement] }) },
     };
-    listPendingOverlayCards.mockResolvedValue([{
+    setOverlays([{
       ...QUEUE_ENTRY,
       recordsByEditor: { editorA: record },
       overlaysByEditor: { editorA: record },
