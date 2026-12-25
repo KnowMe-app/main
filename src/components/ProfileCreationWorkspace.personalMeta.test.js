@@ -91,7 +91,6 @@ jest.mock('utils/searchKeyUtils', () => ({
 jest.mock('utils/profileMutations', () => ({
   acceptCreateProfileMutation: jest.fn(),
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(async () => []),
   loadOwnProfileMutations: jest.fn(async () => [{
     cardId: 'draft-card', createdBy: 'owner-1', status: 'private', revision: 1, updatedAt: 123,
     data: { name: 'Олена' },

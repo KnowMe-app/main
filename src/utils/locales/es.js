@@ -764,6 +764,7 @@ const BY_UK = {
   'Оновлено {date}': 'Actualizado {date}',
   'Черга на перевірку': 'Cola de revisión',
   '{count} спільних чернеток': '{count} borradores compartidos',
+  'Не вдалося прочитати чергу. Оновіть сторінку.': 'No se pudo cargar la cola. Actualice la página.',
   'Нових профілів поки немає.': 'Aún no hay perfiles nuevos.',
   'Нові картки від користувачів з’являться тут.': 'Aquí aparecerán las tarjetas nuevas de los usuarios.',
   'Очікує підтвердження': 'Pendiente de confirmación',

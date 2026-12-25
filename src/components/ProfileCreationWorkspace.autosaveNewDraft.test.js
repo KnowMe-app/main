@@ -6,7 +6,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProfileCreationWorkspace } from './ProfileCreationWorkspace';
 import { findMatchingProfileMutations } from 'utils/profileCreationSearch';
 import {
-  loadAllCreateProfileMutations,
   loadOwnProfileMutations,
   loadSharedProfileMutations,
   reserveProfileCardId,
@@ -88,7 +87,6 @@ jest.mock('utils/searchKeyUtils', () => ({ getSearchIdIndexedFields: () => [] })
 jest.mock('utils/profileMutations', () => ({
   acceptCreateProfileMutation: jest.fn(),
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(async () => []),
   loadOwnProfileMutations: jest.fn(async () => []),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
@@ -117,7 +115,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   loadOwnProfileMutations.mockResolvedValue([]);
   loadSharedProfileMutations.mockResolvedValue([]);
-  loadAllCreateProfileMutations.mockResolvedValue([]);
   findMatchingProfileMutations.mockReturnValue([]);
   reserveProfileCardId.mockReturnValue('new-card-1');
   localStorage.clear();

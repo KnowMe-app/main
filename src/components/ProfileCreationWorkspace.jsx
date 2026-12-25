@@ -91,13 +91,14 @@ import {
 import {
   deleteCreateProfileMutation,
   getEffectiveProfile,
-  loadAllCreateProfileMutations,
   loadOwnProfileMutations,
   loadProfileMutationHistory,
   purgeProfileMutationHistoryValue,
   loadSharedProfileMutations,
   reserveProfileCardId,
 } from 'utils/profileMutations';
+import { Pagination } from './Pagination';
+import { forgetReviewedCard, openDraftReviewList } from './proposalReviewQueueLoader';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { asProfileMutation, createEditorSnapshot, proposalEditorKey } from 'utils/profileProposalEditor';
 
@@ -957,6 +958,11 @@ export const ProfileCreationWorkspace = () => {
   // «Створені мною» — саме це.
   const [ownCreatedCards, setOwnCreatedCards] = useState([]);
   const [sharedMutations, setSharedMutations] = useState([]);
+  const [reviewPage, setReviewPage] = useState(1);
+  const [reviewList, setReviewList] = useState({ status: 'loading', drafts: [], count: 0, totalPages: 1 });
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const reviewListOpenedRef = useRef(false);
+  const reviewHeaderRef = useRef(null);
   const [draft, setDraft] = useState(null);
   const [activeMutation, setActiveMutation] = useState(null);
   const [draftOverlays, setDraftOverlays] = useState({});
@@ -1028,8 +1034,7 @@ export const ProfileCreationWorkspace = () => {
 
   const refresh = useCallback(async (userId, resolvedAccess) => {
     if (resolvedAccess.isAdmin) {
-      setMutations(sortByRecency(await loadAllCreateProfileMutations()));
-      // loadAllCreateProfileMutations already returns every author's drafts.
+      // Черга адміна читається посторінково (`loadReviewPage`), і лише коли її видно.
       setOwnCreatedCards([]);
       setSharedMutations([]);
       return;
@@ -1054,6 +1059,26 @@ export const ProfileCreationWorkspace = () => {
       setSharedMutations([]);
     }
   }, []);
+
+  // Поки відкрита форма, списку не видно — і читати його нема для кого: лінк
+  // «Відкрити» з черги пропозицій качав тут усі чернетки заради однієї.
+  const reviewListVisible = Boolean(uid && access?.isAdmin && !activeMutation && !overlayTarget
+    && !searchParams.get('cardId'));
+  useEffect(() => {
+    if (!reviewListVisible) return undefined;
+    let active = true;
+    // Вхід на екран показує свіже, повернення з форми — памʼять вкладки.
+    const fresh = !reviewListOpenedRef.current;
+    reviewListOpenedRef.current = true;
+    setReviewList(previous => ({ ...previous, status: 'loading' }));
+    openDraftReviewList({ fresh }).then(list => list.loadPage(reviewPage)).then(loaded => {
+      if (active) setReviewList({ status: 'ready', ...loaded });
+    }).catch(error => {
+      console.warn('[ProfileCreationWorkspace] чергу чернеток не прочитано', error);
+      if (active) setReviewList({ status: 'error', drafts: [], count: 0, totalPages: 1 });
+    });
+    return () => { active = false; };
+  }, [reviewListVisible, reviewPage, reviewRevision]);
 
   const resetDraftOverlayState = useCallback(nextBase => {
     draftBaseRef.current = nextBase || null;
@@ -1484,7 +1509,22 @@ export const ProfileCreationWorkspace = () => {
     entryIntentRef.current || Boolean(location.state?.returnTo || entryReturnToRef.current)
   );
 
+  // Після закриття список перечитує саме цю картку. Останнє автозбереження
+  // може дописатись уже після закриття — тоді вона читається ще раз.
+  const rereadClosedDraft = () => {
+    const closed = activeMutationRef.current;
+    if (!accessRef.current?.isAdmin || !closed?.cardId) return;
+    const card = { cardId: closed.cardId, createdBy: closed.createdBy };
+    const reread = () => {
+      forgetReviewedCard(card);
+      setReviewRevision(revision => revision + 1);
+    };
+    reread();
+    proposalEditorRef.current?.lastWrite?.catch(() => {}).then(reread);
+  };
+
   const closeEditor = () => {
+    rereadClosedDraft();
     endEditor();
     setEditorUnavailable(false);
     // `replace` тут навмисний: запис історії, яким відкрилась форма, уже знято
@@ -2761,16 +2801,18 @@ export const ProfileCreationWorkspace = () => {
         </>}
       </>}
       {access.isAdmin && <>
-        <SectionHeader>
+        <SectionHeader ref={reviewHeaderRef}>
           <span>{uiText('Черга на перевірку', language)}</span>
-          <Count aria-label={uiText('{count} карток', language, { count: mutations.length })}>{mutations.length}</Count>
+          <Count aria-label={uiText('{count} карток', language, { count: reviewList.count })}>{reviewList.count}</Count>
         </SectionHeader>
-        {mutations.length === 0 && <EmptyState>
+        {reviewList.status === 'loading' && <Meta role="status">{uiText('Завантаження…', language)}</Meta>}
+        {reviewList.status === 'error' && <Meta role="alert">{uiText('Не вдалося прочитати чергу. Оновіть сторінку.', language)}</Meta>}
+        {reviewList.status === 'ready' && reviewList.count === 0 && <EmptyState>
           <EmptyIcon><FiFolder aria-hidden="true" /></EmptyIcon>
           <EmptyTitle>{uiText('Нових профілів поки немає.', language)}</EmptyTitle>
           <Meta>{uiText('Нові картки від користувачів з’являться тут.', language)}</Meta>
         </EmptyState>}
-        {mutations.map(mutation => <ProfileCard key={mutation.cardId}>
+        {reviewList.drafts.map(mutation => <ProfileCard key={mutation.cardId}>
           <div>
             <Status $variant={mutation.status === 'private' ? 'private' : 'pending'}>
               {uiText(mutation.status === 'private' ? 'Приватний' : 'Очікує підтвердження', language)}
@@ -2783,6 +2825,14 @@ export const ProfileCreationWorkspace = () => {
           </div>
           <Button onClick={() => openMutation(mutation)}>{uiText('Відкрити профіль', language)}</Button>
         </ProfileCard>)}
+        <Pagination
+          currentPage={Math.min(reviewPage, reviewList.totalPages)}
+          totalPages={reviewList.totalPages}
+          onPageChange={page => {
+            setReviewPage(page);
+            reviewHeaderRef.current?.scrollIntoView?.({ block: 'start' });
+          }}
+        />
         {sharedMutations.length > 0 && <>
           <SectionHeader>
             <span>{uiText('Спільні чернетки', language)}</span>

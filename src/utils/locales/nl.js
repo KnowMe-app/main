@@ -764,6 +764,7 @@ const BY_UK = {
   'Оновлено {date}': 'Bijgewerkt {date}',
   'Черга на перевірку': 'Beoordelingswachtrij',
   '{count} спільних чернеток': '{count} gedeelde concepten',
+  'Не вдалося прочитати чергу. Оновіть сторінку.': 'De wachtrij kon niet worden geladen. Vernieuw de pagina.',
   'Нових профілів поки немає.': 'Nog geen nieuwe profielen.',
   'Нові картки від користувачів з’являться тут.': 'Nieuwe kaarten van gebruikers verschijnen hier.',
   'Очікує підтвердження': 'Wacht op bevestiging',

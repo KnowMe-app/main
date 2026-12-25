@@ -9,6 +9,7 @@ import { get, ref } from 'firebase/database';
 
 import { ADMIN_UIDS, READONLY_ADMIN_UIDS } from 'utils/accessLevel';
 import { readPendingOverlayCard } from 'utils/multiAccountEdits';
+import { createPagedRecords } from 'utils/pagedRecords';
 import { backfillProfileDraftCards, getProfileDraftCardPath } from 'utils/profileDraftCard';
 import { hasFilledProfileDraftData } from 'utils/profileDraftContent';
 import { INDEXABLE_DRAFT_STATUSES } from 'utils/profileDraftIndexing';
@@ -79,22 +80,20 @@ const readUpdateRefs = async editorIds => {
   }));
 };
 
-const mergeRefs = async () => {
+const sortNewestFirst = refs => refs.sort((left, right) => {
+  if (left.updatedAt === right.updatedAt) return left.key.localeCompare(right.key);
+  return right.updatedAt > left.updatedAt ? 1 : -1;
+});
+
+const readQueueRefs = async () => {
   const creates = await readCreateRefs();
   const editorIds = [...new Set([
     ...creates.map(item => item.createdBy), ...ADMIN_UIDS, ...READONLY_ADMIN_UIDS,
   ])];
-  const updates = await readUpdateRefs(editorIds);
-  const refs = [...creates, ...updates];
-  return refs.sort((left, right) => {
-    if (left.updatedAt === right.updatedAt) return left.key.localeCompare(right.key);
-    return right.updatedAt > left.updatedAt ? 1 : -1;
-  });
+  return sortNewestFirst([...creates, ...await readUpdateRefs(editorIds)]);
 };
 
-const createQueue = refsAtStart => {
-  let refs = refsAtStart;
-  const loaded = new Map();
+const createQueue = refs => {
   let cards = {};
   const projections = {};
   const authorNames = {};
@@ -167,40 +166,21 @@ const createQueue = refsAtStart => {
       }));
     }
     cards = { ...cards, ...nextCards };
-    missing.forEach((item, index) => {
-      const value = linked[index];
-      loaded.set(item.key, value && { ...value, projection: projections[item.cardId] });
-    });
+    return missing.map((item, index) => (
+      linked[index] && { ...linked[index], projection: projections[item.cardId] }
+    ));
   };
 
-  const loadPage = async requestedPage => {
-    for (;;) {
-      const totalPages = Math.max(1, Math.ceil(refs.length / PROPOSAL_PAGE_SIZE));
-      const start = (Math.min(requestedPage, totalPages) - 1) * PROPOSAL_PAGE_SIZE;
-      const pageRefs = refs.slice(start, start + PROPOSAL_PAGE_SIZE);
-      const missing = pageRefs.filter(item => !loaded.has(item.key));
-      // eslint-disable-next-line no-await-in-loop
-      if (missing.length) await readEntries(missing);
-      // Вирішене, порожнє й повернуте автору вибуває, а сторінка добирається
-      // наступними записами.
-      const isGone = item => loaded.has(item.key) && !loaded.get(item.key);
-      if (!pageRefs.some(isGone)) {
-        const entries = pageRefs.map(item => loaded.get(item.key)).filter(Boolean);
-        // Поки читали, запис могли забути (`forget`) — тоді ще одне коло.
-        if (entries.length === pageRefs.length) {
-          return { entries, cards, authorNames: { ...authorNames }, count: refs.length, totalPages };
-        }
-      } else {
-        refs = refs.filter(item => !isGone(item));
-      }
-    }
-  };
+  const pages = createPagedRecords({ refs, pageSize: PROPOSAL_PAGE_SIZE, readRecords: readEntries });
 
   return {
-    loadPage,
+    loadPage: async page => {
+      const { records, ...totals } = await pages.loadPage(page);
+      return { entries: records, cards, authorNames: { ...authorNames }, ...totals };
+    },
     // Рішення по чернетці міняє й доповнення до неї, тож забуваються обидва.
-    forget: cardId => {
-      refs.filter(item => item.cardId === cardId).forEach(item => loaded.delete(item.key));
+    forget: ({ cardId }) => {
+      pages.forget(item => item.cardId === cardId);
       const { [cardId]: stale, ...rest } = cards;
       cards = rest;
     },
@@ -208,20 +188,79 @@ const createQueue = refsAtStart => {
   };
 };
 
-let current = null;
-
-/** Черга цієї вкладки: одна на всі повернення з карток, поки не застаріла. */
-export const openProposalReviewQueue = ({ fresh = false } = {}) => {
-  const uid = auth?.currentUser?.uid || '';
-  if (fresh || !current || current.uid !== uid || Date.now() - current.at > PROPOSAL_QUEUE_TTL_MS) {
-    const opened = { uid, at: Date.now() };
-    opened.queue = mergeRefs().then(createQueue).catch(error => {
-      if (current === opened) current = null;
-      throw error;
-    });
-    current = opened;
-  }
-  return current.queue;
+/**
+ * Список чернеток на екрані створення анкет.
+ *
+ * На відміну від черги пропозицій, тут стоять і повернуті авторам, і порожні
+ * чернетки: адмін відкриває їх звідси, зокрема щоб видалити.
+ */
+const createDraftList = refs => {
+  const pages = createPagedRecords({
+    refs,
+    pageSize: PROPOSAL_PAGE_SIZE,
+    readRecords: missing => Promise.all(missing.map(async ({ createdBy, cardId }) => {
+      const record = await loadProfileMutation(createdBy, cardId);
+      return record?.operation === 'create' && !['accepted', 'accepting'].includes(record.status) ? record : null;
+    })),
+  });
+  return {
+    loadPage: async page => {
+      const { records, ...totals } = await pages.loadPage(page);
+      return { drafts: records, ...totals };
+    },
+    forget: ({ cardId, createdBy }) => {
+      const isDraft = item => item.cardId === cardId;
+      pages.forget(isDraft);
+      // Щойно заведеної чернетки перелік ще не знає.
+      if (createdBy && !pages.has(isDraft)) {
+        pages.addFirst({ key: refKey('create', cardId, createdBy), operation: 'create', cardId, createdBy });
+      }
+    },
+  };
 };
 
-export const resetProposalReviewQueue = () => { current = null; };
+// Памʼять вкладки: одна на всі повернення з карток, поки не застаріла.
+const keepInTab = open => {
+  let current = null;
+  return {
+    open: ({ fresh = false } = {}) => {
+      const uid = auth?.currentUser?.uid || '';
+      if (fresh || !current || current.uid !== uid || Date.now() - current.at > PROPOSAL_QUEUE_TTL_MS) {
+        const opened = { uid, at: Date.now() };
+        opened.pages = open().then(list => {
+          opened.list = list;
+          return list;
+        }, error => {
+          if (current === opened) current = null;
+          throw error;
+        });
+        current = opened;
+      }
+      return current.pages;
+    },
+    // Одразу, без черги промісів: екран, на який повертаються, читає список
+    // тієї ж миті.
+    forget: card => {
+      if (current?.list) current.list.forget(card);
+      else current?.pages.then(list => list.forget(card), () => {});
+    },
+    reset: () => { current = null; },
+  };
+};
+
+const reviewQueue = keepInTab(async () => createQueue(await readQueueRefs()));
+const draftList = keepInTab(async () => createDraftList(sortNewestFirst(await readCreateRefs())));
+
+export const openProposalReviewQueue = reviewQueue.open;
+export const openDraftReviewList = draftList.open;
+
+/** Картку змінили чи вирішили: обидва списки прочитають її наново. */
+export const forgetReviewedCard = card => {
+  reviewQueue.forget(card);
+  draftList.forget(card);
+};
+
+export const resetProposalReviewQueue = () => {
+  reviewQueue.reset();
+  draftList.reset();
+};
