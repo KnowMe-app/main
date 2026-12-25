@@ -341,6 +341,8 @@ const unlinkMergedAccount = async (deps, secondaryUid) => {
 module.exports = {
   ALIASES_ROOT,
   CARD_FILL_FIELDS,
+  PROFILE_FIELD_NODES,
+  WHOLE_NODES,
   OWNER_MULTIDATA_NODES,
   PRIVILEGED_TECHNICAL_FIELDS,
   fillMissing,

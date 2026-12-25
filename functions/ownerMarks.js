@@ -39,10 +39,21 @@ const changesOwnerMark = (before, after) => JSON.stringify(before ?? null) !== J
  * Строго зростає: два записи в ту саму мілісекунду (чи годинник сервера, що
  * відступив) не дають однакової версії, і пристрій, який бачив першу, не
  * пропустить другу.
+ *
+ * Очищення видаленого акаунта теж знімає позначки, і тригер, що спрацював
+ * після нього, завів би версію знову — вузол з uid людини, якої вже немає.
+ * Тож зняття позначки (`removed`) власника без акаунта версію прибирає.
  */
-const stampOwnerMarkChange = async (ownerId, kind, { updateVersion, now = Date.now }) => {
+const stampOwnerMarkChange = async (ownerId, kind, {
+  updateVersion, removed = false, ownerExists = async () => true, now = Date.now,
+}) => {
   if (!ownerId || !OWNER_MARK_KINDS.includes(kind)) return;
-  await updateVersion(resolveOwnerMarkVersionPath(ownerId, kind), previous => {
+  const path = resolveOwnerMarkVersionPath(ownerId, kind);
+  if (removed && !(await ownerExists(ownerId))) {
+    await updateVersion(path, () => null);
+    return;
+  }
+  await updateVersion(path, previous => {
     const prev = Number(previous) || 0;
     return Math.max(now(), prev + 1);
   });

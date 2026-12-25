@@ -1,6 +1,7 @@
 'use strict';
 
 const {
+  PROFILE_DRAFT_CARDS,
   PROFILE_PROPOSAL_ARCHIVE,
   LEGACY_PROFILE_PROPOSAL_PATHS: legacy,
   UNIFIED_PROFILE_PROPOSAL_PATHS: unified,
@@ -88,7 +89,16 @@ const buildRelationshipUpdates = (roots, paths, uid, cardIds) => ({
   ...buildDraftOwnerUpdates(roots.owners, paths.owners, uid, cardIds),
 });
 
+// Картка чернетки (`live/cards/{картка}`) — імʼя, дата народження й місто,
+// відкриті кожному, хто увійшов. Знімаються і картки перевірених чернеток, і
+// ті, що написала сама людина: їхні голови йдуть разом з її гілкою.
+const buildDraftCardUpdates = (root, cardIds, uid) => Object.fromEntries(
+  entries(root).filter(([cardId, card]) => cardIds.has(cardId) || card?.createdBy === uid)
+    .map(([cardId]) => [`${PROFILE_DRAFT_CARDS}/${cardId}`, null]),
+);
+
 const buildLiveProposalCleanup = (live, uid, cardIds) => ({
+  ...buildDraftCardUpdates(live?.cards, cardIds, uid),
   ...buildRelatedAuthorUpdates(live?.heads?.create, unified.create, uid, cardIds),
   ...buildRelatedCardUpdates(live?.heads?.update, unified.update, cardIds, editor => editor === uid),
   ...buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, cardIds),
