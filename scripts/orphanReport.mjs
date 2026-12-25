@@ -52,6 +52,39 @@ export const findOrphans = data => {
   };
 };
 
+const DRAFT_STATUSES = new Set(['pendingReview', 'private', 'publishing', 'accepting']);
+
+/**
+ * Цифри для рішень про етапи 5 і 6: що лишилось у старому сховищі й скільки
+ * пропозицій тримається за акаунтами, які вже влито в інший.
+ */
+export const countPendingWork = data => {
+  const live = data.live ?? {};
+  const canonical = new Set(CANONICAL_NODES.flatMap(node => keysOf(data[node])));
+  const liveDrafts = new Set(nestedKeys(live.heads?.create));
+  const oldDrafts = Object.values(data.profileMutations ?? {}).flatMap(cards => Object.entries(cards ?? {}));
+  const openDrafts = oldDrafts.filter(([, record]) => DRAFT_STATUSES.has(record?.status));
+  const oldOverlays = Object.entries(data.edits ?? {}).flatMap(([card, editors]) => keysOf(editors).map(editor => [card, editor]));
+  const lostOverlays = oldOverlays.filter(([card, editor]) => !live.heads?.update?.[card]?.[editor]);
+  const merged = Object.entries(data.accountAliases ?? {}).filter(([, alias]) => alias?.primary).map(([uid]) => uid);
+  const mergedSet = new Set(merged);
+  const mergedOverlays = Object.values(live.heads?.update ?? {}).flatMap(keysOf).filter(editor => mergedSet.has(editor));
+  return [
+    ['Старі чернетки: усього', oldDrafts.length],
+    ['— не завершені', openDrafts.length],
+    ['— не завершені, яких немає ні в новому сховищі, ні серед анкет', openDrafts.filter(([id]) => !liveDrafts.has(id) && !canonical.has(id)).length],
+    ['Старі доповнення: усього', oldOverlays.length],
+    ['— яких немає в новому сховищі, а картка є', lostOverlays.filter(([card]) => canonical.has(card) || liveDrafts.has(card)).length],
+    ['Архів: записів', keysOf(data.archiveRecords).length],
+    ['Архів: нерозпізнаних', keysOf(data.archiveUnmapped).length],
+    ['Злиті акаунти: усього', merged.length],
+    ['— чернеток за ними', merged.reduce((sum, uid) => sum + keysOf(live.heads?.create?.[uid]).length, 0)],
+    ['— доповнень за ними', mergedOverlays.length],
+  ];
+};
+
+export const formatPendingWork = rows => ['| Що | Кількість |', '|---|---|', ...rows.map(([label, count]) => `| ${label} | ${count} |`)].join('\n');
+
 const LABELS = {
   'live/cards': 'картки чернеток',
   inspectorNotes: 'нотатки інспектора',
@@ -70,7 +103,8 @@ export const formatReport = result => [
   )),
 ].join('\n');
 
-const FILES = [...CANONICAL_NODES, ...CARD_NODES, ...OWNER_NODES, 'live', 'profileMutations', 'edits', 'accountDeletions', 'authIds'];
+const FILES = [...CANONICAL_NODES, ...CARD_NODES, ...OWNER_NODES, 'live', 'profileMutations', 'edits', 'accountDeletions', 'authIds',
+  'accountAliases', 'archiveRecords', 'archiveUnmapped'];
 
 export const loadExport = dir => Object.fromEntries(FILES.map(name => {
   let value;
@@ -110,7 +144,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const ids = await fetchAuthIds({ projectId: process.env.PROJECT_ID, token: process.env.ACCESS_TOKEN });
     fs.writeFileSync(file, JSON.stringify(ids));
   } else if (mode && !mode.startsWith('--')) {
-    console.log(formatReport(findOrphans(loadExport(mode))));
+    const data = loadExport(mode);
+    console.log(`${formatReport(findOrphans(data))}\n\n#### Для етапів 5 і 6\n\n${formatPendingWork(countPendingWork(data))}`);
   } else {
     console.error('Usage: node scripts/orphanReport.mjs <export dir> | --auth-ids <file>');
     process.exit(2);
