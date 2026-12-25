@@ -46,7 +46,7 @@ export const CYCLE_KINDS = Object.freeze(['own', 'surrogacy', 'donation', 'other
 export const TRANSFER_SUCCESS = 'pregnancy';
 const TRANSFER_FAILED = new Set(['negative', 'biochemical', 'ectopic', 'miscarriage']);
 
-// Пауза між циклами від стількох місяців показується окремим рядком з роками,
+// Пауза між циклами від стількох місяців показується окремим рядком,
 // щоб довга перерва була видна на лінії, а не губилась між двома датами.
 // Рахуємо місяці, а не різницю років: грудень → березень через рік — це
 // 15 місяців, а не «пауза 2 р.».
@@ -135,14 +135,22 @@ const assignPhases = events => {
 
 // Донорство не має на меті вагітності, тож її відсутність — не невдача:
 // без цього кожна донація читалась би червоним «без вагітності».
-const cycleOutcome = (events, status, kind) => {
+const cycleOutcome = (events, status, kind, title) => {
   if (events.some(event => event.type === 'delivery' && event.outcome !== 'neonatalDeath')) return 'birth';
   if (events.some(event => event.type === 'delivery' || event.type === 'loss')) return 'loss';
   if (status === 'ongoing') {
     return events.some(event => event.phase === 'pregnant') ? 'ongoingPregnant' : 'ongoing';
   }
   if (events.some(event => event.phase === 'pregnant')) return 'unknown';
-  return kind === 'donation' ? 'donation' : 'noPregnancy';
+  if (kind === 'donation') return 'donation';
+  // «Без вагітності» — лише коли перенос не вдався чи скасований (або так сказано
+  // в назві). «Програму завершила» чи сам токсикоз — це невідомий результат.
+  const failed = events.some(event => event.type === 'transfer'
+    && (TRANSFER_FAILED.has(event.outcome) || event.outcome === 'cancelled'));
+  const undecided = events.some(event => event.type === 'transfer'
+    && !TRANSFER_FAILED.has(event.outcome) && event.outcome !== 'cancelled');
+  if ((failed && !undecided) || /без вагітності/i.test(title)) return 'noPregnancy';
+  return 'unclear';
 };
 
 /**
@@ -186,7 +194,7 @@ export const normalizePregnancyHistory = raw => {
         from,
         to,
         events,
-        outcome: cycleOutcome(events, status, cycle.kind),
+        outcome: cycleOutcome(events, status, cycle.kind, cleanString(cycle.title)),
       };
     })
     .filter(Boolean);

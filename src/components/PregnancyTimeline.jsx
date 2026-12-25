@@ -9,6 +9,7 @@ import {
   summarizePregnancyHistory,
   validatePregnancyHistoryInput,
 } from '../utils/pregnancyHistory';
+import { describeCycle, describeEvent, plural } from '../utils/pregnancyHistoryView';
 
 /**
  * Вертикальна лінія історії вагітностей (вкладка з верхнього блоку картки).
@@ -16,7 +17,7 @@ import {
  * Читається згори вниз, від найдавнішого: кожен цикл (власна вагітність чи
  * програма) — відрізок лінії. Тонкий пунктир — підготовка й невдалі спроби,
  * суцільна кольорова лінія — вагітність, кінець — ❤ пологи або ✕ втрата.
- * Довга перерва між циклами — окремий рядок з роками. Колір ніколи не єдиний
+ * Довга перерва між циклами — окремий рядок. Колір ніколи не єдиний
  * носій змісту: кожна позначка має значок і підпис.
  */
 
@@ -33,32 +34,6 @@ const COLORS = {
   warn: '#b26a00',
   verify: '#8a4b00',
   verifyBg: '#fff6e0',
-};
-
-const KIND_LABELS = {
-  own: 'Власна вагітність',
-  surrogacy: 'Програма СМ',
-  donation: 'Донорство',
-  other: 'Цикл',
-};
-
-const TRANSFER_OUTCOME_LABELS = {
-  pregnancy: 'прижився',
-  negative: 'не прижився',
-  biochemical: 'біохімічна',
-  ectopic: 'позаматкова',
-  miscarriage: 'викидень',
-  cancelled: 'скасовано',
-  unknown: 'результат невідомий',
-};
-
-const LOSS_LABELS = {
-  biochemical: 'біохімічна',
-  miscarriage: 'викидень',
-  missed: 'завмерла',
-  ectopic: 'позаматкова',
-  termination: 'переривання',
-  stillbirth: 'мертвонародження',
 };
 
 const Heart = ({ color, outline = false }) => (
@@ -124,17 +99,6 @@ const markerFor = event => {
   }
 };
 
-const TYPE_LABELS = {
-  transfer: 'Перенос',
-  pregnancy: 'Вагітність',
-  complication: 'Ускладнення',
-  loss: 'Втрата',
-  delivery: 'Пологи',
-  program: 'Програма',
-  stimulation: 'Стимуляція',
-  note: '',
-};
-
 // Колір назви події повторює колір її значка: невдалий перенос чи втрата не
 // повинні читатися так само, як вдала вагітність і пологи (рішення власниці
 // 18.12.2026 — «виглядає як десятки пологів»).
@@ -151,27 +115,6 @@ const eventTone = event => {
   return null;
 };
 
-const describeEvent = event => {
-  const parts = [];
-  if (event.type === 'transfer') {
-    const outcome = TRANSFER_OUTCOME_LABELS[event.outcome] || '';
-    parts.push(`Перенос${event.embryos ? ` · ${event.embryos} ембр.` : ''}${outcome ? ` — ${outcome}` : ''}`);
-  } else if (event.type === 'loss') {
-    parts.push(`Втрата${LOSS_LABELS[event.kind] ? ` — ${LOSS_LABELS[event.kind]}` : ''}`);
-  } else if (event.type === 'delivery') {
-    parts.push(event.outcome === 'neonatalDeath' ? 'Пологи — дитина не вижила' : 'Пологи');
-  } else if (event.type === 'complication' && event.outcome === 'none') {
-    parts.push('Без ускладнень');
-  } else if (TYPE_LABELS[event.type]) {
-    parts.push(TYPE_LABELS[event.type]);
-  }
-  const details = [
-    event.weeks ? `${event.weeks} тиж.` : '',
-    event.weight ? `${event.weight} г` : '',
-  ].filter(Boolean).join(', ');
-  return { title: parts.join(''), details, label: event.label, tone: eventTone(event) };
-};
-
 const CYCLE_LINE = {
   birth: COLORS.pregnant,
   loss: COLORS.loss,
@@ -179,6 +122,7 @@ const CYCLE_LINE = {
   ongoing: COLORS.ongoing,
   unknown: COLORS.pregnant,
   noPregnancy: COLORS.rail,
+  unclear: COLORS.rail,
   donation: COLORS.rail,
 };
 
@@ -188,8 +132,13 @@ const railStyle = (phase, color) => (phase === 'pregnant'
 
 // Відрізок лінії під подією веде до наступної: після вдалого переносу —
 // суцільна, після старту програми, невдачі чи втрати — пунктир.
-const EventRow = ({ event, nextEvent, color }) => {
-  const { title, details, label, tone } = describeEvent(event);
+const srOnly = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+
+const EventRow = ({ event, nextEvent, color, cycleYears }) => {
+  const { title, text, details, plain, type } = describeEvent(event);
+  // Дата, що дослівно стоїть у заголовку циклу, вдруге не показується.
+  const date = event.at && event.at.text !== cycleYears ? event.at.text : '';
+  const detailsText = details.join(', ');
   const linePhase = nextEvent ? event.phaseAfter : 'none';
   return (
     <li style={{ display: 'flex', gap: 10, position: 'relative', minHeight: 34 }} data-event-type={event.type}>
@@ -206,31 +155,21 @@ const EventRow = ({ event, nextEvent, color }) => {
       </div>
       <div style={{ paddingBottom: 12, minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 14, lineHeight: '20px', color: COLORS.text }}>
-          {event.at && (
-            <span style={{ color: COLORS.body, fontVariantNumeric: 'tabular-nums', marginRight: 8 }}>{event.at.text}</span>
+          {date && (
+            <span style={{ color: COLORS.body, fontVariantNumeric: 'tabular-nums', marginRight: 8 }}>{date}</span>
           )}
-          {title && <strong style={{ fontWeight: 600, color: tone || COLORS.text }}>{title}</strong>}
-          {details && <span style={{ color: COLORS.muted, whiteSpace: 'nowrap' }}>{title ? ' · ' : ''}{details}</span>}
+          {plain
+            ? <><span style={srOnly}>{type}: </span><span style={{ overflowWrap: 'anywhere' }}>{text}</span></>
+            : <strong style={{ fontWeight: 600, color: eventTone(event) || COLORS.text, overflowWrap: 'anywhere' }}>{title}</strong>}
+          {detailsText && <span style={{ color: COLORS.muted, whiteSpace: 'nowrap' }}>{title || text ? ' · ' : ''}{detailsText}</span>}
           {event.certainty === 'verify' && (
             <>{' '}<span style={{ color: COLORS.verify, marginLeft: 2, fontSize: 12.5 }} title="Дані суперечливі — перевірити">перевірити</span></>
           )}
         </div>
-        {label && <div style={{ fontSize: 13.5, lineHeight: '20px', color: COLORS.body, marginTop: 2, overflowWrap: 'anywhere' }}>{label}</div>}
+        {!plain && text && <div style={{ fontSize: 13.5, lineHeight: '20px', color: COLORS.body, marginTop: 2, overflowWrap: 'anywhere' }}>{text}</div>}
       </div>
     </li>
   );
-};
-
-// Короткий підсумок згорнутого циклу: чим він закінчився — словом, не лише
-// кольором лінії.
-const CYCLE_OUTCOME_LABELS = {
-  birth: 'пологи',
-  loss: 'втрата',
-  ongoingPregnant: 'вагітність триває',
-  ongoing: 'триває',
-  unknown: 'вагітність',
-  noPregnancy: 'без вагітності',
-  donation: 'донорство',
 };
 
 const CYCLE_OUTCOME_TONE = {
@@ -240,6 +179,7 @@ const CYCLE_OUTCOME_TONE = {
   ongoing: COLORS.ongoing,
   unknown: COLORS.pregnant,
   noPregnancy: COLORS.fail,
+  unclear: COLORS.muted,
   donation: COLORS.muted,
 };
 
@@ -259,6 +199,8 @@ const cycleMarker = (cycle) => {
       return <Glyph color={COLORS.fail}>✕</Glyph>;
     case 'donation':
       return <Glyph color={COLORS.muted}>▸</Glyph>;
+    case 'unclear':
+      return <Glyph color={COLORS.muted}>?</Glyph>;
     case 'ongoing':
     case 'ongoingPregnant':
       return <span style={{ width: 10, height: 10, margin: '0 3px', borderRadius: '50%', background: COLORS.ongoing }} />;
@@ -267,20 +209,39 @@ const cycleMarker = (cycle) => {
   }
 };
 
-const cycleRangeText = cycle => {
-  if (!cycle.from) return '';
-  const from = cycle.from.text;
-  const to = cycle.to && cycle.to.sortKey !== cycle.from.sortKey ? cycle.to.text : '';
-  return to ? `${from} – ${to}` : from;
-};
+// Після розгортання пологи й втрату з датою показує сама подія; решту
+// («вагітність триває», «результат не вказано») у подіях не видно.
+const RESULT_IN_EVENTS = new Set(['birth', 'loss']);
 
-// Кожен цикл згортається до одного рядка-заголовка: довга історія (кілька
-// програм з десятком подій) інакше не гортається. Заголовок — кнопка з
-// `aria-expanded`, підсумок (дати й результат) видно й у згорнутому.
+const joinWithDots = parts => parts.flatMap((part, index) => (index
+  ? [<span key={`dot-${part.key}`} aria-hidden="true" style={{ color: COLORS.muted }}> · </span>, part]
+  : [part]));
+
+// Кожен цикл згортається до заголовка: довга історія (кілька програм з
+// десятком подій) інакше не гортається. Заголовок — кнопка з `aria-expanded`:
+// назва зліва, роки колонкою справа, під ними результат, подробиці й клініка.
+// Кожен факт — один раз (25.12.2026, «повтори даних на графіку»).
 const CycleBlock = ({ cycle, expanded, onToggle }) => {
   const color = CYCLE_LINE[cycle.outcome] || COLORS.rail;
-  const meta = [cycle.clinic, cycle.agency, cycle.country].filter(Boolean).join(' · ');
-  const range = cycleRangeText(cycle);
+  const { name, years, result, details, place } = describeCycle(cycle);
+  const eventText = cycle.events.map(event => event.label).join(' ').toLowerCase();
+  const shownDetails = expanded ? details.filter(item => !eventText.includes(item.toLowerCase())) : details;
+  // У розгорнутому циклі «перевірити» стоїть біля самої події, якщо вона позначена.
+  const needsVerify = cycle.certainty === 'verify'
+    && !(expanded && cycle.events.some(event => event.certainty === 'verify'));
+  const isOngoingResult = cycle.outcome === 'ongoing' || cycle.outcome === 'ongoingPregnant';
+  const facts = [
+    result && !(expanded && RESULT_IN_EVENTS.has(cycle.outcome)) && (
+      <span key="result" style={{ color: CYCLE_OUTCOME_TONE[cycle.outcome] || COLORS.body, fontWeight: cycle.outcome === 'unclear' ? 400 : 600 }}>{result}</span>
+    ),
+    cycle.status === 'ongoing' && !isOngoingResult && (
+      <span key="now" style={{ color: COLORS.ongoing, fontWeight: 600 }}>зараз</span>
+    ),
+    // `inline-block` — щоб «New Hope» не рвалося між рядками.
+    ...shownDetails.map(item => <span key={`detail-${item}`} style={{ display: 'inline-block', color: COLORS.body }}>{item}</span>),
+    ...place.map(item => <span key={`place-${item}`} style={{ display: 'inline-block', color: COLORS.muted }}>{item}</span>),
+    needsVerify && <span key="verify" style={{ color: COLORS.verify }}>перевірити</span>,
+  ].filter(Boolean);
   const bodyId = `pregnancy-cycle-body-${cycle.key}`;
   return (
     <section
@@ -297,7 +258,7 @@ const CycleBlock = ({ cycle, expanded, onToggle }) => {
         aria-controls={bodyId}
         style={{
           display: 'flex',
-          alignItems: 'baseline',
+          alignItems: 'flex-start',
           gap: 10,
           width: '100%',
           margin: '0 0 4px',
@@ -316,6 +277,7 @@ const CycleBlock = ({ cycle, expanded, onToggle }) => {
             flex: '0 0 20px',
             textAlign: 'center',
             fontSize: 11,
+            lineHeight: '22px',
             color: COLORS.muted,
             transform: expanded ? 'rotate(90deg)' : 'none',
             transition: 'transform 0.15s',
@@ -323,34 +285,22 @@ const CycleBlock = ({ cycle, expanded, onToggle }) => {
         >
           ▶
         </span>
-        <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: 1 }}>
-          <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-            {!cycle.title.toLowerCase().includes(KIND_LABELS[cycle.kind].toLowerCase()) && (
-              <span style={{ fontSize: 11, letterSpacing: 0.3, textTransform: 'uppercase', color }}>
-                {KIND_LABELS[cycle.kind]}
-              </span>
-            )}
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 16, lineHeight: '22px', fontWeight: 600, color: COLORS.text }}>
-              <span aria-hidden="true" style={{ display: 'inline-flex', alignSelf: 'center' }}>{cycleMarker(cycle)}</span>
-              {cycle.title || KIND_LABELS[cycle.kind]}
+        <span style={{ display: 'block', minWidth: 0, flex: 1 }}>
+          <span style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <span style={{ display: 'flex', gap: 6, minWidth: 0, flex: 1, fontSize: 16, lineHeight: '22px', fontWeight: 600, color: COLORS.text }}>
+              <span aria-hidden="true" style={{ display: 'inline-flex', flex: '0 0 22px', height: 22, alignItems: 'center', justifyContent: 'center' }}>{cycleMarker(cycle)}</span>
+              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{name}</span>
             </span>
-            {meta && <span style={{ fontSize: 13, color: COLORS.muted }}>{meta}</span>}
-            {cycle.status === 'ongoing' && (
-              <span style={{ fontSize: 12, color: COLORS.ongoing, fontWeight: 600 }}>зараз</span>
-            )}
-            {cycle.certainty === 'verify' && (
-              <span style={{ fontSize: 12, color: COLORS.verify }}>перевірити</span>
-            )}
+            <span
+              data-cycle-years
+              style={{ flex: '0 0 auto', fontSize: years ? 14 : 13, lineHeight: '22px', color: years ? COLORS.body : COLORS.muted, fontVariantNumeric: 'tabular-nums' }}
+            >
+              {years || 'без дати'}
+            </span>
           </span>
-          {!expanded && (
-            <span data-cycle-collapsed-summary style={{ fontSize: 13, color: COLORS.body, fontVariantNumeric: 'tabular-nums' }}>
-              {range ? `${range} · ` : <span style={{ color: COLORS.muted }}>без дати · </span>}
-              <span style={{ color: CYCLE_OUTCOME_TONE[cycle.outcome] || COLORS.body, fontWeight: 600 }}>
-                {cycle.outcome === 'loss' && cycle.events.some(event => event.type === 'delivery' && event.outcome === 'neonatalDeath')
-                  ? 'дитина не вижила'
-                  : CYCLE_OUTCOME_LABELS[cycle.outcome]}
-              </span>
-              {` · ${cycle.events.length} ${plural(cycle.events.length, 'подія', 'події', 'подій')}`}
+          {facts.length > 0 && (
+            <span data-cycle-facts style={{ display: 'block', marginLeft: 28, fontSize: 13.5, lineHeight: '20px', overflowWrap: 'anywhere' }}>
+              {joinWithDots(facts)}
             </span>
           )}
         </span>
@@ -360,7 +310,7 @@ const CycleBlock = ({ cycle, expanded, onToggle }) => {
           {cycle.note && <div style={{ fontSize: 13.5, lineHeight: '20px', color: COLORS.body, margin: '0 0 10px 30px', paddingLeft: 10, borderLeft: `2px solid ${COLORS.rail}` }}>{cycle.note}</div>}
           <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {cycle.events.map((event, index) => (
-              <EventRow key={event.key} event={event} nextEvent={cycle.events[index + 1]} color={color} />
+              <EventRow key={event.key} event={event} nextEvent={cycle.events[index + 1]} color={color} cycleYears={years} />
             ))}
           </ol>
         </div>
@@ -376,19 +326,10 @@ const PauseRow = ({ row }) => (
   >
     <span aria-hidden="true" style={{ width: 20, textAlign: 'center', letterSpacing: -1 }}>⋮</span>
     <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-      {row.fromYear} – {row.toYear} · пауза {row.years} р.
+      пауза {row.years} р.
     </span>
   </div>
 );
-
-// 1 втрата, 2 втрати, 5 втрат — підпис узгоджується з числом.
-export const plural = (count, one, few, many) => {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-  return many;
-};
 
 const SummaryChip = ({ icon, value, label }) => (
   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, color: COLORS.text, whiteSpace: 'nowrap' }}>
