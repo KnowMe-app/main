@@ -11,12 +11,27 @@ import { auth, database } from './config';
  * читають лише адміни й інспектор), а імʼя — з картки `matchingCards/{uid}`,
  * яку адмін і так читає.
  */
-export const buildFlowOwnersRestUrl = (databaseURL, idToken, node = 'flow') => {
+const buildKeysRestUrl = (databaseURL, idToken, path) => {
   const url = new URL(databaseURL);
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/multiData/${node}.json`;
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${path}.json`;
   url.searchParams.set('shallow', 'true');
   if (idToken) url.searchParams.set('auth', idToken);
   return url.toString();
+};
+
+export const buildFlowOwnersRestUrl = (databaseURL, idToken, node = 'flow') => (
+  buildKeysRestUrl(databaseURL, idToken, `multiData/${node}`)
+);
+
+/** Самі ключі вузла, без вмісту: SDK бази віддав би вузол цілком. */
+export const listNodeKeys = async path => {
+  const idToken = await auth.currentUser?.getIdToken();
+  const response = await fetch(buildKeysRestUrl(database.app.options.databaseURL, idToken, path));
+  if (!response.ok) {
+    const denied = response.status === 401 || response.status === 403;
+    throw Object.assign(new Error(denied ? 'PERMISSION_DENIED' : `HTTP ${response.status}`), { status: response.status });
+  }
+  return Object.keys((await response.json()) || {});
 };
 
 const readCardName = async uid => {
@@ -58,21 +73,15 @@ export const listScreenGrantees = async code => {
 export const listDataOwners = async (node, { excludeUid, screenCode } = {}) => {
   const user = auth.currentUser;
   if (!user) return [];
-  const idToken = await user.getIdToken();
-  const [response, grantees] = await Promise.all([
-    fetch(buildFlowOwnersRestUrl(database.app.options.databaseURL, idToken, node)),
+  const [dataKeys, grantees] = await Promise.all([
+    listNodeKeys(`multiData/${node}`),
     // Збій переліку виданих не ховає тих, у кого дані вже є.
     screenCode ? listScreenGrantees(screenCode).catch(error => {
       console.warn('Unable to list screen grantees', error);
       return [];
     }) : Promise.resolve([]),
   ]);
-  if (!response.ok) {
-    const error = new Error(response.status === 401 ? 'PERMISSION_DENIED' : `HTTP ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  const withData = new Set(Object.keys((await response.json()) || {}));
+  const withData = new Set(dataKeys);
   const keys = [...new Set([...withData, ...grantees])].filter(uid => uid && uid !== excludeUid);
   const owners = await Promise.all(keys.map(async uid => ({ uid, name: await readCardName(uid), empty: !withData.has(uid) })));
   return owners.sort((a, b) => (a.name || a.uid).localeCompare(b.name || b.uid, 'uk'));
