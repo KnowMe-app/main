@@ -13,6 +13,8 @@ test('картка чернетки — сирота лише без самої 
   const live = { cards: { d1: { createdBy: 'acc' }, card: { createdBy: 'acc' }, gone: {} }, heads: { create: { acc: { d1: {} } } } };
   // `card` уже опублікована: копія чернетки поруч з анкетою теж зайва.
   assert.deepEqual(orphansOf({ live }, 'live/cards'), ['card', 'gone']);
+  const queued = findOrphans({ ...base(), live: { cards: { d: { createdBy: 'leaving' } } }, accountDeletions: { leaving: {} } });
+  assert.deepEqual(queued['live/cards'], { total: 1, orphans: [], queued: 1 });
 });
 
 test('нотатка й історія живі, доки є анкета, акаунт, чернетка або доповнення', () => {

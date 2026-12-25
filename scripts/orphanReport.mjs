@@ -38,12 +38,13 @@ export const findOrphans = data => {
   ]);
   // Акаунт із черги ще чекає очищення: його записи зніме воно, це не сироти.
   const queued = new Set(keysOf(data.accountDeletions));
-  const collect = (ids, isAlive) => {
+  const collect = (ids, isAlive, isQueued = id => queued.has(id)) => {
     const lost = ids.filter(id => !isAlive(id));
-    return { total: ids.length, orphans: lost.filter(id => !queued.has(id)), queued: lost.filter(id => queued.has(id)).length };
+    return { total: ids.length, orphans: lost.filter(id => !isQueued(id)), queued: lost.filter(isQueued).length };
   };
   return {
-    'live/cards': collect(keysOf(live.cards), id => drafts.has(id)),
+    // Картку чернетки очищення знімає за автором (`buildDraftCardUpdates`).
+    'live/cards': collect(keysOf(live.cards), id => drafts.has(id), id => queued.has(id) || queued.has(live.cards[id]?.createdBy)),
     ...Object.fromEntries(CARD_NODES.map(node => [node, collect(keysOf(data[node]), id => cardAlive.has(id))])),
     ...Object.fromEntries(OWNER_NODES.map(node => [
       node, collect(keysOf(data[node]), id => accounts.has(id) || canonical.has(id)),
