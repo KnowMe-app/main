@@ -35,7 +35,11 @@ const shouldRecordProposalWrite = (control, eventTime) => {
 // міграції. Заморожений режим нових міток не приймає.
 const PROPOSAL_CLEANUP_LEASE_MS = 10 * 60 * 1000;
 
+// Перший виклик транзакції RTDB отримує `null`, бо кеш порожній. `undefined`
+// скасував би її ще до звірки із сервером, тож `null` повертаємо як є: SDK
+// повторить виклик зі справжнім значенням. Чи мітку взято, каже `hasProposalCleanup`.
 const claimProposalCleanup = (control, token, now) => {
+  if (control === null) return null;
   if (!proposalWriter(control)) return undefined;
   const lease = control?.cleanupLease;
   if (lease && (!Number.isSafeInteger(lease.expiresAt) || lease.expiresAt > now)) return undefined;
@@ -45,9 +49,12 @@ const claimProposalCleanup = (control, token, now) => {
   };
 };
 
-const releaseProposalCleanup = (control, token) => (
-  control?.cleanupLease?.token === token ? { ...control, cleanupLease: null } : undefined
-);
+const releaseProposalCleanup = (control, token) => {
+  if (control === null) return null;
+  return control?.cleanupLease?.token === token ? { ...control, cleanupLease: null } : undefined;
+};
+
+const hasProposalCleanup = (control, token) => control?.cleanupLease?.token === token;
 
 module.exports = {
   PROFILE_PROPOSAL_CONTROL,
@@ -56,6 +63,7 @@ module.exports = {
   PROFILE_PROPOSAL_DECISIONS,
   UNIFIED_PROFILE_PROPOSAL_PATHS,
   claimProposalCleanup,
+  hasProposalCleanup,
   proposalWriter,
   releaseProposalCleanup,
   shouldRecordProposalWrite,

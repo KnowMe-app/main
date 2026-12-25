@@ -1,4 +1,4 @@
-import { get as firebaseGet, onValue, push, ref as ref2, remove, runTransaction, set, update } from 'firebase/database';
+import { get as firebaseGet, onValue, push, ref as ref2, remove, runTransaction, update } from 'firebase/database';
 import { withAdminDownloadToast } from 'utils/backendDownloadToast';
 import { applyOverlayToCard, isPlainObject, normalizeArray, normalizeOverlayFields, uniq } from 'utils/profileFieldChanges';
 import { isLongFormatUserId } from 'utils/userIdFormat';

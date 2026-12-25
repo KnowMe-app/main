@@ -57,6 +57,7 @@ const {
   PROFILE_PROPOSAL_CONTROL,
   UNIFIED_PROFILE_PROPOSAL_PATHS,
   claimProposalCleanup,
+  hasProposalCleanup,
   releaseProposalCleanup,
   shouldRecordProposalWrite,
 } = require('./profileProposalStorage');
@@ -764,7 +765,7 @@ exports.purgeDeletedAccount = onCall(
     if (leaseToken) {
       const now = Date.now();
       const result = await control.transaction(current => claimProposalCleanup(current, leaseToken, now));
-      if (!result.committed) throw new HttpsError('unavailable', 'Account cleanup is temporarily unavailable.');
+      if (!result.committed || !hasProposalCleanup(result.snapshot.val(), leaseToken)) throw new HttpsError('unavailable', 'Account cleanup is temporarily unavailable.');
     }
 
     let result;

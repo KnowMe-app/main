@@ -1,4 +1,4 @@
-const { get, onValue, push, ref, remove, runTransaction, set, update } = require('firebase/database');
+const { get, onValue, push, ref, remove, runTransaction, update } = require('firebase/database');
 
 jest.mock('firebase/database', () => ({
   get: jest.fn(),

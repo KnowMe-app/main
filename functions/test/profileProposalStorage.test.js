@@ -11,6 +11,7 @@ const {
   PROFILE_PROPOSAL_LIVE,
   UNIFIED_PROFILE_PROPOSAL_PATHS,
   claimProposalCleanup,
+  hasProposalCleanup,
   proposalWriter,
   releaseProposalCleanup,
   shouldRecordProposalWrite,
@@ -59,4 +60,23 @@ test('заморожування не приймає нове очищення, 
   assert.equal(claimProposalCleanup(frozen, 'b', claimed.cleanupLease.expiresAt), undefined);
   assert.deepEqual(releaseProposalCleanup(frozen, 'a'), { ...frozen, cleanupLease: null });
   assert.equal(claimProposalCleanup(claimed, 'b', claimed.cleanupLease.expiresAt).cleanupLease.token, 'b');
+});
+
+test('порожній кеш транзакції не скасовує очищення, а відсутній перемикач мітки не дає', () => {
+  // Як SDK: спершу `null` з кеша, потім — значення сервера, якщо вони різні.
+  const transaction = (server, updater) => {
+    const first = updater(null);
+    if (first === undefined) return { committed: false, value: server };
+    const next = server === null ? first : updater(server);
+    return next === undefined ? { committed: false, value: server } : { committed: true, value: next };
+  };
+  const control = { activeWriter: 'unified', activatedAt: 123 };
+  const claimed = transaction(control, current => claimProposalCleanup(current, 'a', 1000));
+  assert.equal(claimed.committed && hasProposalCleanup(claimed.value, 'a'), true);
+  assert.deepEqual(transaction(claimed.value, current => releaseProposalCleanup(current, 'a')), {
+    committed: true, value: { ...control, cleanupLease: null },
+  });
+  assert.equal(transaction({ activeWriter: 'frozen' }, current => claimProposalCleanup(current, 'a', 1000)).committed, false);
+  const missing = transaction(null, current => claimProposalCleanup(current, 'a', 1000));
+  assert.equal(hasProposalCleanup(missing.value, 'a'), false);
 });
