@@ -32,6 +32,14 @@ describe('PregnancyTimeline', () => {
     expect(success.style.color).toBe('rgb(46, 125, 50)');
   });
 
+  it('labels a donation cycle neutrally, not as a missing pregnancy', async () => {
+    const history = { cycles: { c1: { kind: 'donation', title: 'Донорство 1', events: { e1: { type: 'stimulation', at: '2024-01' } } } } };
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(history)} />);
+    const cycle = await screen.findByRole('button', { name: /Донорство 1/ });
+    expect(within(cycle).getByText('донорство').style.color).not.toBe('rgb(198, 40, 40)');
+    expect(within(cycle).queryByText('без вагітності')).toBeNull();
+  });
+
   it('collapses every cycle except the ongoing one and toggles each separately', async () => {
     render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} />);
     await screen.findByTestId('pregnancy-timeline-ready');

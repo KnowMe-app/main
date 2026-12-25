@@ -179,6 +179,7 @@ const CYCLE_LINE = {
   ongoing: COLORS.ongoing,
   unknown: COLORS.pregnant,
   noPregnancy: COLORS.rail,
+  donation: COLORS.rail,
 };
 
 const railStyle = (phase, color) => (phase === 'pregnant'
@@ -229,6 +230,7 @@ const CYCLE_OUTCOME_LABELS = {
   ongoing: 'триває',
   unknown: 'вагітність',
   noPregnancy: 'без вагітності',
+  donation: 'донорство',
 };
 
 const CYCLE_OUTCOME_TONE = {
@@ -238,6 +240,7 @@ const CYCLE_OUTCOME_TONE = {
   ongoing: COLORS.ongoing,
   unknown: COLORS.pregnant,
   noPregnancy: COLORS.fail,
+  donation: COLORS.muted,
 };
 
 // Значок результату перед назвою циклу: пологи, втрата чи «без вагітності»
@@ -254,6 +257,8 @@ const cycleMarker = (cycle) => {
         : <Glyph color="#fff" background={COLORS.loss} border={COLORS.loss}>✕</Glyph>;
     case 'noPregnancy':
       return <Glyph color={COLORS.fail}>✕</Glyph>;
+    case 'donation':
+      return <Glyph color={COLORS.muted}>▸</Glyph>;
     case 'ongoing':
     case 'ongoingPregnant':
       return <span style={{ width: 10, height: 10, margin: '0 3px', borderRadius: '50%', background: COLORS.ongoing }} />;
