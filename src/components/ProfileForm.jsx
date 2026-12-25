@@ -67,6 +67,8 @@ import toast from 'react-hot-toast';
 import { removeField } from './smallCard/actions';
 import { FaArrowRight, FaTimes } from 'react-icons/fa';
 import { InfoModal } from './InfoModal';
+import { DraftHistoryBox, DraftHistoryNote, DraftHistoryRow } from './DraftHistoryBox';
+import { ProposalDecisionsBox } from './ProposalDecisionsBox';
 import { auth, database } from './config';
 import { importAgencyProgram, isAgencyCardInFeed } from './programs/programsRemote';
 import { AgencyProgramsPanel } from './programs/ProgramsView';
@@ -2407,6 +2409,7 @@ ${entries.join('\n')}`;
               ))}
         </DraftHistoryBox>
       )}
+      {isAdmin && state.userId && <ProposalDecisionsBox cardId={state.userId} />}
       <PickerContainer>
         <FieldMainRow>
           <InputDiv>
@@ -3417,35 +3420,6 @@ const ReadOnlyFieldset = styled.fieldset`
 
 // Журнал чернетки — згорнутий за замовчуванням: його відкривають, коли
 // треба звірити, хто і що міняв, а не щоразу, як відкривають анкету.
-const DraftHistoryBox = styled.details`
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--km-border);
-  border-radius: 10px;
-  background: var(--km-card);
-  color: var(--km-text);
-  font-size: 13px;
-
-  summary { cursor: pointer; font-weight: 700; }
-`;
-
-const DraftHistoryRow = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  padding: 6px 0;
-  border-top: 1px solid var(--km-border);
-  overflow-wrap: anywhere;
-
-  span:first-child { color: var(--km-muted); font-size: 12px; }
-`;
-
-const DraftHistoryNote = styled.p`
-  margin: 8px 0 0;
-  color: var(--km-muted);
-`;
-
-
 const PickerContainer = styled.div`
   display: flex;
   justify-content: center;
