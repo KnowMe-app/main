@@ -172,4 +172,21 @@ describe('проєкція стрічки не відкочується на з�
     const profileReads = mockGet.mock.calls.filter(([path]) => splitPath(path)[0] === 'profileDetails');
     expect(profileReads.length).toBeLessThanOrEqual(2);
   });
+
+  it('відхилені контакти — помилка збереження, а не тиха втрата', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const accept = mockUpdate.getMockImplementation();
+    mockUpdate.mockImplementation(async (path, payload) => {
+      if (Object.keys(payload).some(key => key.startsWith('profileContacts/'))) throw new Error('PERMISSION_DENIED');
+      return accept(path, payload);
+    });
+
+    await expect(updateDataInRealtimeDB(CARD_ID, { surname: 'Новенко', phone: '380501112233' }, 'update'))
+      .rejects.toMatchObject({ code: 'PROFILE_WRITE_FAILED' });
+    expect(db.profileDetails[CARD_ID].surname).toBe('Старенко');
+    expect(mockSet).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
 });

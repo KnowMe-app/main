@@ -5483,23 +5483,19 @@ const runMatchingCardRefresh = async (id, payload, condition, bumpRevision = cha
 const matchingCardRefreshes = new Map();
 
 /**
- * Розкладає збережені поля по їхніх вузлах.
- *
- * Це друга половина запису анкети: перша поклала все в legacy `/users` (її
- * читає мобільний застосунок і ще не перенесена веб-логіка), а ця кладе кожне
- * поле туди, де воно живе після розділення — контакти в `profileContacts`,
+ * Розкладає збережені поля по їхніх вузлах: контакти в `profileContacts`,
  * робочі позначки в `profileWorkflow` і так далі.
  *
- * Один мультилокаційний `update` від кореня: RTDB застосовує його атомарно, тож
- * анкета не розʼїжджається по вузлах наполовину.
+ * Один мультилокаційний `update` від кореня: RTDB приймає його цілком або не
+ * приймає зовсім. Доти вузли писались окремо, і збереження вважалось вдалим,
+ * коли пройшов хоч один: відхилені контакти губились, а людина бачила успіх.
+ * Право писати в усі чотири вузли однакове (власник і повні адміни), тож
+ * відмова одного шляху — це помилка в даних, про яку треба сказати.
  *
- * Ніколи не кидає — але каже, чи щось доїхало. Відмова на одному вузлі не
- * скасовує решту (права на них різні), а виклик нагорі вирішує сам, чи вважати
- * збереження провальним: анкета втрачена лише тоді, коли не прийняв ані
- * жоден вузол, ані legacy. Тиші тут теж немає — відмова йде в консоль із
- * переліком шляхів, які не доїхали.
+ * Не кидає: викликач сам вирішує, що сказати (`throwProfileWriteFailure`).
+ * Картку стрічки (`matchingCards`) пише проєкція після цього запису.
  *
- * @returns {Promise<boolean>} чи прийняв запис хоч один вузол.
+ * @returns {Promise<boolean>} чи прийняла база анкету.
  */
 const fanOutProfileNodes = async (userId, payload) => {
   // `getInTouch` і `writer` — не поля анкети, а персональні позначки того, хто
@@ -5538,42 +5534,14 @@ const fanOutProfileNodes = async (userId, payload) => {
     forgetProfileContacts(String(userId || ''));
   }
 
-  // Запис іде вузол за вузлом, а не одним патчем від кореня, і саме тому, що
-  // мультилокаційний `update` атомарний. Права на нові вузли різні: редактор
-  // матчингу без токена контактів має право на `profileDetails`, але не на
-  // `profileContacts`. В одному патчі відмова на одному шляху скасувала б
-  // запис і в решту вузлів — тобто одне закрите право тихо знеструмило б усе
-  // розділення. Окремими записами відмова лишається там, де вона є.
-  const byNode = paths.reduce((acc, path) => {
-    const node = path.split('/')[0];
-    (acc[node] = acc[node] || {})[path] = patch[path];
-    return acc;
-  }, {});
-
-  const writeNode = async ([node, nodePatch]) => {
-    try {
-      await update(ref2(database, '/'), nodePatch);
-      return true;
-    } catch (error) {
-      console.warn('[profileNodes] вузол не оновлено', {
-        userId,
-        node,
-        paths: Object.keys(nodePatch),
-        error,
-      });
-      return false;
-    }
-  };
-  // Картка стрічки — останньою: правило `matchingCards/$uid/.validate` пускає
-  // її лише тоді, коли анкета вже лежить в одному з вузлів. Поки поруч був
-  // legacy `users/{uid}`, нова анкета акаунта мала таке тіло з реєстрації; тепер
-  // його немає, і паралельний запис картки міг випередити власні вузли.
-  const entries = Object.entries(byNode);
-  const results = await Promise.all(entries.filter(([node]) => node !== PROFILE_NODES.matchingCards).map(writeNode));
-  const cardEntry = entries.find(([node]) => node === PROFILE_NODES.matchingCards);
-  if (cardEntry) results.push(await writeNode(cardEntry));
-
-  return results.some(Boolean);
+  try {
+    await update(ref2(database, '/'), patch);
+    return true;
+  } catch (error) {
+    // Лише шляхи: значення — особисті дані.
+    console.warn('[profileNodes] анкету не збережено', { userId, paths, error });
+    return false;
+  }
 };
 
 // ---------------------------------------------------------------------------

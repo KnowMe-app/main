@@ -168,3 +168,34 @@ describe('блоки форми анкети', () => {
     expect(resolveProfileFormBlock('getInTouch')).toBe(PROFILE_FORM_BLOCK_IDS.getInTouch);
   });
 });
+
+describe('атомарний запис анкети: жодне поле не може зупинити решту', () => {
+  const fs = require('fs');
+  const schema = require('../profileNodeSchema');
+  const { buildProfileNodePatch: buildPatch } = require('../profileNodeWriter');
+  const { rules } = JSON.parse(fs.readFileSync('database.rules.json', 'utf8'));
+
+  it('роутер не веде поле у вузол, правила якого таку назву відкидають', () => {
+    // Доти відмова губила один вузол, тепер вона зупинила б усю анкету.
+    const all = [
+      ...schema.PROFILE_DETAIL_FIELDS, ...schema.PROFILE_CONTACT_FIELDS, ...schema.PROFILE_WORKFLOW_FIELDS,
+      ...schema.PROFILE_TECHNICAL_FIELDS, ...schema.NEVER_MIGRATED_FIELDS, 'publish', 'getInTouch', 'writer', 'password', 'godMode', 'lastLogin2', 'createdAt2',
+    ];
+    const paths = Object.keys(buildPatch('card', Object.fromEntries(all.map(field => [field, 'x']))));
+    const refused = paths.filter(path => {
+      const [node, , field] = path.split('/');
+      const own = rules[node].$uid;
+      if (own[field]) return false;
+      const wildcard = own.$field || own.$other;
+      return Boolean(wildcard) && new RegExp(`== '${field}'|!= '${field}'`).test(wildcard['.validate']);
+    });
+    expect(new Set(paths.map(path => path.split('/')[0])).size).toBe(4);
+    expect(refused).toEqual([]);
+  });
+
+  it('createdAt після зведення дублів — один рядок, бо масиву правила не приймають', () => {
+    expect(buildPatch('card', { createdAt: ['2024-01-02', '2025-03-04'] })).toEqual({ 'profileTechnical/card/createdAt': '2024-01-02' });
+    expect(buildPatch('card', { createdAt: 17000 })).toEqual({});
+    expect(buildPatch('card', { createdAt: null })).toEqual({ 'profileTechnical/card/createdAt': null });
+  });
+});

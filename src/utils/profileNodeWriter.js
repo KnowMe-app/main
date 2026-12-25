@@ -6,13 +6,6 @@
  * нового значення. Роутер відповідає лише на друге питання: у який вузол це
  * значення записати.
  *
- * Запис іде додатково до legacy `/users`, а не замість неї.
- * Причин дві. Мобільний застосунок читає `/users` і про нові вузли не знає —
- * зламати його не можна. І дані ще не перенесені: поки міграція не пройшла,
- * нові вузли неповні, і зробити їх єдиним джерелом означало б показати
- * порожнечу замість анкети. Тож кожне збереження від сьогодні наповнює новий
- * вузол, а legacy лишається дзеркалом.
- *
  * `matchingCards` цей роутер не чіпає: картка збирається не копіюванням полів,
  * а `buildMatchingCardProjection` — з похідними (`surnameShort`, `rh`,
  * `bloodGroup`, `feedDate`). Її оновлює `syncMatchingCardIndex`, і саме тому
@@ -48,17 +41,26 @@ const isRoutableEntry = ([field, value]) => (
 );
 
 /**
+ * `createdAt` правила приймають лише рядком, а зведення дублів складає масив
+ * з дат обох карток. Запис атомарний, тож така дата зупинила б усю анкету:
+ * лишаємо найпершу дату запису, а нерозпізнану не пишемо.
+ */
+const toStorableValue = (canonical, value) => {
+  if (canonical !== 'createdAt' || value === null || typeof value === 'string') return value;
+  const list = Array.isArray(value) ? value : Object.values(Object(value));
+  return list.find(item => typeof item === 'string' && item);
+};
+
+/**
  * Мультилокаційний патч від кореня бази.
  *
  * Один `update` замість чотирьох записів: RTDB застосовує такий патч атомарно,
- * тож анкета не може опинитись наполовину в старому вузлі, а наполовину в
- * новому. `null` лишається `null` — це видалення ключа, і воно має доїхати до
- * нового вузла так само, як доїжджає до legacy.
+ * тож анкета не зберігається наполовину. `null` лишається `null` — це
+ * видалення ключа.
  *
- * Близнюки дорогою зводяться в один ключ. Застосунок і далі пише в legacy
- * обидві копії дати (`lastLogin` крапками, `lastLogin2` в ISO) — мобільний
- * читає першу, і чіпати це не можна. Але в новому вузлі копія одна, ISO, під
- * коротким ім'ям: саме так її поклала міграція. Виграє вона незалежно від
+ * Близнюки дорогою зводяться в один ключ. Застосунок має обидві копії дати
+ * (`lastLogin` крапками, `lastLogin2` в ISO), а у вузлі копія одна, ISO, під
+ * коротким ім'ям. Виграє вона незалежно від
  * того, в якому порядку ключі лежать у payload, — інакше результат залежав би
  * від порядку властивостей обʼєкта, тобто ні від чого.
  */
@@ -70,8 +72,10 @@ export const buildProfileNodePatch = (profileId, payload = {}) => {
 
   return Object.entries(payload)
     .filter(isRoutableEntry)
-    .reduce((patch, [field, value]) => {
+    .reduce((patch, [field, rawValue]) => {
       const canonical = resolveCanonicalFieldName(field);
+      const value = toStorableValue(canonical, rawValue);
+      if (value === undefined) return patch;
       const path = `${resolveFieldOwnerNode(field)}/${id}/${canonical}`;
       const rank = twinSourceRank(field);
 
