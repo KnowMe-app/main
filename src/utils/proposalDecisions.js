@@ -1,4 +1,4 @@
-import { push, ref, set } from 'firebase/database';
+import { get, push, ref, set } from 'firebase/database';
 
 import { PROFILE_PROPOSAL_LIVE, usesUnifiedProposalStorage } from './profileProposalStoragePaths';
 
@@ -16,6 +16,9 @@ import { PROFILE_PROPOSAL_LIVE, usesUnifiedProposalStorage } from './profileProp
  */
 export const PROPOSAL_DECISIONS_ROOT = `${PROFILE_PROPOSAL_LIVE}/decisions`;
 export const proposalDecisionsPath = cardId => `${PROPOSAL_DECISIONS_ROOT}/${cardId}`;
+
+// Форма адміна перечитує журнал, коли рішення з цієї вкладки справді записано.
+export const PROPOSAL_DECISION_RECORDED_EVENT = 'km:proposal-decision-recorded';
 
 const MAX_VALUE_LENGTH = 2000;
 const toText = value => {
@@ -60,9 +63,19 @@ export const recordProposalDecision = async (database, input) => {
   try {
     const root = proposalDecisionsPath(decision.cardId);
     await set(ref(database, `${root}/${push(ref(database, root)).key}`), decision);
+    window.dispatchEvent(new CustomEvent(PROPOSAL_DECISION_RECORDED_EVENT, { detail: { cardId: decision.cardId } }));
     return true;
   } catch (error) {
     console.warn('[proposalDecisions] рішення не записано в журнал', { cardId: decision.cardId, action: decision.action, error });
     return false;
   }
+};
+
+/** Рішення про картку, найновіші першими. У старому сховищі журналу немає. */
+export const loadProposalDecisions = async (database, cardId) => {
+  if (!usesUnifiedProposalStorage || !cardId) return [];
+  const snapshot = await get(ref(database, proposalDecisionsPath(cardId)));
+  return Object.entries(snapshot.val() || {})
+    .map(([id, decision]) => ({ id, ...decision }))
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
 };
