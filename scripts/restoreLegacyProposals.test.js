@@ -17,6 +17,12 @@ const createDb = initial => {
         keys.reduce((node, key) => (node[key] ??= {}), root)[last] = structuredClone(value);
       }
     },
+    async transaction(route, change) {
+      const keys = route.split('/');
+      const last = keys.pop();
+      const parent = keys.reduce((node, key) => (node[key] ??= {}), root);
+      parent[last] = change(parent[last] ?? null);
+    },
     userExists: async uid => uid !== 'gone',
   };
 };
@@ -117,4 +123,26 @@ test('чужий ключ заявки не стає шляхом, а «лише
   assert.deepEqual(live.heads.create.author.d1.identityKeys, ['phone_380500000001']);
   assert.equal(live.heads.update.card.author.adminOnly, true);
   assert.equal(db.root.searchId[380500000003], undefined);
+});
+
+test('кілька авторів на одну картку — лише до ручної звірки', async () => {
+  const data = seed();
+  data.multiData.profileMutationOwners = { d1: 'someone' };
+  data.multiData.profileMutations.author.shared = draft('author', 'shared', { data: {} });
+  data.multiData.profileMutations.second = { shared: draft('second', 'shared', { data: {} }) };
+  const db = createDb(data);
+  const report = await restoreLegacyProposals(db, { copy: copyOf(db), now: 1, write: true });
+  assert.equal(report['Чернетки'].contested, 3);
+  assert.equal(report['Чернетки'].moved, 0);
+});
+
+test('індекс доливається до чужих id, записаних паралельно', async () => {
+  const db = createDb(seed());
+  const { transaction } = db;
+  db.transaction = async (route, change) => {
+    if (route.includes('380500000003')) db.root.searchId[380500000003] = { phone: 'parallel' };
+    return transaction(route, change);
+  };
+  await restoreLegacyProposals(db, { copy: copyOf(db), now: 1, write: true });
+  assert.deepEqual(db.root.searchId[380500000003].phone, ['parallel', 'card']);
 });

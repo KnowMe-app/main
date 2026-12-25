@@ -8,7 +8,8 @@
  *
  * Переносимо лише однозначне. Чернетку, чий контакт уже має інша анкета,
  * пропозицію автора без акаунта, розгляд, що триває, і зайняте місце лише
- * рахуємо. Перед записом джерело звіряється з копією, місце — з порожнім.
+ * рахуємо. Правки, які автор сам прибрав і які лишились тільки в журналі, не
+ * повертаємо. Перед записом джерело звіряється з копією, місце — з порожнім.
  *
  * Друкує лише кількості: журнал GitHub Actions публічного репозиторію читає
  * будь-хто. Доступ — Admin SDK із `functions/`.
@@ -63,22 +64,14 @@ const createDatabaseView = deps => {
     exists,
     isProfile,
     isTaken: async id => (await exists(`${LIVE.owners}/${id}`)) || (await exists(`${PROFILE_PROPOSAL_LIVE}/cards/${id}`)) || isProfile(id),
-    searchUpdates: async (records, cardId) => {
-      const updates = {};
-      for (const record of records) {
-        const route = buildSearchIdEntryPath(record.valueKey, record.field);
-        const current = await deps.read(route);
-        if (!readSearchIdEntryIds(current).includes(cardId)) updates[route] = appendSearchIdEntryId(current, cardId);
-      }
-      return updates;
-    },
   };
 };
 
-const planDraft = async (deps, view, { author, cardId, record, history, now }) => {
+const planDraft = async (deps, view, { author, cardId, record, history, now, contested }) => {
   const proposal = readLegacyCreateProposal(record, { creatorUid: author, cardId });
   if (!proposal || !['pendingReview', 'private'].includes(record.status) || record.deleting || record.publicationAttemptId) return 'unclear';
   if (await view.exists(`${LIVE.create}/${author}/${cardId}`)) return 'alreadyThere';
+  if (contested) return 'contested';
   if (await view.isTaken(cardId)) return 'taken';
   if (!(await deps.userExists(author))) return 'noAuthor';
 
@@ -109,8 +102,8 @@ const planDraft = async (deps, view, { author, cardId, record, history, now }) =
       [`${PROFILE_PROPOSAL_LIVE}/cards/${cardId}`]: buildProfileDraftCard(cardId, head),
       ...Object.fromEntries(identityKeys.map(key => [`${LIVE.identityClaims}/${key}`, cardId])),
       ...historyUpdates(history, 'create', cardId),
-      ...(await view.searchUpdates(indexRecords(pairs), cardId)),
     },
+    search: indexRecords(pairs),
   };
 };
 
@@ -128,14 +121,14 @@ const planOverlay = async (deps, view, { author, cardId, record, history, now })
       [`${LIVE.byEditor}/${author}/${cardId}`]: stamp,
       [`${LIVE.contributors}/${cardId}/${author}`]: stamp,
       ...historyUpdates(history, 'update', cardId, entry => entry.editorUserId === author),
-      // Значення «лише для адмінів» у спільний пошук не потрапляють.
-      ...(record.adminOnly !== true && await view.searchUpdates(indexRecords(overlayPairs(record.fields)), cardId)),
     },
+    // Значення «лише для адмінів» у спільний пошук не потрапляють.
+    search: record.adminOnly === true ? [] : indexRecords(overlayPairs(record.fields)),
   };
 };
 
 /**
- * @param {{ read: Function, update: Function, userExists: Function }} deps
+ * @param {{ read: Function, update: Function, transaction: Function, userExists: Function }} deps
  * @param {{ copy: object, now: number, write?: boolean }} options `copy` — старі вузли (`multiData` без префікса)
  */
 const restoreLegacyProposals = async (deps, { copy, now, write = false }) => {
@@ -151,6 +144,13 @@ const restoreLegacyProposals = async (deps, { copy, now, write = false }) => {
     author, cardId, record, now, history: copy[leaf(OLD.updateHistory)]?.[cardId], source: `${OLD.update}/${cardId}/${author}`,
   })));
 
+  // Дві чернетки під одним номером або інший автор у покажчику: чия вона,
+  // вирішує людина, а не порядок обходу.
+  drafts.forEach(item => {
+    const owner = copy[leaf(OLD.owners)]?.[item.cardId];
+    item.contested = (owner != null && owner !== item.author) || drafts.some(other => other !== item && other.cardId === item.cardId);
+  });
+
   const report = {};
   for (const [kind, items, plan] of [['Чернетки', drafts, planDraft], ['Доповнення', overlays, planOverlay]]) {
     const counts = { total: items.length, ready: 0, moved: 0 };
@@ -165,6 +165,11 @@ const restoreLegacyProposals = async (deps, { copy, now, write = false }) => {
           if (!same(source, item.record) || target != null) {
             counts.changed = (counts.changed || 0) + 1;
           } else {
+            // Індекс — транзакціями: той самий ключ паралельно пише застосунок.
+            // І до пропозиції: після збою повтор допише решту.
+            for (const { valueKey, field } of outcome.search) {
+              await deps.transaction(buildSearchIdEntryPath(valueKey, field), current => appendSearchIdEntryId(current, item.cardId));
+            }
             // Позначка в старому записі лягає тим самим записом: без неї повторний
             // запуск повернув би в чергу те, що вже розглянули чи видалили.
             await deps.update({ ...outcome.updates, [`${item.source}/restoredAt`]: item.now });
@@ -186,6 +191,7 @@ const LABELS = {
   restored: 'перенесено раніше',
   alreadyThere: 'уже є в новому сховищі',
   taken: 'під цим номером уже є анкета або чернетка',
+  contested: 'кілька авторів на одну картку: звірити вручну',
   duplicate: 'контакт уже має інша анкета: звірити вручну',
   noAuthor: 'автор більше не має акаунта',
   noCard: 'картки більше немає',
@@ -206,6 +212,7 @@ const connect = () => {
   return {
     read: async route => (await database.ref(route).get()).val(),
     update: updates => database.ref().update(updates),
+    transaction: (route, change) => database.ref(route).transaction(change),
     userExists: uid => auth.getUser(uid).then(() => true, error => {
       if (error?.code === 'auth/user-not-found') return false;
       throw error;
