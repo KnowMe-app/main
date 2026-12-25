@@ -45,17 +45,23 @@ const readCreateRefs = async () => {
   const lists = await Promise.all(creators.map(async createdBy => (
     (await listNodeKeys(`${profileProposalPaths.create}/${createdBy}`)).map(cardId => ({ cardId, createdBy }))
   )));
-  // Час правки чернетки — у її публічній картці. Немає картки — ставимо
-  // догори: запис прочитається першим, і картка йому допишеться.
-  return Promise.all(lists.flat().map(async ({ cardId, createdBy }) => {
-    const updatedAt = usesUnifiedProposalStorage
+  const refs = await Promise.all(lists.flat().map(async ({ cardId, createdBy }) => {
+    const item = { key: refKey('create', cardId, createdBy), operation: 'create', cardId, createdBy };
+    // Час правки чернетки — у її публічній картці.
+    const cardUpdatedAt = usesUnifiedProposalStorage
       ? await readValue(`${getProfileDraftCardPath(cardId)}/updatedAt`).catch(() => null)
       : null;
-    return {
-      key: refKey('create', cardId, createdBy), operation: 'create', cardId, createdBy,
-      updatedAt: Number(updatedAt) || Infinity, withoutCard: usesUnifiedProposalStorage && !updatedAt,
-    };
+    if (cardUpdatedAt) return { ...item, updatedAt: Number(cardUpdatedAt) };
+    // Без картки лишаються прийняті чернетки (їхній запис — архів, у черзі йому
+    // не місце), заведені до появи карток і старе сховище: питаємо сам запис.
+    const recordPath = `${profileProposalPaths.create}/${createdBy}/${cardId}`;
+    const [status, updatedAt] = await Promise.all([
+      readValue(`${recordPath}/status`), readValue(`${recordPath}/updatedAt`),
+    ]);
+    if (status === 'accepted') return null;
+    return { ...item, updatedAt: Number(updatedAt) || 0, withoutCard: usesUnifiedProposalStorage };
   }));
+  return refs.filter(Boolean);
 };
 
 // Час доповнень знає перелік карток кожного дописувача (`byEditor`). Корінь

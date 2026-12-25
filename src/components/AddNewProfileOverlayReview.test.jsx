@@ -95,8 +95,12 @@ describe('ProposalReviewQueue', () => {
     });
     get.mockImplementation(async path => {
       const isAdminTargets = path === `${profileProposalPaths.byEditor}/${ADMIN_UID}`;
+      const [field, cardId] = String(path).split('/').reverse();
+      const draft = String(path).startsWith(`${profileProposalPaths.create}/`)
+        && drafts.find(item => item.reservedCardId === cardId);
       const value = isAdminTargets
-        ? Object.fromEntries(overlays.map(entry => [entry.cardUserId, entry.updatedAt])) : null;
+        ? Object.fromEntries(overlays.map(entry => [entry.cardUserId, entry.updatedAt]))
+        : (draft && draft[field]) || null;
       return { exists: () => value !== null, val: () => value };
     });
     readPendingOverlayCard.mockImplementation(async id => overlays.find(entry => entry.cardUserId === id) || null);
@@ -215,6 +219,20 @@ describe('ProposalReviewQueue', () => {
     expect(readIds()).toEqual(['C00', 'C10']);
     expect(listNodeKeys).not.toHaveBeenCalled();
     expect(screen.getAllByRole('article')).toHaveLength(10);
+  });
+
+  it('orders drafts by their own edit time and never reads published ones', async () => {
+    setOverlays(manyCards(12));
+    setDrafts([
+      { ...CREATE, id: 'old', reservedCardId: 'OLD', updatedAt: 1 },
+      { ...CREATE, id: 'new', reservedCardId: 'NEW', updatedAt: 5000 },
+      { ...CREATE, id: 'published', reservedCardId: 'PUBLISHED', status: 'accepted', updatedAt: 9000 },
+    ]);
+    render(<ProposalReviewQueue onOpenCard={jest.fn()} onOpenDraft={jest.fn()} />);
+    await screen.findAllByRole('article');
+    expect(getDraft.mock.calls.map(([locator]) => locator.cardId)).toEqual(['NEW']);
+    expect(readIds()).toHaveLength(9);
+    expect(screen.getByText('14')).toBeInTheDocument();
   });
 
   it('puts a contribution by an unlisted editor first instead of losing it at the end', async () => {
