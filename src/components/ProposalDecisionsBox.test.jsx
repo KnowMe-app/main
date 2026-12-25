@@ -14,7 +14,7 @@ const base = { actorUid: '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2', editorUserId: 'author',
 
 beforeEach(() => {
   jest.clearAllMocks();
-  fetchMatchingCardsByIds.mockResolvedValue({ cards: { author: { name: 'Олена', surnameShort: 'К.' } } });
+  fetchMatchingCardsByIds.mockResolvedValue({ cards: { author: { name: 'Олена', surname: 'К.' } } });
 });
 
 it('показує дію, поле, правку адміна, замінене значення й автора', async () => {

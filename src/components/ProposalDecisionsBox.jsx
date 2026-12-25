@@ -18,7 +18,7 @@ const ACTIONS = {
 const EMPTY = { cardId: '', entries: [], names: {}, error: '' };
 const fields = new Map(pickerFields.map(field => [field.name, field]));
 
-const describeAuthor = card => [card?.name, card?.surnameShort]
+const describeAuthor = card => [card?.name, card?.surname]
   .map(value => String((Array.isArray(value) ? value[value.length - 1] : value) ?? '').trim())
   .filter(Boolean)
   .join(' ');
