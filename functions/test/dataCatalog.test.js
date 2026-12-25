@@ -102,6 +102,10 @@ const OWN_VALUES = {
   },
   [`${UNIFIED_PROFILE_PROPOSAL_PATHS.create}/{accountId}/{cardId}`]: { [`${UNIFIED_PROFILE_PROPOSAL_PATHS.create}/${UID}/${DRAFT}`]: draftHead },
   [`${UNIFIED_PROFILE_PROPOSAL_PATHS.identityClaims}/{claimKey}`]: { [`${UNIFIED_PROFILE_PROPOSAL_PATHS.identityClaims}/own`]: DRAFT },
+  [`${PROFILE_PROPOSAL_LIVE}/decisions/{cardId}`]: {
+    [`${PROFILE_PROPOSAL_LIVE}/decisions/${DRAFT}/e`]: { editorUserId: OTHER },
+    [`${PROFILE_PROPOSAL_LIVE}/decisions/${CARD}/own`]: { editorUserId: UID },
+  },
   [`${UNIFIED_PROFILE_PROPOSAL_PATHS.owners}/{cardId}`]: { [`${UNIFIED_PROFILE_PROPOSAL_PATHS.owners}/${DRAFT}`]: UID },
   [`${UNIFIED_PROFILE_PROPOSAL_PATHS.createHistory}/{cardId}/{eventId}`]: {
     [`${UNIFIED_PROFILE_PROPOSAL_PATHS.createHistory}/${DRAFT}/e`]: { actorUid: OTHER },

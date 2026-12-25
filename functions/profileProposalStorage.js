@@ -5,6 +5,8 @@ const PROFILE_PROPOSAL_ARCHIVE = 'multiData/profileProposals';
 const PROFILE_PROPOSAL_LIVE = `${PROFILE_PROPOSAL_ARCHIVE}/live`;
 // Той самий шлях, що `PROFILE_DRAFT_CARDS_ROOT` у `src/utils/profileDraftCard.js`.
 const PROFILE_DRAFT_CARDS = `${PROFILE_PROPOSAL_LIVE}/cards`;
+// Те саме, що `PROPOSAL_DECISIONS_ROOT` у `src/utils/proposalDecisions.js`.
+const PROFILE_PROPOSAL_DECISIONS = `${PROFILE_PROPOSAL_LIVE}/decisions`;
 
 const LEGACY_PROFILE_PROPOSAL_PATHS = Object.freeze({
   create: 'multiData/profileMutations',
@@ -67,6 +69,7 @@ module.exports = {
   PROFILE_PROPOSAL_ARCHIVE,
   PROFILE_PROPOSAL_LIVE,
   PROFILE_DRAFT_CARDS,
+  PROFILE_PROPOSAL_DECISIONS,
   LEGACY_PROFILE_PROPOSAL_PATHS,
   UNIFIED_PROFILE_PROPOSAL_PATHS,
   claimProposalCleanup,

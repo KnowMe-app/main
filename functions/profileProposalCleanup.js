@@ -2,6 +2,7 @@
 
 const {
   PROFILE_DRAFT_CARDS,
+  PROFILE_PROPOSAL_DECISIONS,
   PROFILE_PROPOSAL_ARCHIVE,
   LEGACY_PROFILE_PROPOSAL_PATHS: legacy,
   UNIFIED_PROFILE_PROPOSAL_PATHS: unified,
@@ -103,6 +104,7 @@ const buildLiveProposalCleanup = (live, uid, cardIds) => ({
   ...buildRelatedCardUpdates(live?.heads?.update, unified.update, cardIds, editor => editor === uid),
   ...buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, cardIds),
   ...buildHistoryUpdates(live?.history?.update, unified.updateHistory, uid, cardIds),
+  ...buildHistoryUpdates(live?.decisions, PROFILE_PROPOSAL_DECISIONS, uid, cardIds),
   ...buildRelationshipUpdates({ ...live, byEditor: live?.targetsByEditor }, unified, uid, cardIds),
 });
 

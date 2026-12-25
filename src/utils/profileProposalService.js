@@ -116,7 +116,7 @@ const samePayload = (a, b, normalizeData = value => value) => (
  * Поки чинні старі UI-писачі, їхні правила й історія лишаються чинними.
  * Авторизацію читання точкових записів забезпечує сховище.
  */
-export const createProfileProposalService = ({ handlers, getActorUid, now = Date.now }) => {
+export const createProfileProposalService = ({ handlers, getActorUid, recordDecision, now = Date.now }) => {
   const requireActor = () => {
     const uid = getActorUid();
     if (!isKey(uid)) throw new ProfileProposalError('AUTH_REQUIRED');
@@ -230,12 +230,19 @@ export const createProfileProposalService = ({ handlers, getActorUid, now = Date
         createdBy: decision.creatorUid ?? decision.editorUserId,
       });
       const handler = handlers[operation];
-      return handler.review(decision, {
+      const result = await handler.review(decision, {
         locator,
         actorUid,
         read: () => read(locator, actorUid),
         compareExpected,
       });
+      // Не чекаємо: журнал не затримує й не зриває вже виконаного рішення.
+      recordDecision?.({
+        operation, action, cardId: locator.cardId, editorUserId: locator.createdBy, actorUid, at: now(),
+        fieldName: decision.fieldName, value: decision.value,
+        acceptedValue: decision.acceptedValue, replacement: decision.replacement,
+      });
+      return result;
     }),
 
     buildDraftPreview: buildProposalPreview,

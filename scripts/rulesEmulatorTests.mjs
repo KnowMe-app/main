@@ -3430,6 +3430,31 @@ await it('у новому сховищі лише повний адмін зав
   await assertFails(update(ref(admin), publication));
 });
 
+await it('журнал рішень: додає й стирає повний адмін, читає ще інспектор, решті закрито', async () => {
+  const root = `multiData/profileProposals/live/decisions/${CARD}`;
+  const decision = { cardId: CARD, operation: 'create', action: 'publish', editorUserId: ORDINARY_VIEWER, actorUid: SUPERADMIN, at: Date.now() };
+  const review = { ...decision, operation: 'update', action: 'reject', fieldName: 'city', value: 'Київ' };
+  const admin = db(SUPERADMIN);
+  await assertSucceeds(set(ref(admin, `${root}/a`), decision));
+  await assertSucceeds(set(ref(admin, `${root}/b`), review));
+  // Запис незмінний, поодинці не стирається, чуже імʼя в ньому неможливе.
+  await assertFails(set(ref(admin, `${root}/a/action`), 'return'));
+  await assertFails(remove(ref(admin, `${root}/a`)));
+  await assertFails(set(ref(admin, `${root}/c`), { ...decision, actorUid: ORDINARY_VIEWER }));
+  await assertFails(set(ref(admin, `${root}/c`), { ...decision, action: 'accept' }));
+  await assertFails(set(ref(admin, `${root}/c`), { ...review, fieldName: null }));
+  await assertFails(set(ref(admin, `${root}/c`), { ...review, extra: 'x' }));
+  await assertFails(set(ref(admin, `${root}/c`), { ...review, value: 'x'.repeat(2001) }));
+  for (const [uid, reads] of [[SUPERADMIN, true], [proposalInspector, true], [ORDINARY_VIEWER, false], [CARD, false]]) {
+    await (reads ? assertSucceeds : assertFails)(get(ref(db(uid), root)));
+  }
+  for (const uid of [proposalInspector, ORDINARY_VIEWER]) {
+    await assertFails(set(ref(db(uid), `${root}/d`), { ...decision, actorUid: uid }));
+    await assertFails(remove(ref(db(uid), root)));
+  }
+  await assertSucceeds(remove(ref(admin, root)));
+});
+
 await testEnv.cleanup();
 
 console.log(results.join('\n'));
