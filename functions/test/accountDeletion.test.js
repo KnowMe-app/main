@@ -659,7 +659,8 @@ test('чернетка, перенесена злиттям, видаляєть�
     [legacyProposals.create]: { second: { [DRAFT]: record('second') } },
     [`${legacyProposals.create}/second/${DRAFT}`]: record('second'),
     [legacyProposals.owners]: { [DRAFT]: 'second' },
-    [PROFILE_PROPOSAL_ARCHIVE]: { live: { heads: { create: { [UID]: { [DRAFT]: record(UID) } } }, owners: { [DRAFT]: UID } } },
+    [PROFILE_PROPOSAL_ARCHIVE]: { live: { heads: { create: { [UID]: { [DRAFT]: record(UID) } } }, owners: { [DRAFT]: UID },
+      history: { create: { [DRAFT]: { e: { editorUserId: 'second' } } } }, decisions: { [DRAFT]: { e: { editorUserId: 'second' } } } } },
   };
   const { deps, updates } = fakeDeps(data, { getAuthUser: async () => { throw notFound(); } });
   const result = await purgeAccountData(deps, UID);
@@ -669,4 +670,8 @@ test('чернетка, перенесена злиттям, видаляєть�
   assert.equal(merged[`${legacyProposals.create}/second/${DRAFT}`], null);
   assert.equal(merged['accountAliases/second'], null);
   assert.ok(!('accountAliases/unrelated' in merged));
+  // RTDB відхиляє запис, де поруч стоять шлях і його нащадок.
+  updates.forEach(patch => Object.keys(patch).forEach(path => (
+    assert.ok(!Object.keys(patch).some(other => other.startsWith(`${path}/`)), path)
+  )));
 });

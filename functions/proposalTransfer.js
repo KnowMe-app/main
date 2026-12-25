@@ -79,11 +79,12 @@ const transferProposals = async (deps, { from, to, now }) => {
   const outcome = { moved: 0, skipped: 0 };
   if (proposalWriter(await deps.read(PROFILE_PROPOSAL_CONTROL)) !== 'unified') return outcome;
 
-  const move = async (sourcePath, record, build) => {
+  const move = async (sourcePath, targetPath, record, build) => {
     const updates = await build();
-    // RTDB не має умовного запису на кілька шляхів, тож звіряємо джерело
-    // безпосередньо перед ним.
-    if (!updates || !same(await deps.read(sourcePath), record)) {
+    // RTDB не має умовного запису на кілька шляхів, тож джерело й
+    // порожнє місце призначення звіряємо безпосередньо перед ним.
+    const [source, target] = updates ? await Promise.all([deps.read(sourcePath), deps.read(targetPath)]) : [];
+    if (!updates || !same(source, record) || target != null) {
       outcome.skipped += 1;
       return;
     }
@@ -96,7 +97,7 @@ const transferProposals = async (deps, { from, to, now }) => {
     // Опублікована чернетка — уже анкета, черги в неї немає.
     if (record?.status === 'accepted') continue;
     // eslint-disable-next-line no-await-in-loop
-    await move(`${PATHS.create}/${from}/${cardId}`, record, async () => {
+    await move(`${PATHS.create}/${from}/${cardId}`, `${PATHS.create}/${to}/${cardId}`, record, async () => {
       const [target, owner, card, history] = await Promise.all([
         deps.read(`${PATHS.create}/${to}/${cardId}`),
         deps.read(`${PATHS.owners}/${cardId}`),
@@ -109,7 +110,7 @@ const transferProposals = async (deps, { from, to, now }) => {
   for (const [cardId, editors] of entries(overlays)) {
     if (editors?.[from] == null) continue;
     // eslint-disable-next-line no-await-in-loop
-    await move(`${PATHS.update}/${cardId}/${from}`, editors[from], async () => buildUpdateMove({
+    await move(`${PATHS.update}/${cardId}/${from}`, `${PATHS.update}/${cardId}/${to}`, editors[from], async () => buildUpdateMove({
       cardId, record: editors[from], target: editors[to], from, to, now,
       history: await deps.read(`${PATHS.updateHistory}/${cardId}`),
     }));

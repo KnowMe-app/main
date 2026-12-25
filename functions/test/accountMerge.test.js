@@ -314,3 +314,14 @@ test('видалений головний не отримує пропозиці
   assert.equal(root.accountAliases[PRIMARY], undefined);
   assert.equal(root.accountAliases[SECONDARY].primary, PRIMARY);
 });
+
+test('доповнення, яке головний зберіг під час перенесення, не затирається', async () => {
+  const { root, deps } = createDb(withProposals({ heads: { update: { card1: { [SECONDARY]: { fields: { city: 1 } } } } } }));
+  const editors = root.multiData.profileProposals.live.heads.update.card1;
+  const read = async key => {
+    if (key.endsWith('history/update/card1')) editors[PRIMARY] = { fields: { city: 2 } };
+    return deps.read(key);
+  };
+  assert.deepEqual((await merge({ ...deps, read })).proposals, { moved: 0, skipped: 1 });
+  assert.deepEqual(editors, { [SECONDARY]: { fields: { city: 1 } }, [PRIMARY]: { fields: { city: 2 } } });
+});

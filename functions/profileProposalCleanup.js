@@ -99,14 +99,16 @@ const buildDraftCardUpdates = (root, cardIds, uid) => Object.fromEntries(
 );
 
 // Злиття акаунтів лишає в журналі розглянутого старий uid тієї самої людини.
-const buildMergedHistoryUpdates = (live, mergedUids) => Object.assign({}, ...mergedUids.flatMap(uid => [
-  buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, new Set()),
-  buildHistoryUpdates(live?.history?.update, unified.updateHistory, uid, new Set()),
-  buildHistoryUpdates(live?.decisions, PROFILE_PROPOSAL_DECISIONS, uid, new Set()),
+// `cardIds` ті самі, що в решти очищення: гілка картки знімається цілком, а
+// RTDB відхиляє запис, де поруч стоять шлях і його нащадок.
+const buildMergedHistoryUpdates = (live, mergedUids, cardIds) => Object.assign({}, ...mergedUids.flatMap(uid => [
+  buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, cardIds),
+  buildHistoryUpdates(live?.history?.update, unified.updateHistory, uid, cardIds),
+  buildHistoryUpdates(live?.decisions, PROFILE_PROPOSAL_DECISIONS, uid, cardIds),
 ]));
 
 const buildLiveProposalCleanup = (live, uid, cardIds, mergedUids = []) => ({
-  ...buildMergedHistoryUpdates(live, mergedUids),
+  ...buildMergedHistoryUpdates(live, mergedUids, cardIds),
   ...buildDraftCardUpdates(live?.cards, cardIds, uid),
   ...buildRelatedAuthorUpdates(live?.heads?.create, unified.create, uid, cardIds),
   ...buildRelatedCardUpdates(live?.heads?.update, unified.update, cardIds, editor => editor === uid),
