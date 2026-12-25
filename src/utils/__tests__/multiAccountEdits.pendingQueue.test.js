@@ -1,7 +1,7 @@
 // Черга доповнень, з якої адмін починає перегляд: `listPendingOverlayCards`.
 //
 // Оберненого індексу «картка → є шар» немає, тож перелік береться з кореня
-// `multiData/edits` одним читанням. Перевіряється рівно те, що коштувало б
+// `multiData/profileProposals/live/heads/update` одним читанням. Перевіряється рівно те, що коштувало б
 // розбору на живій базі: читається корінь, а не вузол картки; картка без
 // жодного змістовного поля в черзі не зʼявляється (інакше адмін відкриває
 // порожній рядок і не розуміє, що з ним робити); і найсвіжіше стоїть зверху.
@@ -52,7 +52,7 @@ describe('listPendingOverlayCards', () => {
     const queue = await listPendingOverlayCards();
 
     expect(get).toHaveBeenCalledTimes(1);
-    expect(ref.mock.calls[0][1]).toBe('multiData/edits');
+    expect(ref.mock.calls[0][1]).toBe('multiData/profileProposals/live/heads/update');
     expect(queue).toHaveLength(1);
     expect(queue[0].cardUserId).toBe('CARD1');
     expect(queue[0].editorIds.sort()).toEqual(['editorA', 'editorB']);

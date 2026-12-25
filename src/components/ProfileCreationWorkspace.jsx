@@ -7,7 +7,7 @@ import { isRetryableOutboxError } from 'utils/writeOutbox';
 import { restorePublicComment } from 'utils/publicReviewRollback';
 import styled from 'styled-components';
 import { revealCss } from '../styles/revealAnimation';
-import { FiChevronDown, FiClock, FiFolder, FiPlus, FiSave, FiUsers, FiX } from 'react-icons/fi';
+import { FiChevronDown, FiClock, FiFolder, FiPlus, FiSave, FiX } from 'react-icons/fi';
 import { FaHeart, FaRegHeart, FaSearch, FaTimes, FaUndoAlt } from 'react-icons/fa';
 
 import {
@@ -36,7 +36,6 @@ import { resolveMyProfileFieldText, resolveMyProfileSectionTitle } from '../util
 import SearchBar, { detectSearchParams } from './SearchBar';
 import { getCurrentValue, hasCurrentValue } from './getCurrentValue';
 import { hasFilledProfileDraftData } from '../utils/profileDraftContent';
-import { usesUnifiedProposalStorage } from '../utils/profileProposalStoragePaths';
 import { CONTACT_FIELDS, isHiddenTelegramValue } from './contactMethods';
 import { listProfileRoles } from '../utils/matchingPeerVisibility';
 import { fieldAcceptsMultipleValues } from 'utils/profileFieldRows';
@@ -94,7 +93,6 @@ import {
   loadOwnProfileMutations,
   loadProfileMutationHistory,
   purgeProfileMutationHistoryValue,
-  loadSharedProfileMutations,
   reserveProfileCardId,
 } from 'utils/profileMutations';
 import { Pagination } from './Pagination';
@@ -957,7 +955,6 @@ export const ProfileCreationWorkspace = () => {
   // адміна й пошук по чернетках беруть `mutations` (неприйняті), а список
   // «Створені мною» — саме це.
   const [ownCreatedCards, setOwnCreatedCards] = useState([]);
-  const [sharedMutations, setSharedMutations] = useState([]);
   const [reviewPage, setReviewPage] = useState(1);
   const [reviewList, setReviewList] = useState({ status: 'loading', drafts: [], count: 0, totalPages: 1 });
   const [reviewRevision, setReviewRevision] = useState(0);
@@ -1036,7 +1033,6 @@ export const ProfileCreationWorkspace = () => {
     if (resolvedAccess.isAdmin) {
       // Черга адміна читається посторінково (`loadReviewPage`), і лише коли її видно.
       setOwnCreatedCards([]);
-      setSharedMutations([]);
       return;
     }
 
@@ -1045,19 +1041,6 @@ export const ProfileCreationWorkspace = () => {
     const items = sortByRecency(await loadOwnProfileMutations(userId, { includeAccepted: true }));
     setOwnCreatedCards(items);
     setMutations(items.filter(item => item.status !== 'accepted'));
-
-    // Drafts of other users are a widened read that the backend rules still
-    // have to allow; until they do, a denial must leave the user's own
-    // workspace fully usable instead of blanking the page.
-    try {
-      // Перелік чужих чернеток читають лише службові ролі. Звичайний читач
-      // знаходить чужу чернетку пошуком і відкриває її картку точково, тож
-      // запит, що щоразу закінчувався відмовою, тут не потрібен.
-      setSharedMutations(usesUnifiedProposalStorage ? [] : sortByRecency(await loadSharedProfileMutations(userId)));
-    } catch (error) {
-      console.warn('[ProfileCreationWorkspace] shared drafts unavailable', error);
-      setSharedMutations([]);
-    }
   }, []);
 
   // Поки відкрита форма, списку не видно — і читати його нема для кого: лінк
@@ -1312,7 +1295,7 @@ export const ProfileCreationWorkspace = () => {
   useEffect(() => {
     const requestedCardId = requestedDraftId;
     if (!requestedCardId || !uid || activeMutation?.cardId === requestedCardId) return undefined;
-    const mutation = [...mutations, ...sharedMutations].find(item => item.cardId === requestedCardId);
+    const mutation = mutations.find(item => item.cardId === requestedCardId);
     if (mutation) {
       openMutation(mutation);
       return undefined;
@@ -1336,7 +1319,7 @@ export const ProfileCreationWorkspace = () => {
       console.warn('[ProfileCreationWorkspace] draft link unavailable', error);
     });
     return () => { active = false; };
-  }, [activeMutation?.cardId, mutations, sharedMutations, requestedDraftId, openMutation, uid]);
+  }, [activeMutation?.cardId, mutations, requestedDraftId, openMutation, uid]);
 
   const startNew = (queryText, { allowContactPrefill = true } = {}) => {
     const cardId = reserveProfileCardId();
@@ -1406,14 +1389,6 @@ export const ProfileCreationWorkspace = () => {
       .filter(mutation => hasFilledProfileDraftData(mutation.data)) : []
   ), [mutations, search, searchExecuted]);
 
-  // The same contact can already sit in a draft somebody else started. That
-  // draft is editable by this user too, so offer it instead of letting them
-  // create a second card for the same person.
-  const matchingSharedDrafts = useMemo(() => (
-    searchExecuted ? findMatchingProfileMutations(sharedMutations, detectSearchParams(search))
-      .filter(mutation => hasFilledProfileDraftData(mutation.data)) : []
-  ), [search, searchExecuted, sharedMutations]);
-
   // Памʼятки читача до карток списку: картка чернетки показує записане про
   // людину так само, як рядок стрічки, — доріжкою під карткою. Один запит на
   // список (`fetchUserComments` бере піддерево власника, коли карток багато),
@@ -1426,8 +1401,8 @@ export const ProfileCreationWorkspace = () => {
     mutation.status === 'accepted' || hasFilledProfileDraftData(mutation.data)
   )), [ownCreatedCards]);
   const draftListIds = useMemo(() => [...new Set([
-    ...visibleOwnCards, ...matchingOwnDrafts, ...matchingSharedDrafts,
-  ].map(mutation => mutation?.cardId).filter(Boolean))].sort().join(','), [matchingOwnDrafts, matchingSharedDrafts, visibleOwnCards]);
+    ...visibleOwnCards, ...matchingOwnDrafts,
+  ].map(mutation => mutation?.cardId).filter(Boolean))].sort().join(','), [matchingOwnDrafts, visibleOwnCards]);
   useEffect(() => {
     if (!uid || !draftListIds || draft) return undefined;
     let active = true;
@@ -1446,8 +1421,7 @@ export const ProfileCreationWorkspace = () => {
   // залежить не право створити нову, а підпис кнопки й те, чи підставляти в
   // нову картку набраний контакт (він може бути вже зайнятий знайденою).
   const hasExistingMatches = searchResults.length > 0
-    || matchingOwnDrafts.length > 0
-    || matchingSharedDrafts.length > 0;
+    || matchingOwnDrafts.length > 0;
 
   /**
    * Перший рядок видачі — заготовка нової картки, рівно як у стрічці.
@@ -2765,13 +2739,6 @@ export const ProfileCreationWorkspace = () => {
             privateNote={draftListNotes[mutation.cardId]}
             onOpen={() => openMutation(mutation)}
           />)}
-          {matchingSharedDrafts.map(mutation => <DraftListCard
-            key={mutation.cardId}
-            mutation={mutation}
-            fallbackName={uiText('Спільна чернетка', language)}
-            privateNote={draftListNotes[mutation.cardId]}
-            onOpen={() => openMutation(mutation)}
-          />)}
           {!searchLoading && !searchFailed && !hasExistingMatches && searchNotFound
             && <Meta>{uiText('Такої анкети ще немає — заведіть її першим рядком.', language)}</Meta>}
         </ResultsSection> : <>
@@ -2833,22 +2800,6 @@ export const ProfileCreationWorkspace = () => {
             reviewHeaderRef.current?.scrollIntoView?.({ block: 'start' });
           }}
         />
-        {sharedMutations.length > 0 && <>
-          <SectionHeader>
-            <span>{uiText('Спільні чернетки', language)}</span>
-            <Count aria-label={uiText('{count} спільних чернеток', language, { count: sharedMutations.length })}>{sharedMutations.length}</Count>
-          </SectionHeader>
-          {sharedMutations.map(mutation => <ProfileCard key={mutation.cardId}>
-            <div>
-              <Status $variant="overlay">{uiText('Спільна чернетка', language)}</Status>
-              <h2>{[mutation.data?.name, mutation.data?.surname].filter(Boolean).join(' ') || uiText('Новий профіль', language)}</h2>
-              <Meta>
-                {uiText('Оновлено:', language)} {mutation.updatedAt ? formatDateTime(mutation.updatedAt, language) : '—'}
-              </Meta>
-            </div>
-            <Button onClick={() => openMutation(mutation)}><FiUsers aria-hidden="true" /> {uiText('Додати свої правки', language)}</Button>
-          </ProfileCard>)}
-        </>}
       </>}
     </>}
   </Shell></Page>;

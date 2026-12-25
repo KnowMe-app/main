@@ -104,6 +104,6 @@ Run `node --test scripts/qa-context.test.mjs scripts/qa-usage.test.mjs scripts/q
 Observed waste, no measured totals:
 - PR waits were hand-written polling loops each time (~10 variants); one queried a non-existent Codex route and returned an empty result after a 30-minute timeout, costing extra diagnostic calls. Fix: `scripts/pr-wait.sh`.
 - The intake writer (admin SDK + babel bootstrap + proposal service) was rebuilt and debugged in the chat. Fix: `npm run intake:proposals` with a `--dry` run.
-- The dev server was restarted repeatedly without unified storage, breaking QA logins. Fix: `npm run start:unified` started once in the background.
+- The dev server was restarted repeatedly mid-session, breaking QA logins. Fix: `npm start` started once in the background.
 - One long session handled about ten unrelated requests and was compacted; context was re-read afterwards. Start a new session per task group.
 

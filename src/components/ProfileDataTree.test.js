@@ -15,8 +15,8 @@ jest.mock('firebase/database', () => ({
 const DATA = {
   'multiData/stimulationSchedule/admin/AA0001': '1 день — Гонал 150',
   'profileDetails/AA0001': { about: 'текст', nested: { deep: 3 } },
-  'multiData/profileMutationOwners/AA0001': 'author',
-  'multiData/profileMutations/author/AA0001': { data: { name: 'Олена' } },
+  'multiData/profileProposals/live/owners/AA0001': 'author',
+  'multiData/profileProposals/live/heads/create/author/AA0001': { data: { name: 'Олена' } },
 };
 
 const snapshotOf = value => ({ exists: () => value !== undefined, val: () => value });
@@ -45,8 +45,8 @@ it('читає лише після розгортання і показує гр
 
 it('дочитує запис чернетки за автором з profileMutationOwners', async () => {
   await openTree();
-  expect(await screen.findByText('multiData/profileMutations/author/AA0001')).toBeTruthy();
-  expect(get).toHaveBeenCalledWith('multiData/profileMutations/author/AA0001');
+  expect(await screen.findByText('multiData/profileProposals/live/heads/create/author/AA0001')).toBeTruthy();
+  expect(get).toHaveBeenCalledWith('multiData/profileProposals/live/heads/create/author/AA0001');
 });
 
 it('пише відредагований скаляр за його шляхом', async () => {

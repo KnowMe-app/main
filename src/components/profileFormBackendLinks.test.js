@@ -108,15 +108,15 @@ describe('посилання в консоль Firebase', () => {
  * чернетці. Для чернетки кожен блок анкети веде в її запис.
  */
 describe('посилання блоків чернетки', () => {
-  const draftSegments = ['multiData', 'profileMutations', 'author-1', 'draft-1', 'data'];
+  const draftSegments = ['multiData', 'profileProposals', 'live', 'heads', 'create', 'author-1', 'draft-1', 'data'];
 
   it('веде контакти й решту анкети в дані чернетки, а не у вузли', () => {
     [PROFILE_FORM_BLOCK_IDS.profileContacts, PROFILE_FORM_BLOCK_IDS.matchingCards, PROFILE_FORM_BLOCK_IDS.profileDetails]
       .forEach(blockId => {
         const header = buildProfileFormBlockHeader(blockId, { profileId: 'draft-1', draftSegments });
-        expect(header.path).toBe('multiData/profileMutations/author-1/draft-1/data');
+        expect(header.path).toBe('multiData/profileProposals/live/heads/create/author-1/draft-1/data');
         expect(header.title).toBe('Чернетка');
-        expect(header.href).toContain('~2FprofileMutations~2Fauthor-1~2Fdraft-1~2Fdata');
+        expect(header.href).toContain('~2FprofileProposals~2Flive~2Fheads~2Fcreate~2Fauthor-1~2Fdraft-1~2Fdata');
         expect(header.href).not.toContain('profileContacts');
       });
   });

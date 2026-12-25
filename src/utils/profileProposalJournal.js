@@ -1,6 +1,6 @@
 import { push, ref, update } from 'firebase/database';
 
-import { profileProposalPaths, usesUnifiedProposalStorage } from './profileProposalStoragePaths';
+import { profileProposalPaths } from './profileProposalStoragePaths';
 
 export const appendProfileProposalJournal = async (database, operation, cardId, entries) => {
   const root = operation === 'create' ? profileProposalPaths.createHistory : profileProposalPaths.updateHistory;
@@ -8,8 +8,7 @@ export const appendProfileProposalJournal = async (database, operation, cardId, 
   const changes = Object.fromEntries(entries.flatMap(entry => {
     const key = push(journal).key;
     if (!key) return [];
-    const event = usesUnifiedProposalStorage ? { ...entry, operation, cardId } : entry;
-    return [[key, event]];
+    return [[key, { ...entry, operation, cardId }]];
   }));
   if (Object.keys(changes).length) await update(journal, changes);
 };

@@ -46,7 +46,7 @@ const pendingMutation = {
 describe('acceptCreateProfileMutation', () => {
   let transactionMutation;
   let canonicalNodes;
-  const mutationPath = 'multiData/profileMutations/author-1/card-1';
+  const mutationPath = 'multiData/profileProposals/live/heads/create/author-1/card-1';
   const projectionPath = 'matchingCards/card-1';
   const approve = (overrides = {}) => acceptCreateProfileMutation({
     cardId: pendingMutation.cardId,
@@ -128,7 +128,7 @@ describe('acceptCreateProfileMutation', () => {
 
     expect(update).not.toHaveBeenCalled();
     const mutationResults = runTransaction.mock.results
-      .filter((result, index) => runTransaction.mock.calls[index][0].path.startsWith('multiData/profileMutations'));
+      .filter((result, index) => runTransaction.mock.calls[index][0].path.startsWith('multiData/profileProposals/live/heads/create'));
     expect(mutationResults).toHaveLength(1);
   });
 
@@ -164,7 +164,7 @@ describe('acceptCreateProfileMutation', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it('розкладає картку по вузлах, чистить історію ревізій і проганяє індекси', async () => {
+  it('розкладає картку по вузлах, зберігає історію ревізій і проганяє індекси', async () => {
     const finalData = { userId: 'card-1', name: 'Anna', surname: 'Kovalenko', phone: '+380671112233' };
     const profile = await acceptCreateProfileMutation({
       cardId: 'card-1',
@@ -193,13 +193,15 @@ describe('acceptCreateProfileMutation', () => {
     expect(publication).not.toHaveProperty('users/card-1');
     expect(publication).not.toHaveProperty('matchingCards/card-1/name');
     expect(Object.keys(publication).some(path => path.includes('createdProfileCardIds'))).toBe(false);
-    expect(publication).not.toHaveProperty('multiData/profileMutationHistory/card-1');
-    expect(publication['multiData/profileMutations/author-1/card-1'].status).toBe('accepted');
-    expect(Object.keys(publication).some(path => path.startsWith('multiData/edits/'))).toBe(false);
-    expect(Object.keys(publication).some(path => path.startsWith('multiData/editsHistory/'))).toBe(false);
-    expect(remove).toHaveBeenCalledWith(expect.objectContaining({
-      path: 'multiData/profileMutationHistory/card-1',
+    expect(publication).not.toHaveProperty('multiData/profileProposals/live/history/create/card-1');
+    expect(publication['multiData/profileProposals/live/heads/create/author-1/card-1'].status).toBe('accepted');
+    expect(Object.keys(publication).some(path => path.startsWith('multiData/profileProposals/live/heads/update/'))).toBe(false);
+    expect(Object.keys(publication).some(path => path.startsWith('multiData/profileProposals/live/history/update/'))).toBe(false);
+    // Журнал лишається, знімається картка чернетки.
+    expect(remove).not.toHaveBeenCalledWith(expect.objectContaining({
+      path: 'multiData/profileProposals/live/history/create/card-1',
     }));
+    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/profileProposals/live/cards/card-1' }));
   });
 
   it('keeps unresolved overlay fields and makes them admin-only after publication', async () => {
@@ -215,8 +217,8 @@ describe('acceptCreateProfileMutation', () => {
     });
 
     const publications = update.mock.calls.map(([, publication]) => publication);
-    expect(publications[1]['multiData/edits/card-1/editor-1/adminOnly']).toBe(true);
-    expect(publications[1]).not.toHaveProperty('multiData/edits/card-1/editor-1/fields');
+    expect(publications[1]['multiData/profileProposals/live/heads/update/card-1/editor-1/adminOnly']).toBe(true);
+    expect(publications[1]).not.toHaveProperty('multiData/profileProposals/live/heads/update/card-1/editor-1/fields');
     const publication = publications[0];
     expect(publication).not.toHaveProperty('matchingCards/card-1/city');
   });
@@ -386,7 +388,7 @@ describe('acceptCreateProfileMutation', () => {
   it('blocks approval when only another draft’s identity claim is present', async () => {
     const phone = '380671112233';
     runTransaction.mockImplementation(async (refObject, updater) => {
-      if (refObject.path !== `multiData/profileIdentityClaims/phone_${phone}`) {
+      if (refObject.path !== `multiData/profileProposals/live/identityClaims/phone_${phone}`) {
         return simulateTransaction(refObject, updater);
       }
       const current = 'other-draft';

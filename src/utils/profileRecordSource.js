@@ -24,8 +24,8 @@ export const PROFILE_DRAFT_SAVED_EVENT = 'knowme:profile-draft-saved';
  *
  *   готова анкета — вузли `matchingCards`, `profileDetails`, `profileContacts`,
  *                   `profileWorkflow`, `profileTechnical` (див. `profileNodeSchema`);
- *   чернетка      — один запис `multiData/profileMutations/{автор}/{картка}`,
- *                   поле `data`, і журнал змін `multiData/profileMutationHistory/{картка}`.
+ *   чернетка      — один запис `multiData/profileProposals/live/heads/create/{автор}/{картка}`,
+ *                   поле `data`, і журнал змін `multiData/profileProposals/live/history/create/{картка}`.
  *
  * Форма адміна (`AddNewProfile`, `EditProfile`, `ProfileForm`) знала лише перше.
  * Чернетку вона отримувала з видачі пошуку чи з кеша карток, а далі

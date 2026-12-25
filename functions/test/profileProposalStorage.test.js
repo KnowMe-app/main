@@ -9,7 +9,6 @@ const vm = require('node:vm');
 const {
   PROFILE_PROPOSAL_CONTROL,
   PROFILE_PROPOSAL_LIVE,
-  LEGACY_PROFILE_PROPOSAL_PATHS,
   UNIFIED_PROFILE_PROPOSAL_PATHS,
   claimProposalCleanup,
   proposalWriter,
@@ -20,12 +19,11 @@ const {
 test('клієнт і Functions використовують однакові адреси активних пропозицій та журналу', () => {
   const source = fs.readFileSync(path.join(__dirname, '../../src/utils/profileProposalStoragePaths.js'), 'utf8');
   const exports = vm.runInNewContext(`${source.replace(/^export /gm, '')}\nJSON.stringify({
-    PROFILE_PROPOSAL_CONTROL, PROFILE_PROPOSAL_LIVE, LEGACY_PROFILE_PROPOSAL_PATHS, UNIFIED_PROFILE_PROPOSAL_PATHS,
-  })`, { process: { env: {} } });
+    PROFILE_PROPOSAL_CONTROL, PROFILE_PROPOSAL_LIVE, UNIFIED_PROFILE_PROPOSAL_PATHS: profileProposalPaths,
+  })`);
   assert.deepEqual(JSON.parse(exports), {
     PROFILE_PROPOSAL_CONTROL,
     PROFILE_PROPOSAL_LIVE,
-    LEGACY_PROFILE_PROPOSAL_PATHS,
     UNIFIED_PROFILE_PROPOSAL_PATHS,
   });
 });
@@ -36,20 +34,17 @@ test('активність надходить тільки від чинного
   const boundary = new Date(1000).toISOString();
   const after = new Date(1001).toISOString();
 
-  assert.equal(shouldRecordProposalWrite(null, 'legacy', before), true);
-  assert.equal(shouldRecordProposalWrite(null, 'unified', after), false);
-  assert.equal(shouldRecordProposalWrite({ activeWriter: 'frozen' }, 'legacy', before), false);
-  assert.equal(shouldRecordProposalWrite({ activeWriter: 'frozen' }, 'unified', after), false);
-  assert.equal(shouldRecordProposalWrite({ activeWriter: 'unknown' }, 'legacy', after), false);
-  assert.equal(shouldRecordProposalWrite(active, 'legacy', after), false);
-  assert.equal(shouldRecordProposalWrite(active, 'unified', before), false);
-  assert.equal(shouldRecordProposalWrite(active, 'unified', boundary), false);
-  assert.equal(shouldRecordProposalWrite(active, 'unified', after), true);
-  assert.equal(shouldRecordProposalWrite({ activeWriter: 'unified' }, 'unified', after), false);
+  assert.equal(shouldRecordProposalWrite(null, after), false);
+  assert.equal(shouldRecordProposalWrite({ activeWriter: 'frozen' }, after), false);
+  assert.equal(shouldRecordProposalWrite({ activeWriter: 'unknown' }, after), false);
+  assert.equal(shouldRecordProposalWrite(active, before), false);
+  assert.equal(shouldRecordProposalWrite(active, boundary), false);
+  assert.equal(shouldRecordProposalWrite(active, after), true);
+  assert.equal(shouldRecordProposalWrite({ activeWriter: 'unified' }, after), false);
 });
 
 test('заморожування не приймає нове очищення, а чинне лишає мітку до завершення', () => {
-  assert.equal(proposalWriter({}), 'legacy');
+  assert.equal(proposalWriter({}), null);
   assert.equal(claimProposalCleanup({ activeWriter: 'frozen' }, 'a', 1000), undefined);
   assert.equal(claimProposalCleanup({ activeWriter: 'unsupported' }, 'a', 1000), undefined);
   const active = { activeWriter: 'unified', activatedAt: 123 };

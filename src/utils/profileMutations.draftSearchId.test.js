@@ -142,7 +142,7 @@ describe('чернетка потрапляє в searchId на збережен�
     });
 
     expect(set).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/profileMutationOwners/card-owned' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/owners/card-owned' }),
       'author-1',
     );
   });
@@ -175,10 +175,10 @@ describe('чернетка потрапляє в searchId на збережен�
 
   it('після коміту не видає збережену ревізію за помилку cleanup', async () => {
     runTransaction.mockImplementation((target, updater) => {
-      if (target.path.startsWith('multiData/profileIdentityClaims/')) {
+      if (target.path.startsWith('multiData/profileProposals/live/identityClaims/')) {
         return Promise.reject(new Error('cleanup unavailable'));
       }
-      const current = target.path.startsWith('multiData/profileMutations/') ? {
+      const current = target.path.startsWith('multiData/profileProposals/live/heads/create/') ? {
         cardId: 'card-committed',
         operation: 'create',
         createdBy: 'author-1',
@@ -205,14 +205,14 @@ describe('чернетка потрапляє в searchId на збережен�
     ['канонічна картка', 'card-canonical', null, true],
     ['жодне джерело', 'card-no-source', null, false],
   ])('звіряє вилучений ключ з джерелами чернетки (%s)', async (_source, cardId, overlays, canonical) => {
-    const draftPath = `multiData/profileMutations/author-1/${cardId}`;
+    const draftPath = `multiData/profileProposals/live/heads/create/author-1/${cardId}`;
     const oldPath = 'searchId/380501112299/phone';
     const stored = {
       [draftPath]: {
         cardId, createdBy: 'author-1', operation: 'create', status: 'pendingReview', revision: 1,
         data: { phone: '380501112299' },
       },
-      [`multiData/edits/${cardId}`]: overlays,
+      [`multiData/profileProposals/live/heads/update/${cardId}`]: overlays,
       [`matchingCards/${cardId}`]: canonical ? { name: 'Canonical' } : null,
       [oldPath]: [cardId, 'another-card'],
     };

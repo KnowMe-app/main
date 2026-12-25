@@ -87,7 +87,7 @@ describe('права, без яких нова анкета не потрапл�
       // «searchId — чернетка індексується своїм автором» в `npm run test:rules`.
       expect(write).toContain("data.isString() && (data.val() == auth.uid || ");
       expect(write).toContain("root.child('profileProposalControl').child('activeWriter')");
-      expect(write).toContain("'profileProposals/live/heads/create' : 'profileMutations'");
+      expect(write).toContain("child('multiData').child('profileProposals/live/heads/create')");
       expect(write).toContain(".child(auth.uid).child(data.val()).child('status').val() == 'private'");
     });
 

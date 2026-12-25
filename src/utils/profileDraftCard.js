@@ -1,7 +1,7 @@
 import { ref, remove, set, update } from 'firebase/database';
 
 import { buildMatchingCardProjection, expandMatchingCard } from './matchingCardIndex';
-import { PROFILE_PROPOSAL_LIVE, usesUnifiedProposalStorage } from './profileProposalStoragePaths';
+import { PROFILE_PROPOSAL_LIVE } from './profileProposalStoragePaths';
 
 /**
  * Картка чернетки — те, що про чужу чернетку бачить кожен, хто увійшов.
@@ -81,7 +81,7 @@ export const profileDraftCardToMutation = (cardId, card) => {
 // Запис картки — бухгалтерія після збереження чернетки: відмова не валить
 // саме збереження (набране вже в базі), але й не мовчить.
 export const writeProfileDraftCard = async (database, cardId, mutation) => {
-  if (!usesUnifiedProposalStorage || !cardId) return false;
+  if (!cardId) return false;
   const card = buildProfileDraftCard(cardId, mutation);
   try {
     if (card) await set(ref(database, getProfileDraftCardPath(cardId)), card);
@@ -94,7 +94,7 @@ export const writeProfileDraftCard = async (database, cardId, mutation) => {
 };
 
 export const removeProfileDraftCard = async (database, cardId) => {
-  if (!usesUnifiedProposalStorage || !cardId) return false;
+  if (!cardId) return false;
   try {
     await remove(ref(database, getProfileDraftCardPath(cardId)));
     return true;
@@ -107,7 +107,6 @@ export const removeProfileDraftCard = async (database, cardId) => {
 // Дописати картки чернеткам, які заведено до її появи (повний адмін бачить
 // усі записи в черзі й має право писати будь-яку картку).
 export const backfillProfileDraftCards = async (database, mutations = []) => {
-  if (!usesUnifiedProposalStorage) return 0;
   const updates = {};
   mutations.forEach(mutation => {
     const card = buildProfileDraftCard(mutation?.cardId, mutation);

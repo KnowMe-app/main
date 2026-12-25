@@ -374,7 +374,7 @@ export const buildSearchIdEntryPath = (valueKey, field) =>
   (valueKey && field ? `${SEARCH_ID_ROOT}/${valueKey}/${field}` : '');
 
 /**
- * Ключ заявки на унікальність (`multiData/profileIdentityClaims`).
+ * Ключ заявки на унікальність (`multiData/profileProposals/live/identityClaims`).
  *
  * Він лишається у старій формі `{поле}_{значення}` навмисно: заявки живуть
  * своїм вузлом і своїм життям, і перейменування ключа означало б, що всі вже

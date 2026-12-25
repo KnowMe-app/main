@@ -13,7 +13,7 @@ import {
   removeFavoriteUser,
   saveMyCardComment,
 } from './config';
-import { loadOwnProfileMutations, loadSharedProfileMutations } from 'utils/profileMutations';
+import { loadOwnProfileMutations } from 'utils/profileMutations';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
 
 jest.mock('utils/profileProposalRepository', () => ({
@@ -97,7 +97,6 @@ jest.mock('utils/profileMutations', () => ({
   }]),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
-  loadSharedProfileMutations: jest.fn(async () => []),
   reserveProfileCardId: jest.fn(() => 'new-card'),
   saveCreateProfileMutation: jest.fn(),
 }));
@@ -140,7 +139,6 @@ beforeEach(() => {
     cardId: 'draft-card', createdBy: 'owner-1', status: 'private', revision: 1, updatedAt: 123,
     data: { name: 'Олена' },
   }]);
-  loadSharedProfileMutations.mockResolvedValue([]);
 });
 
 // Ці перевірки описують український бік екрана — мову задаємо явно.

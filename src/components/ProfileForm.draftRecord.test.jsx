@@ -4,8 +4,8 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 /**
  * Форма адміна над чернеткою.
  *
- * Чернетка лежить одним записом у `multiData/profileMutations`, а її журнал —
- * у `multiData/profileMutationHistory`. Форма знала лише готову анкету:
+ * Чернетка лежить одним записом у `multiData/profileProposals/live/heads/create`, а її журнал —
+ * у `multiData/profileProposals/live/history/create`. Форма знала лише готову анкету:
  * посилання блоку «Контакти» вело в `profileContacts/{id}` (там `null`), а
  * історію правок брала з шару редакторів, де правок чернетки немає зовсім.
  */
@@ -99,7 +99,7 @@ it('веде посилання анкети чернетки в її запис
   await screen.findByTestId('draft-history');
 
   const hrefs = screen.getAllByRole('link').map(link => link.getAttribute('href'));
-  expect(hrefs.some(href => href.includes('~2FprofileMutations~2Fauthor-1~2F-P1u_atIyOwAe4zAqL5_~2Fdata'))).toBe(true);
+  expect(hrefs.some(href => href.includes('~2FprofileProposals~2Flive~2Fheads~2Fcreate~2Fauthor-1~2F-P1u_atIyOwAe4zAqL5_~2Fdata'))).toBe(true);
   expect(hrefs.some(href => href.includes('~2FprofileContacts~2F'))).toBe(false);
 });
 

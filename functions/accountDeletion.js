@@ -1,18 +1,10 @@
 'use strict';
 
 const {
-  PROFILE_PROPOSAL_ARCHIVE,
-  LEGACY_PROFILE_PROPOSAL_PATHS: legacyProposalPaths,
+  PROFILE_PROPOSAL_LIVE,
   UNIFIED_PROFILE_PROPOSAL_PATHS: unifiedProposalPaths,
 } = require('./profileProposalStorage');
-const {
-  archivedDraftOwners,
-  buildArchiveProposalCleanup,
-  buildContributorUpdates,
-  buildDraftOwnerUpdates,
-  buildLiveProposalCleanup,
-  isHistoryActor,
-} = require('./profileProposalCleanup');
+const { buildLiveProposalCleanup } = require('./profileProposalCleanup');
 const { OWNED_BRANCHES } = require('./dataCatalog');
 
 /**
@@ -94,16 +86,16 @@ const isPlainObject = value => Boolean(value) && typeof value === 'object' && !A
 
 const toIdSet = ids => (ids instanceof Set ? ids : new Set(ids));
 
-/** Кандидати в чернетки людини (`multiData/profileMutations/{uid}/{картка}`) — ще не перевірені. */
+/** Кандидати в чернетки людини (`live/heads/create/{uid}/{картка}`) — ще не перевірені. */
 const listDraftCardIds = drafts => Object.keys(isPlainObject(drafts) ? drafts : {})
   .filter(id => /^[A-Za-z0-9_-]{1,128}$/.test(id));
 
 /**
  * Які з кандидатів справді чернетки цієї людини — і лише її.
  *
- * Запис `profileMutations/{uid}/{картка}` пише сам клієнт, і правила не
+ * Запис `live/heads/create/{uid}/{картка}` пише сам клієнт, і правила не
  * питають, чия це картка: будь-хто може завести «чернетку» під id чужої
- * анкети, а `profileMutationOwners` — перебити. Повіривши цьому переліку,
+ * анкети, а `live/owners` — перебити. Повіривши цьому переліку,
  * видалення стерло б чужу анкету, фото й чужі реакції на неї. Тому id
  * чернеткою вважається лише тоді, коли сервер сам це довів:
  * - запис має форму чернетки (`operation: 'create'`, `createdBy` і `cardId`
@@ -112,36 +104,24 @@ const listDraftCardIds = drafts => Object.keys(isPlainObject(drafts) ? drafts : 
  * - під id немає жодного вузла готової анкети — у чернетки їх немає, а в
  *   прийнятої чи заведеної адміном картки є;
  * - немає Auth-акаунта з таким id;
- * - ніхто інший не має чернетки або покажчика з тим самим id у старому,
- *   новому чи архівному сховищі. Чуже доповнення до нашої чернетки саме
+ * - ніхто інший не має чернетки або покажчика з тим самим id. Чуже доповнення до нашої чернетки саме
  *   собою не є іншою чернеткою, а злитий акаунт — та сама людина.
- * Не пройшов — знімається лише власний запис людини (`profileMutations/{uid}`
- * іде в `buildOwnedPaths` цілком), а картка й усе навколо лишаються.
+ * Не пройшов — знімається лише власний запис людини (`live/heads/create/{uid}`
+ * стирається цілком), а картка й усе навколо лишаються.
  */
-const verifyDraftCardIds = async (deps, uid, drafts, archive, mergedUids = []) => {
+const verifyDraftCardIds = async (deps, uid, live, mergedUids = []) => {
   const own = new Set([uid, ...mergedUids]);
-  const live = archive?.live;
-  const liveDrafts = live?.heads?.create?.[uid];
-  const candidates = [...new Set([...listDraftCardIds(drafts), ...listDraftCardIds(liveDrafts)])];
-  if (!candidates.length) return [];
-  const [allMutations, owners] = await Promise.all([
-    deps.read(legacyProposalPaths.create), deps.read(legacyProposalPaths.owners),
-  ]);
-  const draftRoots = [allMutations, live?.heads?.create].filter(isPlainObject);
-  const recordedOwners = archivedDraftOwners(archive);
+  const drafts = live?.heads?.create?.[uid];
   const verified = [];
-  for (const id of candidates) {
+  for (const id of listDraftCardIds(drafts)) {
     if (id === uid || isProtectedUid(id)) continue;
-    const copies = [drafts?.[id], liveDrafts?.[id]].filter(record => record !== null && record !== undefined);
-    if (!copies.length || copies.some(record => (
-      !isPlainObject(record) || record.operation !== 'create' || record.createdBy !== uid || record.cardId !== id
-    ))) continue;
-    const sharedWithOthers = draftRoots.some(root => Object.entries(root)
-      .some(([creator, cards]) => !own.has(creator) && isPlainObject(cards) && Object.prototype.hasOwnProperty.call(cards, id)));
+    const record = drafts[id];
+    if (!isPlainObject(record) || record.operation !== 'create' || record.createdBy !== uid || record.cardId !== id) continue;
+    const sharedWithOthers = Object.entries(live.heads.create)
+      .some(([creator, cards]) => !own.has(creator) && isPlainObject(cards) && Object.prototype.hasOwnProperty.call(cards, id));
     if (sharedWithOthers) continue;
-    const foreignPointer = [owners?.[id], live?.owners?.[id], archive?.legacyRelationships?.profileMutationOwners?.[id]]
-      .some(owner => owner != null && !own.has(owner));
-    if (foreignPointer || [...(recordedOwners.get(id) || [])].some(owner => !own.has(owner))) continue;
+    const owner = live.owners?.[id];
+    if (owner != null && !own.has(owner)) continue;
     // eslint-disable-next-line no-await-in-loop
     const nodes = await Promise.all(PROFILE_NODE_ROOTS.map(root => deps.read(`${root}/${id}`)));
     if (nodes.some(value => value !== null && value !== undefined)) continue;
@@ -233,16 +213,6 @@ const buildSearchKeyUpdates = (usersRoot, cardIds) => buildBucketUpdates(usersRo
 
 const buildSearchKeySetUpdates = (setsRoot, cardIds) => buildBucketUpdates(setsRoot, 'searchKeySets', cardIds, 3);
 
-/** Заявки на унікальність, які тримають видалені картки (`profileIdentityClaims/{ключ}` = id). */
-const buildIdentityClaimUpdates = (claimsRoot, cardIds) => {
-  const ids = toIdSet(cardIds);
-  const updates = {};
-  Object.entries(claimsRoot || {}).forEach(([key, owner]) => {
-    if (ids.has(owner)) updates[`multiData/profileIdentityClaims/${key}`] = null;
-  });
-  return updates;
-};
-
 /**
  * Позначки інших власників про видалені картки: `{вузол}/{власник}/{картка}`.
  * Стара, перевернута форма `getInTouch` (`{власник}/{значення}/{картка}: true`)
@@ -281,35 +251,6 @@ const buildLikedAudienceUpdates = (likedRoot, uid, cardIds) => {
     if (viewerId === uid || !isPlainObject(owners)) return;
     Object.keys(owners).forEach(ownerId => {
       if (ids.has(ownerId)) updates[`multiData/likedAudience/${viewerId}/${ownerId}`] = null;
-    });
-  });
-  return updates;
-};
-
-/** Шари доповнень людини на чужих картках (`edits/{картка}/{редактор}`). */
-const buildEditsUpdates = (editsRoot, uid, cardIds) => {
-  const ids = toIdSet(cardIds);
-  const updates = {};
-  Object.entries(editsRoot || {}).forEach(([cardId, editors]) => {
-    if (ids.has(cardId) || !isPlainObject(editors)) return;
-    if (Object.prototype.hasOwnProperty.call(editors, uid)) updates[`multiData/edits/${cardId}/${uid}`] = null;
-  });
-  return updates;
-};
-
-/** Чужі переліки доповнень, що називають видалені картки (`editsByEditor/{редактор}/{картка}`). */
-const buildEditsByEditorUpdates = (root, uid, cardIds) => buildOwnerCardUpdates('editsByEditor', root, uid, cardIds);
-
-/** Записи журналу правок, які людина лишила на чужих картках. */
-const buildEditsHistoryUpdates = (historyRoot, uid, cardIds, path = legacyProposalPaths.updateHistory) => {
-  const ids = toIdSet(cardIds);
-  const updates = {};
-  Object.entries(historyRoot || {}).forEach(([cardId, entries]) => {
-    if (ids.has(cardId) || !isPlainObject(entries)) return;
-    Object.entries(entries).forEach(([entryId, entry]) => {
-      if (isPlainObject(entry) && isHistoryActor(entry, uid)) {
-        updates[`${path}/${cardId}/${entryId}`] = null;
-      }
     });
   });
   return updates;
@@ -743,31 +684,18 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   // Спершу те, що треба прочитати, поки воно ще лежить.
   const slots = await read(`multiData/profileShareSlots/${uid}`).catch(() => null);
   const shareTokens = listShareTokens(slots);
-  let archive;
-  let drafts;
-  let owners;
+  let live;
   let mergedUids = [];
   let mergedSources = {};
   let draftIds = [];
   await step('drafts', async () => {
     let aliases;
-    [drafts, owners, archive, aliases] = await Promise.all([
-      read(`${legacyProposalPaths.create}/${uid}`),
-      read(legacyProposalPaths.owners),
-      read(PROFILE_PROPOSAL_ARCHIVE),
-      read('accountAliases'),
-    ]);
+    [live, aliases] = await Promise.all([read(PROFILE_PROPOSAL_LIVE), read('accountAliases')]);
     mergedUids = Object.entries(aliases || {}).filter(([, alias]) => alias?.primary === uid).map(([id]) => id);
-    draftIds = await verifyDraftCardIds(deps, uid, drafts, archive, mergedUids);
-    // Перенесена злиттям чернетка лишає стару копію під другорядним uid.
-    const copies = mergedUids.flatMap(id => draftIds.map(card => `${legacyProposalPaths.create}/${id}/${card}`));
-    const present = await Promise.all(copies.map(read));
-    mergedSources = Object.fromEntries([
-      ...copies.filter((_path, index) => present[index] != null),
-      ...mergedUids.map(id => `accountAliases/${id}`),
-    ].map(path => [path, null]));
+    draftIds = await verifyDraftCardIds(deps, uid, live, mergedUids);
+    mergedSources = Object.fromEntries(mergedUids.map(id => [`accountAliases/${id}`, null]));
   });
-  // Без обох наборів чернеток видалення могло б стерти доказ, потрібний
+  // Без переліку чернеток видалення могло б стерти доказ, потрібний
   // для очищення посилань та фото після повторного запуску.
   if (failed.length) {
     return dryRun
@@ -778,14 +706,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
 
   // Лишаємо голови та покажчики власника, доки чистяться залежні дані.
   // Після збою повтор ще може довести, яким чернеткам належать файли та індекси.
-  const live = archive?.live;
   const liveUpdates = buildLiveProposalCleanup(live, uid, cardIds, mergedUids);
-  const sources = {
-    ...mergedSources,
-    [`${legacyProposalPaths.create}/${uid}`]: null,
-    ...Object.fromEntries([...cardIds].map(id => [`${legacyProposalPaths.owners}/${id}`, null])),
-    ...buildDraftOwnerUpdates(owners, legacyProposalPaths.owners, uid, cardIds),
-  };
   const liveSources = Object.fromEntries(Object.entries(liveUpdates).filter(([path]) => (
     path === `${unifiedProposalPaths.create}/${uid}` || path.startsWith(`${unifiedProposalPaths.owners}/`)
   )));
@@ -800,7 +721,6 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   await sweep('searchId', 'searchId', root => buildSearchIdUpdates(root, cardIds));
   await sweep('searchKey', 'searchKey/users', root => buildSearchKeyUpdates(root, cardIds));
   await sweep('searchKeySets', 'searchKeySets', root => buildSearchKeySetUpdates(root, cardIds));
-  await sweep('identityClaims', 'multiData/profileIdentityClaims', root => buildIdentityClaimUpdates(root, cardIds));
   for (const node of OWNER_CARD_NODES) {
     // eslint-disable-next-line no-await-in-loop
     await sweep(node, `multiData/${node}`, root => buildOwnerCardUpdates(node, root, uid, cardIds));
@@ -808,19 +728,9 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   await sweep('likedAudience', 'multiData/likedAudience', root => buildLikedAudienceUpdates(root, uid, cardIds));
   await sweep('adminActivity', 'adminActivity/events', root => buildAdminActivityUpdates(root, cardIds));
   await sweep('adminActivityDedup', 'adminActivity/dedup', root => buildAdminActivityDedupUpdates(root, cardIds));
-  await sweep('edits', 'multiData/edits', root => buildEditsUpdates(root, uid, cardIds));
-  await sweep('editsByEditor', 'multiData/editsByEditor', root => buildEditsByEditorUpdates(root, uid, cardIds));
-  await sweep('editsHistory', 'multiData/editsHistory', root => buildEditsHistoryUpdates(root, uid, cardIds));
-  await sweep('proposalHistory', legacyProposalPaths.createHistory, root => (
-    buildEditsHistoryUpdates(root, uid, cardIds, legacyProposalPaths.createHistory)
-  ));
-  await sweep('proposalContributors', legacyProposalPaths.contributors, root => (
-    buildContributorUpdates(root, legacyProposalPaths.contributors, uid, cardIds)
-  ));
   await step('unifiedProposals', async () => apply('unifiedProposals', Object.fromEntries(
     Object.entries(liveUpdates).filter(([path]) => !Object.hasOwn(liveSources, path)),
   )));
-  await step('proposalArchive', async () => apply('proposalArchive', buildArchiveProposalCleanup(archive, uid, cardIds)));
   await sweep('publicComments', 'comments', root => buildPublicCommentUpdates(root, uid, cardIds));
   await sweep('sharedAccess', 'profileTechnical', root => buildSharedAccessUpdates(root, uid, cardIds));
   await sweep('telegram', 'telegramAccounts', root => buildTelegramUpdates(root, uid));
@@ -830,7 +740,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
     await apply('profileShares', updates);
   });
   await step('nodes', async () => {
-    let paths = [...new Set(buildOwnedPaths(uid, [...cardIds]))].filter(path => !Object.hasOwn(sources, path));
+    let paths = [...new Set(buildOwnedPaths(uid, [...cardIds]))];
     if (dryRun) {
       const present = await Promise.all(paths.map(async path => {
         const value = await read(path);
@@ -860,18 +770,12 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   });
   if (dryRun) {
     if (deps.listLegacyDocs) await step('legacyDocs', async () => { plan.legacyDocs = await deps.listLegacyDocs(uid); });
-    const presentSources = {
-      ...mergedSources,
-      ...(drafts != null && { [`${legacyProposalPaths.create}/${uid}`]: null }),
-      ...buildDraftOwnerUpdates(owners, legacyProposalPaths.owners, uid, cardIds),
-      ...liveSources,
-    };
-    await step('proposalSources', async () => apply('proposalSources', presentSources));
+    await step('proposalSources', async () => apply('proposalSources', { ...mergedSources, ...liveSources }));
     return { dryRun: true, failed, plan, draftIds };
   }
   if (deps.deleteLegacyDocs) await step('legacyDocs', () => deps.deleteLegacyDocs(uid));
   if (failed.length === 0) {
-    await step('proposalSources', async () => apply('proposalSources', { ...sources, ...liveSources }));
+    await step('proposalSources', async () => apply('proposalSources', { ...mergedSources, ...liveSources }));
   }
 
   const queuePath = `${ACCOUNT_DELETIONS_ROOT}/${uid}`;
@@ -896,9 +800,6 @@ module.exports = {
   OWNER_CARD_NODES,
   PROFILE_NODE_ROOTS,
   PROTECTED_UIDS,
-  buildEditsHistoryUpdates,
-  buildEditsUpdates,
-  buildIdentityClaimUpdates,
   buildLikedAudienceUpdates,
   buildOwnedPaths,
   buildOwnerCardUpdates,

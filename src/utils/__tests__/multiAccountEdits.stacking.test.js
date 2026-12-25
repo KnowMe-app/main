@@ -1,7 +1,8 @@
-const { get, push, ref, remove, runTransaction, set, update } = require('firebase/database');
+const { get, onValue, push, ref, remove, runTransaction, set, update } = require('firebase/database');
 
 jest.mock('firebase/database', () => ({
   get: jest.fn(),
+  onValue: jest.fn(),
   push: jest.fn(),
   ref: jest.fn((db, path) => ({ db, path })),
   remove: jest.fn(),
@@ -127,12 +128,15 @@ describe('an editor overlay only ever carries that editor own delta', () => {
   });
 });
 
+const commit = value => ({ committed: true, snapshot: { exists: () => value != null, val: () => value } });
+
 describe('overlay history journal', () => {
   let pushCounter = 0;
 
   beforeEach(() => {
     jest.clearAllMocks();
     pushCounter = 0;
+    onValue.mockImplementation((_ref, listener) => { listener(); return () => {}; });
     ref.mockImplementation((db, path) => ({ db, path }));
     push.mockImplementation(() => {
       pushCounter += 1;
@@ -141,12 +145,11 @@ describe('overlay history journal', () => {
   });
 
   it('journals only the fields a save actually changed', async () => {
-    get.mockResolvedValueOnce({
-      exists: () => true,
-      val: () => ({ name: { from: 'Ірина', to: 'Ірина А.' } }),
-    });
+    const expectedCurrent = { fields: { name: { from: 'Ірина', to: 'Ірина А.' } }, updatedAt: 1 };
+    runTransaction.mockImplementationOnce(async (_ref, change) => commit(change(expectedCurrent)));
 
     await saveOverlayForUserCard({
+      expectedCurrent,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: {
@@ -155,8 +158,8 @@ describe('overlay history journal', () => {
       },
     });
 
-    expect(set).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editor-1' }),
+    expect(runTransaction.mock.calls[0][0].path).toBe('multiData/profileProposals/live/heads/update/card-1/editor-1');
+    expect(runTransaction.mock.calls[0][1](expectedCurrent)).toEqual(
       expect.objectContaining({
         fields: {
           name: { from: 'Ірина', to: 'Ірина А.' },
@@ -166,7 +169,7 @@ describe('overlay history journal', () => {
     );
 
     const [historyRef, historyUpdates] = update.mock.calls.at(-1);
-    expect(historyRef).toEqual(expect.objectContaining({ path: 'multiData/editsHistory/card-1' }));
+    expect(historyRef).toEqual(expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }));
     expect(Object.values(historyUpdates)).toEqual([
       expect.objectContaining({
         action: 'edit',
@@ -178,17 +181,21 @@ describe('overlay history journal', () => {
     ]);
   });
 
-  it('never fails a save because the journal could not be written', async () => {
-    get.mockResolvedValueOnce({ exists: () => false, val: () => null });
-    update.mockRejectedValueOnce(new Error('PERMISSION_DENIED'));
+  it('reports a partial write when the journal could not be written', async () => {
+    runTransaction.mockImplementationOnce(async (_ref, change) => commit(change(null)));
+    update.mockImplementation(async target => {
+      if (target.path.includes('/history/')) throw new Error('PERMISSION_DENIED');
+    });
 
     await expect(saveOverlayForUserCard({
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
+      expectedCurrent: null,
       fields: { city: { from: 'Київ', to: 'Львів' } },
-    })).resolves.toBeUndefined();
+    })).rejects.toMatchObject({ code: 'PARTIAL_WRITE' });
 
-    expect(set).toHaveBeenCalled();
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+    update.mockReset();
   });
 
   it('returns journal entries newest first', async () => {
@@ -202,7 +209,7 @@ describe('overlay history journal', () => {
 
     const history = await getOverlayHistoryForCard('card-1');
 
-    expect(get).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/editsHistory/card-1' }));
+    expect(get).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }));
     expect(history.map(entry => entry.entryId)).toEqual(['newer', 'older']);
   });
 });
@@ -246,10 +253,10 @@ describe('відхилене значення йде і з шару, і з searc
   let savedOverlay;
   const mockReads = ({ canonical = { userId: 'card-1', name: 'Ірина' }, overlays = OVERLAY_TWO_PHONES } = {}) => {
     get.mockImplementation(async ({ path }) => {
-      if (path === 'multiData/edits/card-1/editorA') {
+      if (path === 'multiData/profileProposals/live/heads/update/card-1/editorA') {
         return { exists: () => Boolean(overlays.editorA), val: () => overlays.editorA || null };
       }
-      if (path === 'multiData/edits/card-1') {
+      if (path === 'multiData/profileProposals/live/heads/update/card-1') {
         return { exists: () => true, val: () => ({ ...overlays, editorA: savedOverlay }) };
       }
       if (path === 'profileContacts/card-1') return { exists: () => true, val: () => canonical };
@@ -278,11 +285,11 @@ describe('відхилене значення йде і з шару, і з searc
     });
 
     expect(runTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editorA' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/heads/update/card-1/editorA' }),
       expect.any(Function),
     );
     expect(get).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editorA' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/heads/update/card-1/editorA' }),
     );
     expect(runTransaction.mock.calls[0][1](OVERLAY_TWO_PHONES.editorA)).toEqual({
       updatedAt: 1,
@@ -290,7 +297,7 @@ describe('відхилене значення йде і з шару, і з searc
     });
     // Поле зносять лише тоді, коли після рішення в ньому нічого не лишилось.
     expect(remove).not.toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editorA/fields/phone' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/heads/update/card-1/editorA/fields/phone' }),
     );
     expect(updateSearchId).toHaveBeenCalledWith(
       'phone', '380501110011', 'card-1', 'remove', { verify: true, throwOnError: true },
@@ -351,14 +358,14 @@ describe('відхилене значення йде і з шару, і з searc
 
   it('не видаляє індекс, якщо канонічну анкету не вдалося прочитати', async () => {
     get.mockImplementation(async ({ path }) => {
-      if (path === 'multiData/edits/card-1/editorA') {
+      if (path === 'multiData/profileProposals/live/heads/update/card-1/editorA') {
         return { exists: () => true, val: () => OVERLAY_TWO_PHONES.editorA };
       }
-      if (path === 'multiData/edits/card-1') return { exists: () => true, val: () => OVERLAY_TWO_PHONES };
+      if (path === 'multiData/profileProposals/live/heads/update/card-1') return { exists: () => true, val: () => OVERLAY_TWO_PHONES };
       // Журнал читається порожнім: збій його чищення кидає навмисно
       // (`throwOnError` у `purgeOverlayHistoryEntries`), а тут перевіряється
       // інше — що непрочитана анкета не дає зняти ключ з індексу.
-      if (path === 'multiData/editsHistory/card-1') return { exists: () => false, val: () => null };
+      if (path === 'multiData/profileProposals/live/history/update/card-1') return { exists: () => false, val: () => null };
       throw new Error('PERMISSION_DENIED');
     });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -435,7 +442,7 @@ describe('відхилене значення йде і з шару, і з searc
     });
 
     expect(runTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editorA' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/heads/update/card-1/editorA' }),
       expect.any(Function),
     );
     expect(updateSearchId).not.toHaveBeenCalled();

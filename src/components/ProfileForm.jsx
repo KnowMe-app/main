@@ -904,7 +904,7 @@ export const ProfileForm = ({
   }, [setExternalState]);
   const canManageScreenAccess = isAdmin;
   // Чернетка — інше джерело, ніж готова анкета: один запис у
-  // `multiData/profileMutations` з власним журналом. Посилання блоків і
+  // `multiData/profileProposals/live/heads/create` з власним журналом. Посилання блоків і
   // історія правок ідуть за ним (див. `utils/profileRecordSource.js`).
   const isDraftRecord = isDraftProfileRecord(state);
   const draftRecordSegments = getDraftRecordDataSegments(state);
@@ -1335,9 +1335,9 @@ export const ProfileForm = ({
     }, {}));
   }, [readOverlayFieldAdditions]);
 
-  // Журнал чернетки (`multiData/profileMutationHistory/{картка}`): кожне
+  // Журнал чернетки (`multiData/profileProposals/live/history/create/{картка}`): кожне
   // збереження автора, редактора чи адміна — запис «поле: було → стало».
-  // Пропозиції редакторів (`multiData/editsHistory`) його не містять: правки
+  // Пропозиції редакторів (`multiData/profileProposals/live/history/update`) його не містять: правки
   // чернетки йдуть не шаром, а в неї саму, і доти адмін не бачив їх ніде,
   // крім черги на `create-profile`. Перечитується на відкритті, на «усі
   // поля» і після кожного запису чернетки в цьому табі.

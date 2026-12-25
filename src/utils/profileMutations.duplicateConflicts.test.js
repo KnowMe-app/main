@@ -72,7 +72,7 @@ describe('дубль контакту — попередження, а не ві
 
   it('чужу заявку не перебиває, а зберігає й попереджає', async () => {
     runTransaction.mockImplementation((target, updater) => {
-      const current = target.path === 'multiData/profileIdentityClaims/telegram_some_nick' ? 'draft-2' : null;
+      const current = target.path === 'multiData/profileProposals/live/identityClaims/telegram_some_nick' ? 'draft-2' : null;
       const next = updater(current);
       return Promise.resolve({ committed: next !== undefined, snapshot: snapshotOf(next ?? current) });
     });

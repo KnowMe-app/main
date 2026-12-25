@@ -23,10 +23,10 @@ describe('buildProfileDataSources', () => {
       `multiData/getInTouch/${ADMIN}/AA0001`,
       `multiData/writer/${ADMIN}/AA0001`,
       `multiData/comments/${ADMIN}/AA0001`,
-      'multiData/edits/AA0001',
-      'multiData/editsHistory/AA0001',
-      'multiData/profileMutationOwners/AA0001',
-      'multiData/profileMutationHistory/AA0001',
+      'multiData/profileProposals/live/heads/update/AA0001',
+      'multiData/profileProposals/live/history/update/AA0001',
+      'multiData/profileProposals/live/owners/AA0001',
+      'multiData/profileProposals/live/history/create/AA0001',
       'comments/AA0001',
       'multiData/programs/AA0001',
     ]));
@@ -34,9 +34,9 @@ describe('buildProfileDataSources', () => {
 
   it('веде на запис чернетки, коли автор відомий', () => {
     expect(paths(buildProfileDataSources({ cardId: 'AA0001', viewerId: ADMIN, draftAuthorId: 'author' })))
-      .toContain('multiData/profileMutations/author/AA0001');
+      .toContain('multiData/profileProposals/live/heads/create/author/AA0001');
     expect(paths(buildProfileDataSources({ cardId: 'AA0001', viewerId: ADMIN })).join(' '))
-      .not.toContain('multiData/profileMutations/');
+      .not.toContain('multiData/profileProposals/live/heads/create/');
   });
 
   it('legacy users RTDB у дереві немає зовсім — вузол закрито', () => {
@@ -50,7 +50,7 @@ describe('buildProfileDataSources', () => {
     const account = buildProfileDataSources({ cardId: uid, viewerId: ADMIN })
       .filter(source => source.group === 'account');
     expect(paths(account)).toEqual(expect.arrayContaining([
-      `multiData/profileMutations/${uid}`,
+      `multiData/profileProposals/live/heads/create/${uid}`,
       `multiData/favorites/${uid}`,
       `multiData/searchQueries/${uid}`,
     ]));

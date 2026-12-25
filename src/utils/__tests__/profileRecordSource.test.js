@@ -71,7 +71,7 @@ describe('source of a profile record', () => {
     expect(isDraftProfileRecord(draftRecord())).toBe(true);
     expect(isDraftProfileRecord({ userId: 'card-1', phone: '1' })).toBe(false);
     expect(getDraftRecordDataSegments(draftRecord()))
-      .toEqual(['multiData', 'profileMutations', 'author-1', 'draft-1', 'data']);
+      .toEqual(['multiData', 'profileProposals', 'live', 'heads', 'create', 'author-1', 'draft-1', 'data']);
     expect(getDraftRecordDataSegments({ userId: 'card-1' })).toBeNull();
   });
 

@@ -165,7 +165,7 @@ export const DRAFT_RECORD_BLOCK_ID = 'profileMutationDraft';
 
 const DRAFT_RECORD_BLOCK_META = {
   title: 'Чернетка',
-  hint: 'Анкета ще не опублікована: усі її поля лежать одним записом у multiData/profileMutations, а не у вузлах готової анкети. Правки форми йдуть туди ж і пишуться в журнал чернетки.',
+  hint: 'Анкета ще не опублікована: усі її поля лежать одним записом у multiData/profileProposals/live/heads/create, а не у вузлах готової анкети. Правки форми йдуть туди ж і пишуться в журнал чернетки.',
 };
 
 /**

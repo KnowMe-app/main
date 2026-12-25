@@ -37,7 +37,6 @@ const { get, ref, remove, runTransaction } = require('firebase/database');
 const { removeAdminDataOfCard, removeCardAndSearchId } = require('components/config');
 const { purgeCardOverlays } = require('../multiAccountEdits');
 const { ADMIN_UIDS } = require('../accessLevel');
-const { usesUnifiedProposalStorage } = require('../profileProposalStoragePaths');
 const {
   deleteCreateProfileMutation,
   deleteProfileByCardId,
@@ -72,7 +71,7 @@ describe('deleteCreateProfileMutation', () => {
     ref.mockImplementation((_db, path) => ({ path }));
     remove.mockImplementation(async node => { removed.push(node.path); });
     runTransaction.mockImplementation(async (node, updater) => {
-      const result = updater(node.path.startsWith('multiData/profileMutations/')
+      const result = updater(node.path.startsWith('multiData/profileProposals/live/heads/create/')
         ? MUTATION
         : ['card-1', 'card-2']);
       transactions.push({ path: node.path, result });
@@ -81,7 +80,7 @@ describe('deleteCreateProfileMutation', () => {
     removeCardAndSearchId.mockImplementation(async () => {});
     purgeCardOverlays.mockImplementation(async () => ({ editorUserIds: [] }));
     get.mockImplementation(async node => (
-      node.path.startsWith('multiData/profileMutationHistory')
+      node.path.startsWith('multiData/profileProposals/live/history/create')
         ? { exists: () => true, val: () => ({ 'entry-1': {}, 'entry-2': {} }) }
         : { exists: () => true, val: () => MUTATION }
     ));
@@ -96,7 +95,7 @@ describe('deleteCreateProfileMutation', () => {
     await deleteCreateProfileMutation({ cardId: 'card-1', creatorUid: 'author-1' });
 
     expect(transactions.some(entry => (
-      entry.path === 'multiData/profileIdentityClaims/phone_380501112233'
+      entry.path === 'multiData/profileProposals/live/identityClaims/phone_380501112233'
     ))).toBe(true);
   });
 
@@ -115,15 +114,15 @@ describe('deleteCreateProfileMutation', () => {
     expect(purgeCardOverlays).toHaveBeenCalledWith('card-1');
     expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1');
     expect(removed).toContain('comments/card-1');
-    expect(removed).toContain('multiData/profileMutations/author-1/card-1');
+    expect(removed).toContain('multiData/profileProposals/live/heads/create/author-1/card-1');
   });
 
   it('зносить журнал ревізій поштучно: правила не дають писати у вузол картки', async () => {
     await deleteCreateProfileMutation({ cardId: 'card-1', creatorUid: 'author-1' });
 
-    expect(removed).toContain('multiData/profileMutationHistory/card-1/entry-1');
-    expect(removed).toContain('multiData/profileMutationHistory/card-1/entry-2');
-    expect(removed).not.toContain('multiData/profileMutationHistory/card-1');
+    expect(removed).toContain('multiData/profileProposals/live/history/create/card-1/entry-1');
+    expect(removed).toContain('multiData/profileProposals/live/history/create/card-1/entry-2');
+    expect(removed).not.toContain('multiData/profileProposals/live/history/create/card-1');
   });
 
   it('відмова одного кроку не скасовує решти й потрапляє у звіт', async () => {
@@ -134,19 +133,19 @@ describe('deleteCreateProfileMutation', () => {
     expect(report.failures).toEqual([
       expect.objectContaining({ step: 'profileNodes', message: 'PERMISSION_DENIED' }),
     ]);
-    expect(removed).toContain('multiData/profileMutations/author-1/card-1');
+    expect(removed).toContain('multiData/profileProposals/live/heads/create/author-1/card-1');
   });
 
   it('сама чернетка йде останньою — поки вона є, видно, що ще не дочищено', async () => {
     await deleteCreateProfileMutation({ cardId: 'card-1', creatorUid: 'author-1' });
 
-    expect(removed[removed.length - 1]).toBe('multiData/profileMutations/author-1/card-1');
+    expect(removed[removed.length - 1]).toBe('multiData/profileProposals/live/heads/create/author-1/card-1');
   });
 
   it('знаходить стару чернетку за точним id без індексу авторів', async () => {
-    const mutationPath = 'multiData/profileMutations/author-1/card-1';
+    const mutationPath = 'multiData/profileProposals/live/heads/create/author-1/card-1';
     const records = {
-      'multiData/profileMutations': {
+      'multiData/profileProposals/live/heads/create': {
         'author-1': { 'card-1': MUTATION },
         'author-2': { 'card-2': { ...MUTATION, cardId: 'card-2', createdBy: 'author-2' } },
       },
@@ -160,7 +159,7 @@ describe('deleteCreateProfileMutation', () => {
     await expect(deleteProfileByCardId({ cardId: 'card-1', actorUid: ADMIN_UIDS[0] }))
       .resolves.toEqual({ deletedDraft: true, failures: [] });
     expect(removed).toContain(mutationPath);
-    expect(removed).not.toContain('multiData/profileMutations/author-2/card-2');
+    expect(removed).not.toContain('multiData/profileProposals/live/heads/create/author-2/card-2');
   });
 
   it('видаляє звичайну анкету без чернетки через наявний механізм', async () => {
@@ -169,7 +168,7 @@ describe('deleteCreateProfileMutation', () => {
     await expect(deleteProfileByCardId({ cardId: 'card-1', actorUid: ADMIN_UIDS[0] }))
       .resolves.toEqual({ deletedDraft: false, failures: [] });
     expect(removeCardAndSearchId).toHaveBeenCalledWith('card-1', {
-      purgeProposals: usesUnifiedProposalStorage, strict: true,
+      purgeProposals: true, strict: true,
     });
     expect(removed).toEqual([]);
   });
@@ -182,7 +181,7 @@ describe('deleteCreateProfileMutation', () => {
     });
     expect(report.failures).toEqual([{ step: 'profileNodes', message: 'PERMISSION_DENIED' }]);
     expect(transactions[0].result).toEqual({ ...MUTATION, deleting: true });
-    expect(removed).not.toContain('multiData/profileMutations/author-1/card-1');
+    expect(removed).not.toContain('multiData/profileProposals/live/heads/create/author-1/card-1');
   });
 
   it('відмовляє у видаленні, поки триває публікація', async () => {
@@ -200,7 +199,7 @@ describe('deleteCreateProfileMutation', () => {
   it('відхиляє автозбереження видаленої ревізії', async () => {
     runTransaction.mockImplementation(async (node, updater) => {
       const result = updater(null);
-      expect(node.path).toBe('multiData/profileMutations/author-1/card-1');
+      expect(node.path).toBe('multiData/profileProposals/live/heads/create/author-1/card-1');
       expect(result).toBeNull();
       return { committed: true, snapshot: { val: () => null } };
     });

@@ -6,7 +6,7 @@ import { mergeProfileNodes } from 'utils/profileNodeMerge';
 import { PROFILE_NODES } from 'utils/profileNodeSchema';
 import { areProposalValuesEqual } from 'utils/profileProposals';
 import { appendProfileProposalJournal } from 'utils/profileProposalJournal';
-import { profileProposalPaths, usesUnifiedProposalStorage } from 'utils/profileProposalStoragePaths';
+import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
 import { buildSearchIdValueKey, SEARCH_ID_INDEXED_FIELDS } from 'utils/searchKeyUtils';
 import {
   forgetOwnOverlayCardLocally,
@@ -158,7 +158,7 @@ export const getCanonicalCard = async cardUserId => {
   const [card, details, contacts, workflow, technical] = values;
 
   // Жодного вузла — це не порожня анкета, а картка, яка ще живе чернеткою
-  // (`multiData/profileMutations`). Її канонічний вигляд — дані самої
+  // (`multiData/profileProposals/live/heads/create`). Її канонічний вигляд — дані самої
   // чернетки: від них рахується шар доповнення, і на них лягає прийняте.
   // Порожня основа тут означала б, що кожне доповнення чернетки «додає» все,
   // що в ній уже стоїть.
@@ -253,25 +253,10 @@ export const saveOverlayForUserCard = async ({
     return acc;
   }, {});
 
-  const usesRevisionCheck = expectedCurrent !== undefined;
-  if (usesUnifiedProposalStorage && !usesRevisionCheck) throw overlayError('INVALID_DRAFT');
+  // Доповнення пишеться лише поверх прочитаного стану (`null` — його ще немає).
+  if (expectedCurrent === undefined) throw overlayError('INVALID_DRAFT');
   if (expectedCurrent?.reviewClaim) throw overlayError('REVISION_CONFLICT');
-  if (shouldDropOverlayByFieldNames(Object.keys(sanitized))) {
-    if (usesRevisionCheck) throw overlayError('INVALID_DRAFT');
-    await remove(cardRef);
-    await forgetOwnOverlayCard({ cardUserId: normalizedCardId, editorUserId });
-    return;
-  }
-
-  let previousFields = expectedCurrent?.fields ?? null;
-  if (!usesRevisionCheck) {
-    try {
-      const previousSnapshot = await get(ref2(database, `${EDITS_ROOT}/${normalizedCardId}/${editorUserId}/fields`));
-      previousFields = previousSnapshot?.exists?.() ? previousSnapshot.val() : null;
-    } catch {
-      previousFields = null;
-    }
-  }
+  if (shouldDropOverlayByFieldNames(Object.keys(sanitized))) throw overlayError('INVALID_DRAFT');
 
   const overlay = {
     fields: sanitized,
@@ -279,16 +264,11 @@ export const saveOverlayForUserCard = async ({
     cardUserId: normalizedCardId,
     editorUserId,
   };
-  let committed;
-  if (usesRevisionCheck) {
-    committed = await replaceOverlayIfUnchanged(cardRef, expectedCurrent, {
-      ...overlay,
-      ...(expectedCurrent?.adminOnly === true && { adminOnly: true }),
-      ...(proposal && { proposal }),
-    });
-  } else {
-    await set(cardRef, overlay);
-  }
+  const committed = await replaceOverlayIfUnchanged(cardRef, expectedCurrent, {
+    ...overlay,
+    ...(expectedCurrent?.adminOnly === true && { adminOnly: true }),
+    ...(proposal && { proposal }),
+  });
 
   try {
     await rememberCardContributor({ cardUserId: normalizedCardId, editorUserId });
@@ -297,12 +277,12 @@ export const saveOverlayForUserCard = async ({
 
     // Після запису оверлея, а не до нього: право дописати id у `searchId` дають
     // правила саме за наявністю оверлея цього редактора на цій картці.
-    const nextHistoryFields = usesRevisionCheck ? getOverlayReviewFields({ fields: sanitized, proposal }) : sanitized;
+    const nextHistoryFields = getOverlayReviewFields({ fields: sanitized, proposal });
     await indexOverlayValuesInSearchId({
-      cardUserId: normalizedCardId, fields: nextHistoryFields, verify: usesRevisionCheck,
+      cardUserId: normalizedCardId, fields: nextHistoryFields, verify: true,
     });
 
-    const previousHistoryFields = usesRevisionCheck ? getOverlayReviewFields(expectedCurrent) : previousFields;
+    const previousHistoryFields = getOverlayReviewFields(expectedCurrent);
     await appendOverlayHistory({
       cardUserId: normalizedCardId,
       editorUserId,
@@ -310,12 +290,11 @@ export const saveOverlayForUserCard = async ({
       fields: diffOverlayFields(previousHistoryFields, nextHistoryFields),
       actorUid,
       revision: proposal?.revision,
-      throwOnError: usesRevisionCheck,
+      throwOnError: true,
     });
-    if (usesRevisionCheck && !remembered) throw new Error('Overlay author index was not saved');
+    if (!remembered) throw new Error('Overlay author index was not saved');
   } catch (error) {
-    if (usesRevisionCheck) throw overlayError('PARTIAL_WRITE', error);
-    throw error;
+    throw overlayError('PARTIAL_WRITE', error);
   }
   return committed;
 };
@@ -1507,18 +1486,18 @@ export const pruneOverlaysMatchingCanonical = async ({ cardUserId, canonical, ov
   for (const item of redundant) {
     try {
       const expectedCurrent = currentByEditor.get(item.editorUserId);
-      if (usesUnifiedProposalStorage && !expectedCurrent) continue;
+      if (!expectedCurrent) continue;
       // eslint-disable-next-line no-await-in-loop
       const result = await settleOverlayValueForCard({
         ...item,
         cardUserId: normalizedCardId,
         acceptedValue: item.value,
         action: 'accept',
-        ...(usesUnifiedProposalStorage && { expectedCurrent }),
+        expectedCurrent,
       });
       if (result) {
         pruned += 1;
-        if (usesUnifiedProposalStorage) currentByEditor.set(item.editorUserId, result.remainingOverlay);
+        currentByEditor.set(item.editorUserId, result.remainingOverlay);
       }
     } catch (error) {
       console.warn('[multiAccountEdits] failed to prune overlay value present on the card', { ...item, error });
@@ -1629,7 +1608,7 @@ export const clearCardOverlays = async cardUserId => {
  * Усі картки, під якими зараз лежить бодай один шар, одним читанням.
  *
  * Оберненого індексу «картка → є шар» немає й не буде: шари лежать **під
- * карткою** (`multiData/edits/{картка}/{редактор}`), а перелік власних
+ * карткою** (`multiData/profileProposals/live/heads/update/{картка}/{редактор}`), а перелік власних
  * доповнень (`editsByEditor`) знає лише свого редактора — щоб зібрати з нього
  * чергу, довелось би спершу перелічити всіх редакторів, тобто прочитати той
  * самий корінь. Тому черга береться прямо з кореня, і `.read` на ньому в

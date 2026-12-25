@@ -100,7 +100,6 @@ jest.mock('utils/profileMutations', () => ({
   loadOwnProfileMutations: jest.fn(),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
-  loadSharedProfileMutations: jest.fn(),
   rejectCreateProfileMutation: jest.fn(),
   reserveProfileCardId: jest.fn(() => 'new-card'),
   saveCreateProfileMutation: jest.fn(),

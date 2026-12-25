@@ -13,22 +13,22 @@ jest.mock('components/config', () => ({ database: {} }));
 
 describe('profile mutations', () => {
   it('stores creator mutations below multiData', () => {
-    expect(PROFILE_MUTATIONS_ROOT).toBe('multiData/profileMutations');
-    expect(getProfileMutationPath('creator-1')).toBe('multiData/profileMutations/creator-1');
+    expect(PROFILE_MUTATIONS_ROOT).toBe('multiData/profileProposals/live/heads/create');
+    expect(getProfileMutationPath('creator-1')).toBe('multiData/profileProposals/live/heads/create/creator-1');
     expect(getProfileMutationPath('creator-1', 'card-1'))
-      .toBe('multiData/profileMutations/creator-1/card-1');
+      .toBe('multiData/profileProposals/live/heads/create/creator-1/card-1');
   });
 
   it('stores identity claims below multiData without a root fallback', () => {
-    expect(PROFILE_IDENTITY_CLAIMS_ROOT).toBe('multiData/profileIdentityClaims');
+    expect(PROFILE_IDENTITY_CLAIMS_ROOT).toBe('multiData/profileProposals/live/identityClaims');
     expect(getProfileIdentityClaimPath('email_test@example_com'))
-      .toBe('multiData/profileIdentityClaims/email_test@example_com');
+      .toBe('multiData/profileProposals/live/identityClaims/email_test@example_com');
   });
 
   it('stores direct draft revisions in a card-scoped journal', () => {
-    expect(PROFILE_MUTATION_HISTORY_ROOT).toBe('multiData/profileMutationHistory');
+    expect(PROFILE_MUTATION_HISTORY_ROOT).toBe('multiData/profileProposals/live/history/create');
     expect(getProfileMutationHistoryPath('card-1'))
-      .toBe('multiData/profileMutationHistory/card-1');
+      .toBe('multiData/profileProposals/live/history/create/card-1');
   });
 
   it('renders a create mutation without a base profile', () => {

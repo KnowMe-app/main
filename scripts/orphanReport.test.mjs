@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countLegacyEvidence, countPendingWork, fetchAuthIds, findOrphans, formatReport } from './orphanReport.mjs';
+import { countPendingWork, fetchAuthIds, findOrphans, formatReport } from './orphanReport.mjs';
 
 const base = () => ({
   authIds: ['acc'], matchingCards: { card: true }, profileDetails: null, profileContacts: null, profileWorkflow: { hidden: true },
-  profileTechnical: null, live: null, profileMutations: null, edits: null, accountDeletions: null,
+  profileTechnical: null, live: null, accountDeletions: null,
   inspectorNotes: null, pregnancyHistory: null, utilities: null, ownerMarksAt: null, likedAudienceAt: null, latencyProbes: null,
 });
 const orphansOf = (data, node) => findOrphans({ ...base(), ...data })[node].orphans;
@@ -18,13 +18,11 @@ test('картка чернетки — сирота лише без самої 
 });
 
 test('нотатка й історія живі, доки є анкета, акаунт, чернетка або доповнення', () => {
-  const notes = Object.fromEntries(['card', 'hidden', 'acc', 'd1', 'old', 'upd', 'oldEdit', 'gone'].map(id => [id, { text: 'x' }]));
+  const notes = Object.fromEntries(['card', 'hidden', 'acc', 'd1', 'upd', 'gone'].map(id => [id, { text: 'x' }]));
   const data = {
     inspectorNotes: notes,
     pregnancyHistory: notes,
     live: { heads: { create: { acc: { d1: {} } }, update: { upd: { acc: {} } } } },
-    profileMutations: { acc: { old: {} } },
-    edits: { oldEdit: { acc: {} } },
   };
   assert.deepEqual(orphansOf(data, 'inspectorNotes'), ['gone']);
   assert.deepEqual(orphansOf(data, 'pregnancyHistory'), ['gone']);
@@ -57,32 +55,11 @@ test('акаунти читаються всіма сторінками, від�
   await assert.rejects(fetchAuthIds({ projectId: 'p', token: 't', fetchImpl: async () => ({ ok: false, status: 403 }) }), /403/);
 });
 
-test('цифри етапів 5 і 6: лише те, чого немає в новому сховищі, і лише за злитими акаунтами', () => {
+test('пропозиції рахуються лише за злитими акаунтами', () => {
   const rows = countPendingWork({
     ...base(),
-    profileMutations: { a: {
-      lost: { status: 'pendingReview' }, moved: { status: 'private' }, card: { status: 'pendingReview' }, done: { status: 'accepted' },
-    } },
-    edits: { card: { e1: {}, e2: {} }, gone: { e1: {} } },
     live: { heads: { create: { a: { moved: {} }, second: { d1: {}, d2: {} } }, update: { card: { e1: {}, second: {} } } } },
     accountAliases: { second: { primary: 'acc' }, broken: {} },
   });
-  assert.deepEqual(rows.map(([, count]) => count), [4, 3, 1, 3, 1, 0, 0, 1, 2, 1]);
-});
-
-test('докази по старих пропозиціях: до переходу, слід у новому сховищі, автор', () => {
-  const rows = countLegacyEvidence({
-    ...base(),
-    authIds: ['acc', 'a'],
-    profileProposalControl: { activeWriter: 'unified', activatedAt: 100 },
-    profileMutations: { a: { old: { status: 'pendingReview', updatedAt: 50 }, moved: { status: 'private' } }, gone: { late: { status: 'private', updatedAt: 150 } } },
-    edits: { card: { e1: { updatedAt: 50 }, a: { updatedAt: 100 } } },
-    accountDeletions: { gone: {} },
-    live: {
-      heads: { create: { a: { moved: {} } }, update: { card: { e1: {} } } },
-      history: { create: { old: { x: {} } } },
-      contributors: { card: { a: 1 } },
-    },
-  });
-  assert.deepEqual(rows.map(([, count]) => count), [1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0]);
+  assert.deepEqual(rows.map(([, count]) => count), [1, 2, 1]);
 });

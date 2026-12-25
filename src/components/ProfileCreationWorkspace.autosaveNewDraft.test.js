@@ -7,7 +7,6 @@ import { ProfileCreationWorkspace } from './ProfileCreationWorkspace';
 import { findMatchingProfileMutations } from 'utils/profileCreationSearch';
 import {
   loadOwnProfileMutations,
-  loadSharedProfileMutations,
   reserveProfileCardId,
 } from 'utils/profileMutations';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
@@ -90,7 +89,6 @@ jest.mock('utils/profileMutations', () => ({
   loadOwnProfileMutations: jest.fn(async () => []),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
-  loadSharedProfileMutations: jest.fn(async () => []),
   reserveProfileCardId: jest.fn(() => 'new-card-1'),
   saveCreateProfileMutation: jest.fn(),
 }));
@@ -114,7 +112,6 @@ jest.mock('react-router-dom', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   loadOwnProfileMutations.mockResolvedValue([]);
-  loadSharedProfileMutations.mockResolvedValue([]);
   findMatchingProfileMutations.mockReturnValue([]);
   reserveProfileCardId.mockReturnValue('new-card-1');
   localStorage.clear();
