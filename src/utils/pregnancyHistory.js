@@ -33,7 +33,7 @@
  *   }
  *
  * `at` — `YYYY-MM-DD`, `YYYY-MM` або `YYYY`, з `~` для оцінки; цикл без
- * жодної дати показується окремо в кінці («Без дати»).
+ * жодної дати стоїть після попереднього в записі (`orderCycles`).
  */
 
 export const PREGNANCY_HISTORY_ROOT = 'multiData/pregnancyHistory';
@@ -145,8 +145,24 @@ const cycleOutcome = (events, status, kind) => {
   return kind === 'donation' ? 'donation' : 'noPregnancy';
 };
 
+/**
+ * Датовані цикли — за датою; цикл без дати стоїть одразу після циклу, що йде
+ * перед ним у записі (автор складає запис у логічному порядку: програма 1 перед
+ * програмою 2). Якщо перед ним нічого немає — на самому початку.
+ */
+const orderCycles = cycles => {
+  const ordered = cycles
+    .filter(cycle => cycle.from)
+    .sort((a, b) => a.from.sortKey - b.from.sortKey);
+  cycles.forEach((cycle, index) => {
+    if (cycle.from) return;
+    ordered.splice(index > 0 ? ordered.indexOf(cycles[index - 1]) + 1 : 0, 0, cycle);
+  });
+  return ordered;
+};
+
 export const normalizePregnancyHistory = raw => {
-  if (!isPlainObject(raw)) return { cycles: [], undated: [], verify: [], updatedAt: 0 };
+  if (!isPlainObject(raw)) return { cycles: [], verify: [], updatedAt: 0 };
   const cycles = entriesOf(raw.cycles)
     .map(([key, cycle]) => {
       if (!isPlainObject(cycle)) return null;
@@ -174,21 +190,22 @@ export const normalizePregnancyHistory = raw => {
       };
     })
     .filter(Boolean);
-  const byStart = (a, b) => a.from.sortKey - b.from.sortKey;
   return {
-    cycles: cycles.filter(cycle => cycle.from).sort(byStart),
-    undated: cycles.filter(cycle => !cycle.from),
+    cycles: orderCycles(cycles),
     verify: entriesOf(raw.verify).map(([, text]) => cleanString(text)).filter(Boolean),
     updatedAt: Number(raw.updatedAt) || 0,
   };
 };
 
-/** Рядки лінії: цикли з паузами між ними (`{ type: 'pause', fromYear, toYear }`). */
+/**
+ * Рядки лінії: цикли з паузами між ними (`{ type: 'pause', fromYear, toYear }`).
+ * Поруч із циклом без дати паузи немає: він міг бути саме в цьому проміжку.
+ */
 export const buildTimelineRows = history => {
   const rows = [];
   history.cycles.forEach((cycle, index) => {
     const previous = history.cycles[index - 1];
-    if (previous) {
+    if (previous?.from && cycle.from) {
       const end = previous.to || previous.from;
       const fromYear = end.year;
       const toYear = cycle.from.year;
@@ -203,7 +220,7 @@ export const buildTimelineRows = history => {
 
 /** Короткий підсумок над лінією: скільки пологів, переносів, втрат, ускладнень. */
 export const summarizePregnancyHistory = history => {
-  const all = [...history.cycles, ...history.undated];
+  const all = history.cycles;
   const events = all.flatMap(cycle => cycle.events.map(event => ({ event, cycle })));
   const count = predicate => events.filter(predicate).length;
   const births = ({ event }) => event.type === 'delivery' && event.outcome !== 'neonatalDeath';
@@ -222,7 +239,7 @@ export const summarizePregnancyHistory = history => {
   };
 };
 
-export const isPregnancyHistoryEmpty = history => !history.cycles.length && !history.undated.length;
+export const isPregnancyHistoryEmpty = history => !history.cycles.length;
 
 /**
  * Синтетичний приклад — для перегляду вигляду лінії без справжніх даних.
