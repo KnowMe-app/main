@@ -35,8 +35,8 @@
 
 | Етап | Що | Живі дані | Погодження власниці | Стан |
 | --- | --- | --- | --- | --- |
-| 0 | Каталог і тести повноти | Ні | Ні | Не почато |
-| 1 | Повне видалення й перенесення | Лише майбутні видалення | Ні | Не почато |
+| 0 | Каталог і тести повноти | Ні | Ні | Готово, 25.12.2026 |
+| 1 | Повне видалення й перенесення | Лише майбутні видалення | Ні | Готово, 25.12.2026 |
 | 2 | Аналіз і очищення сиріт | **Видалення** | **Так, після звіту** | Не почато |
 | 3 | Збереження без тихих втрат | Ні | Ні | Не почато |
 | 4 | Журнал рішень | Нові записи | **Так, правила для чернеток** | Не почато |
@@ -48,20 +48,20 @@
 
 ## Етап 0. Каталог
 
-1. Створити `src/utils/dataCatalog.json`. JSON, бо застосунок (ESM) не імпортує
-   файлів поза `src/`, а деплой функцій бере лише `functions/`.
-2. Скрипт копіює його у `functions/dataCatalog.json`; тест функцій падає, коли
-   копії різні.
+1. Каталог — `functions/dataCatalog.json`: очищення акаунта читає його в роботі, а
+   деплой функцій бере лише `functions/`.
+2. Копії в `src/` немає: застосунку потрібен один короткий перелік
+   (`src/utils/cardKeyedNodes.js`), і його звіряє з каталогом тест. Значення полів
+   описано в `functions/dataCatalog.js`.
 3. Запис каталогу:
 
    ```json
    {
      "path": "multiData/inspectorNotes/{cardId}",
      "purpose": "Нотатка інспектора",
-     "personalData": true,
-     "readers": ["admin", "inspector"],
+     "readers": ["staff"],
      "onAccountDelete": "remove",
-     "onCardDelete": "remove",
+     "onCardDelete": "removeKeyed",
      "onAccountMerge": "keep",
      "onDuplicateTransfer": "mergeText"
    }
@@ -79,7 +79,7 @@
 
    Другий тест до етапу 1 має впасти. Прогалини, знайдені читанням коду:
    `live/cards`, `inspectorNotes`, `pregnancyHistory`, `utilities`, `ownerMarksAt`,
-   `likedAudienceAt`. Щоб CI лишався зеленим, етапи 0 і 1 ідуть **одним PR** окремими комітами.
+   `likedAudienceAt`; тест знайшов ще `latencyProbes`. Щоб CI лишався зеленим, етапи 0 і 1 ідуть **одним PR** окремими комітами.
 
 **Готово, коли:** новий вузол у правилах без запису в каталозі валить CI.
 
@@ -114,7 +114,7 @@
 | --- | --- |
 | `live/cards/{id}` | немає `heads/create/{createdBy}/{id}` |
 | `inspectorNotes/{id}`, `pregnancyHistory/{id}` | немає жодного канонічного вузла, чернетки в `live` чи старому `profileMutations` і доповнення для цього id |
-| `utilities/{uid}`, `ownerMarksAt/{uid}`, `likedAudienceAt/{uid}` | немає Auth-акаунта **і** канонічної анкети |
+| `utilities/{uid}`, `ownerMarksAt/{uid}`, `likedAudienceAt/{uid}`, `latencyProbes/{uid}` | немає Auth-акаунта **і** канонічної анкети |
 
 1. Workflow з ручним запуском за зразком `backup-legacy-nodes.yml`. Репозиторій
    публічний: у журнал ідуть лише кількості, без id та імен.

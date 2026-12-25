@@ -393,3 +393,61 @@ export const pregnancyHistoryToEditorText = history => {
   if (history.verify !== undefined) copy.verify = objectFromArray(history.verify);
   return JSON.stringify(copy, null, 2);
 };
+
+// Однаковість циклу чи рядка — за вмістом: порядок полів у RTDB інший, ніж у
+// вставленому JSON, а масив і обʼєкт із числовими ключами — той самий запис.
+const contentKey = value => {
+  const plain = objectFromArray(value);
+  if (!isPlainObject(plain)) return JSON.stringify(value ?? null);
+  return `{${Object.keys(plain).sort().map(key => `${JSON.stringify(key)}:${contentKey(plain[key])}`).join(',')}}`;
+};
+
+const appendUnderFreeKeys = (target, source, prefix) => {
+  const merged = Object.fromEntries(entriesOf(target).filter(([, value]) => value != null));
+  const known = new Set(Object.values(merged).map(contentKey));
+  let number = 1;
+  let added = 0;
+  entriesOf(source).forEach(([, value]) => {
+    if (value == null || known.has(contentKey(value))) return;
+    while (`${prefix}${String(number).padStart(2, '0')}` in merged) number += 1;
+    merged[`${prefix}${String(number).padStart(2, '0')}`] = value;
+    known.add(contentKey(value));
+    added += 1;
+  });
+  return { merged, added };
+};
+
+/**
+ * План переносу історії з `sourceCardId` на `targetCardId` (дубль закривають):
+ * цикли й рядки «Перевірити» отримувача лишаються під своїми ключами, з дубля
+ * додається лише те, чого в отримувача немає, під вільними ключами. З дубля
+ * історія знімається завжди, як і нотатка інспектора.
+ */
+export const planPregnancyHistoryTransfer = ({ sourceCardId, targetCardId, source, target }) => {
+  const patch = {};
+  if (!sourceCardId || !targetCardId || sourceCardId === targetCardId || !isPlainObject(source)) return { patch, moved: 0 };
+  const cycles = appendUnderFreeKeys(target?.cycles, source.cycles, 'c');
+  const verify = appendUnderFreeKeys(target?.verify, source.verify, 'v');
+  if (cycles.added || verify.added) {
+    const origin = target?.source || source.source;
+    patch[pregnancyHistoryPath(targetCardId)] = {
+      ...(isPlainObject(target) ? target : {}),
+      ...(origin ? { source: origin } : {}),
+      cycles: cycles.merged,
+      ...(Object.keys(verify.merged).length ? { verify: verify.merged } : {}),
+      updatedAt: Math.max(Number(source.updatedAt) || 0, Number(target?.updatedAt) || 0) || Date.now(),
+    };
+  }
+  patch[pregnancyHistoryPath(sourceCardId)] = null;
+  return { patch, moved: cycles.added + verify.added };
+};
+
+/** Рядки історії для таблиці порівняння: назва циклу й скільки в ньому подій. */
+export const describePregnancyHistory = history => {
+  if (!isPlainObject(history)) return [];
+  const cycles = entriesOf(history.cycles).filter(([, cycle]) => isPlainObject(cycle)).map(([key, cycle]) => (
+    `${cleanString(cycle.title) || key} · подій: ${entriesOf(cycle.events).filter(([, event]) => event != null).length}`
+  ));
+  const verify = entriesOf(history.verify).filter(([, line]) => line != null).length;
+  return verify ? [...cycles, `Перевірити: ${verify}`] : cycles;
+};

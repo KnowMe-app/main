@@ -290,7 +290,7 @@ const Actions = styled.div`
 `;
 
 // Колекції бази словами — поруч із сирим шляхом, який адмін упізнає в консолі.
-const COLLECTION_LABELS = Object.freeze({
+export const COLLECTION_LABELS = Object.freeze({
   matchingCards: 'картка стрічки',
   profileDetails: 'анкета',
   profileContacts: 'контакти',
@@ -327,6 +327,20 @@ const COLLECTION_LABELS = Object.freeze({
   'multiData/edits': 'доповнення',
   'multiData/editsByEditor': 'переліки доповнень',
   'multiData/editsHistory': 'журнал правок',
+  'multiData/editsContributors': 'учасники доповнень',
+  'multiData/profileProposals': 'чернетки й доповнення',
+  'multiData/inspectorNotes': 'нотатка інспектора',
+  'multiData/pregnancyHistory': 'історія вагітностей',
+  'multiData/programDislikes': 'сховані програми',
+  'multiData/utilities': 'комуналка',
+  'multiData/ownerMarksAt': 'версії позначок',
+  'multiData/likedAudienceAt': 'версія «лише для вподобаних»',
+  accountAliases: 'звʼязок акаунтів',
+  adminActivity: 'журнал дій адміна',
+  adminNotificationSettings: 'налаштування сповіщень',
+  latencyProbes: 'заміри швидкості',
+  likeNotifications: 'старі лічильники вподобань',
+  pushTokens: 'пристрої для сповіщень',
 });
 
 const formatKept = value => {

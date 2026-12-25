@@ -11,6 +11,7 @@ jest.mock('../config', () => ({
   fetchPublicProfileComments: jest.fn(async () => ({})),
   fetchUserComment: jest.fn(async () => null),
   fetchInspectorNote: jest.fn(async () => null),
+  fetchPregnancyHistory: jest.fn(async () => null),
   resolveOwnerMarkOwnerIds: jest.fn(async () => []),
   readOwnerMarksForCards: jest.fn(async () => ({})),
 }));
