@@ -11,6 +11,7 @@
  * (firebase emulators:exec піднімає локальну базу і віддає їй database.rules.json)
  */
 
+import { createRequire } from 'node:module';
 import {
   initializeTestEnvironment,
   assertSucceeds,
@@ -3453,6 +3454,27 @@ await it('журнал рішень: додає й стирає повний а�
     await assertFails(remove(ref(db(uid), root)));
   }
   await assertSucceeds(remove(ref(admin, root)));
+});
+
+await it('після злиття чернетку бачить і править головний акаунт, а другорядний — ні', async () => {
+  await setProposalWriter('unified');
+  const { transferProposals } = createRequire(import.meta.url)('../functions/proposalTransfer.js');
+  const { livePath, pending } = prepareCutover('mergedDraft01');
+  await assertSucceeds(set(ref(db(ORDINARY_VIEWER), livePath), pending));
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const root = context.database();
+    const outcome = await transferProposals({
+      read: async path => (await get(ref(root, path))).val(),
+      update: updates => update(ref(root), updates),
+    }, { from: ORDINARY_VIEWER, to: OUTSIDER, now: Date.now() });
+    if (!outcome.moved) throw new Error('чернетку не перенесено');
+  });
+  const movedPath = liveCreatePath(OUTSIDER, pending.cardId);
+  const moved = (await assertSucceeds(get(ref(db(OUTSIDER), movedPath)))).val();
+  const { transferredAt, ...record } = moved;
+  await assertSucceeds(set(ref(db(OUTSIDER), movedPath), { ...record, revision: record.revision + 1 }));
+  await assertFails(get(ref(db(ORDINARY_VIEWER), movedPath)));
+  await assertFails(set(ref(db(ORDINARY_VIEWER), livePath), pending));
 });
 
 await testEnv.cleanup();

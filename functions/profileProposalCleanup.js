@@ -98,7 +98,15 @@ const buildDraftCardUpdates = (root, cardIds, uid) => Object.fromEntries(
     .map(([cardId]) => [`${PROFILE_DRAFT_CARDS}/${cardId}`, null]),
 );
 
-const buildLiveProposalCleanup = (live, uid, cardIds) => ({
+// Злиття акаунтів лишає в журналі розглянутого старий uid тієї самої людини.
+const buildMergedHistoryUpdates = (live, mergedUids) => Object.assign({}, ...mergedUids.flatMap(uid => [
+  buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, new Set()),
+  buildHistoryUpdates(live?.history?.update, unified.updateHistory, uid, new Set()),
+  buildHistoryUpdates(live?.decisions, PROFILE_PROPOSAL_DECISIONS, uid, new Set()),
+]));
+
+const buildLiveProposalCleanup = (live, uid, cardIds, mergedUids = []) => ({
+  ...buildMergedHistoryUpdates(live, mergedUids),
   ...buildDraftCardUpdates(live?.cards, cardIds, uid),
   ...buildRelatedAuthorUpdates(live?.heads?.create, unified.create, uid, cardIds),
   ...buildRelatedCardUpdates(live?.heads?.update, unified.update, cardIds, editor => editor === uid),

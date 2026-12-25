@@ -550,7 +550,7 @@ exports.mergeAccountInto = onCall(
     if (secondary.uid === uid) return { status: 'already-merged' };
     try {
       const result = await mergeAccounts(accountMergeDeps(), { primaryUid: uid, secondaryUid: secondary.uid, via: 'id-token' });
-      logger.info('accounts merged', { status: result.status, reason: result.reason || '' });
+      logger.info('accounts merged', { status: result.status, reason: result.reason || '', proposals: result.proposals || null });
       if (result.status === 'merged') {
         await sendAccountMergedEmail({ secondaryUid: secondary.uid, primaryUid: result.primaryUid, language: (request.data || {}).language });
       }

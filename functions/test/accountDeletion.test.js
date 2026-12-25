@@ -637,3 +637,17 @@ test('очищення знімає події журналу адміна й к
     'search~other~-': 2,
   }, ids), { [`adminActivity/dedup/profile_edited~${UID}~${UID}`]: null });
 });
+
+test('очищення головного знімає й журнал його злитих акаунтів, а чужий лишає', () => {
+  const { buildLiveProposalCleanup } = require('../profileProposalCleanup');
+  const live = {
+    decisions: { card: { mine: { editorUserId: 'second' }, foreign: { editorUserId: 'other' } } },
+    history: { update: { card: { mine: { editorUserId: 'second' } } } },
+    cards: { card: { createdBy: 'second' } },
+  };
+  assert.deepEqual(buildLiveProposalCleanup(live, UID, new Set([UID]), ['second']), {
+    'multiData/profileProposals/live/decisions/card/mine': null,
+    [`${unifiedProposals.updateHistory}/card/mine`]: null,
+  });
+  assert.deepEqual(buildLiveProposalCleanup(live, UID, new Set([UID])), {});
+});

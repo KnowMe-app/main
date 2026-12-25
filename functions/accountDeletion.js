@@ -745,13 +745,17 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   let archive;
   let drafts;
   let owners;
+  let mergedUids = [];
   let draftIds = [];
   await step('drafts', async () => {
-    [drafts, owners, archive] = await Promise.all([
+    let aliases;
+    [drafts, owners, archive, aliases] = await Promise.all([
       read(`${legacyProposalPaths.create}/${uid}`),
       read(legacyProposalPaths.owners),
       read(PROFILE_PROPOSAL_ARCHIVE),
+      read('accountAliases'),
     ]);
+    mergedUids = Object.entries(aliases || {}).filter(([, alias]) => alias?.primary === uid).map(([id]) => id);
     draftIds = await verifyDraftCardIds(deps, uid, drafts, archive);
   });
   // Без обох наборів чернеток видалення могло б стерти доказ, потрібний
@@ -766,7 +770,7 @@ const purgeAccountData = async (deps, uid, { now = Date.now(), dryRun = false } 
   // Лишаємо голови та покажчики власника, доки чистяться залежні дані.
   // Після збою повтор ще може довести, яким чернеткам належать файли та індекси.
   const live = archive?.live;
-  const liveUpdates = buildLiveProposalCleanup(live, uid, cardIds);
+  const liveUpdates = buildLiveProposalCleanup(live, uid, cardIds, mergedUids);
   const sources = {
     [`${legacyProposalPaths.create}/${uid}`]: null,
     ...Object.fromEntries([...cardIds].map(id => [`${legacyProposalPaths.owners}/${id}`, null])),

@@ -603,3 +603,11 @@ test('тижневий звіт: «Чому видаляли акаунти» �
   assert.doesNotMatch(html, /не опублікували/);
   assert.doesNotMatch(activity.buildWeeklyReport([], NOON).html, /Чому видаляли/);
 });
+
+test('перенесена пропозиція не сповіщає адмінів, а її пізніша правка — так', () => {
+  const after = { fields: { city: {} }, transferredAt: 5 };
+  assert.deepEqual(activity.classifyDraftWrite({ cardId: 'c1', before: null, after }), []);
+  assert.deepEqual(activity.classifyEditsWrite({ cardId: 'c1', before: null, after }), []);
+  assert.equal(activity.classifyDraftWrite({ cardId: 'c1', before: after, after: { a: 1 } })[0].type, 'draft_updated');
+  assert.equal(activity.classifyEditsWrite({ cardId: 'c1', before: after, after: { a: 1 } }).length, 1);
+});
