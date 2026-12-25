@@ -1,6 +1,6 @@
 import { get, push, ref, set } from 'firebase/database';
 
-import { PROFILE_PROPOSAL_LIVE, usesUnifiedProposalStorage } from './profileProposalStoragePaths';
+import { PROFILE_PROPOSAL_LIVE } from './profileProposalStoragePaths';
 
 /**
  * Журнал рішень: хто з адмінів, коли й що прийняв, відхилив, опублікував чи
@@ -59,7 +59,7 @@ export const buildProposalDecision = ({
  */
 export const recordProposalDecision = async (database, input) => {
   const decision = buildProposalDecision(input);
-  if (!decision || !usesUnifiedProposalStorage) return false;
+  if (!decision) return false;
   try {
     const root = proposalDecisionsPath(decision.cardId);
     await set(ref(database, `${root}/${push(ref(database, root)).key}`), decision);
@@ -71,9 +71,9 @@ export const recordProposalDecision = async (database, input) => {
   }
 };
 
-/** Рішення про картку, найновіші першими. У старому сховищі журналу немає. */
+/** Рішення про картку, найновіші першими. */
 export const loadProposalDecisions = async (database, cardId) => {
-  if (!usesUnifiedProposalStorage || !cardId) return [];
+  if (!cardId) return [];
   const snapshot = await get(ref(database, proposalDecisionsPath(cardId)));
   return Object.entries(snapshot.val() || {})
     .map(([id, decision]) => ({ id, ...decision }))

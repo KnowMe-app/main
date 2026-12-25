@@ -18,7 +18,6 @@ import {
 import {
   loadOwnProfileMutations,
   loadProfileMutationHistory,
-  loadSharedProfileMutations,
   reserveProfileCardId,
 } from 'utils/profileMutations';
 import { getOverlayHistoryForCard, getOverlaysForCard } from 'utils/multiAccountEdits';
@@ -99,7 +98,6 @@ jest.mock('utils/profileMutations', () => ({
   loadOwnProfileMutations: jest.fn(async () => []),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
-  loadSharedProfileMutations: jest.fn(async () => []),
   reserveProfileCardId: jest.fn(() => 'new-card'),
   saveCreateProfileMutation: jest.fn(async () => ({ cardId: 'new-card', revision: 1, createdBy: 'editor-1' })),
 }));
@@ -146,7 +144,6 @@ beforeEach(() => {
   fetchProfileDraftById.mockResolvedValue(null);
   fetchProfileDraftMutationById.mockResolvedValue(null);
   loadOwnProfileMutations.mockResolvedValue([]);
-  loadSharedProfileMutations.mockResolvedValue([]);
   loadProfileMutationHistory.mockResolvedValue([]);
   getOverlaysForCard.mockResolvedValue({});
   getOverlayHistoryForCard.mockResolvedValue([]);

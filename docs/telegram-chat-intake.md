@@ -364,7 +364,7 @@ Do not rebuild this by hand in a new chat.
   note changes, the card id stays). Only the bot's note changes, never the
   profile. Not run with `--dry`; the log shows `edited` / `edited+appended`.
 - Plan and log contain personal data: keep them outside the repository.
-- Local QA of the result: `npm run start:unified`, login via
+- Local QA of the result: `npm start`, login via
   `scripts/qa-login.mjs`.
 
 ### Batch session prompt
@@ -732,7 +732,7 @@ telegram_intake.yaml per docs/telegram-chat-intake.md".
      including placeholder dates over exact ones (`{ from, to }`, or
      `{ added }` for array fields). `saveOverlayForUserCard` replaces the
      editor's whole layer for the card — merge with the existing
-     `multiData/edits/{cardId}/{uid}/fields` first;
+     `multiData/profileProposals/live/heads/update/{cardId}/{uid}/fields` first;
    - `myComment` → `setUserComment(cardId, text, uid)`; append to an
      existing note, never overwrite. For unmatched senders the first line
      (display name + date + time) lets the admin find the message and save

@@ -68,7 +68,7 @@ export const canReadProfileOutsideFeed = ({ profileId, viewerId } = {}) => {
 };
 
 /**
- * Власна чернетка картки (`multiData/profileMutations`, `operation: 'create'`).
+ * Власна чернетка картки (`multiData/profileProposals/live/heads/create`, `operation: 'create'`).
  *
  * Тіла в решті вузлів вона ще не має, тож питання «чи є картка в стрічці» до
  * неї не стосується: усе, що в ній є, — це те, що читач сам і набрав, і
@@ -84,7 +84,7 @@ export const isOwnProfileDraftCard = card => String(card?.__profileMutationOpera
  * не кладуть узагалі (`sanitizeMatchingCardForCache` — саме тому, що право на
  * них тримається на `feedDate` і протухає без відома браузера), а проєкція
  * стрічки їх не несе. Лишається рівно одне джерело — сам читач: власна
- * чернетка й власне доповнення (`multiData/edits/{картка}/{читач}`), яке
+ * чернетка й власне доповнення (`multiData/profileProposals/live/heads/update/{картка}/{читач}`), яке
  * лягає на картку перед показом.
  *
  * І саме тут кнопка зникала. Доповнюють здебільшого картку, знайдену за

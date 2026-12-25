@@ -3,7 +3,7 @@ import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { ProfileCreationWorkspace } from './ProfileCreationWorkspace';
-import { loadOwnProfileMutations, loadSharedProfileMutations } from 'utils/profileMutations';
+import { loadOwnProfileMutations } from 'utils/profileMutations';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
 import { renderWithNavigationSlot } from '../testUtils/renderWithNavigationSlot';
 
@@ -80,7 +80,6 @@ jest.mock('utils/profileMutations', () => ({
   loadOwnProfileMutations: jest.fn(async () => []),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
-  loadSharedProfileMutations: jest.fn(async () => []),
   reserveProfileCardId: jest.fn(() => 'new-card'),
   saveCreateProfileMutation: jest.fn(),
 }));
@@ -115,7 +114,6 @@ const PUBLISHED = {
 beforeEach(() => {
   jest.clearAllMocks();
   loadOwnProfileMutations.mockResolvedValue([DRAFT, PUBLISHED]);
-  loadSharedProfileMutations.mockResolvedValue([]);
 });
 
 // Ці перевірки описують український бік екрана — мову задаємо явно.

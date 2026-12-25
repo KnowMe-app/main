@@ -53,11 +53,11 @@ const CANONICAL = { userId: 'card-1', phone: '380509677493' };
 
 const mockReads = ({ canonical = CANONICAL, overlays = OVERLAYS, history = HISTORY } = {}) => {
   get.mockImplementation(async ({ path }) => {
-    if (path === 'multiData/edits/card-1/editorA') {
+    if (path === 'multiData/profileProposals/live/heads/update/card-1/editorA') {
       return { exists: () => Boolean(overlays.editorA), val: () => overlays.editorA || null };
     }
-    if (path === 'multiData/edits/card-1') return { exists: () => true, val: () => overlays };
-    if (path === 'multiData/editsHistory/card-1') return { exists: () => true, val: () => history };
+    if (path === 'multiData/profileProposals/live/heads/update/card-1') return { exists: () => true, val: () => overlays };
+    if (path === 'multiData/profileProposals/live/history/update/card-1') return { exists: () => true, val: () => history };
     if (path === 'profileContacts/card-1') return { exists: () => true, val: () => canonical };
     return { exists: () => false, val: () => null };
   });
@@ -156,7 +156,7 @@ describe('попередні версії правки', () => {
     });
 
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsHistory/card-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }),
       { h1: null },
     );
     expect(updateSearchId).toHaveBeenCalledWith(
@@ -167,7 +167,7 @@ describe('попередні версії правки', () => {
   it('лишає журнал для повтору, коли перевірка searchId не вдалася', async () => {
     get.mockImplementation(async ({ path }) => {
       if (path === 'profileContacts/card-1') throw new Error('network');
-      if (path === 'multiData/editsHistory/card-1') return { exists: () => true, val: () => HISTORY };
+      if (path === 'multiData/profileProposals/live/history/update/card-1') return { exists: () => true, val: () => HISTORY };
       return { exists: () => false, val: () => null };
     });
 
@@ -180,7 +180,7 @@ describe('попередні версії правки', () => {
     })).rejects.toThrow('network');
 
     expect(update).not.toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsHistory/card-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }),
       expect.anything(),
     );
   });
@@ -196,7 +196,7 @@ describe('попередні версії правки', () => {
 
     expect(updateSearchId).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsHistory/card-1' }), { h1: null },
+      expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }), { h1: null },
     );
   });
 
@@ -250,7 +250,7 @@ describe('withdrawn overlay aliases', () => {
     const overlays = { ...OVERLAYS };
     mockReads({ overlays, history: {} });
     remove.mockImplementation(async ({ path }) => {
-      if (path === 'multiData/edits/card-1/editorA') delete overlays.editorA;
+      if (path === 'multiData/profileProposals/live/heads/update/card-1/editorA') delete overlays.editorA;
     });
 
     await removeOverlayForUserCard({ cardUserId: 'card-1', editorUserId: 'editorA' });
@@ -265,7 +265,7 @@ describe('withdrawn overlay aliases', () => {
     const overlays = { ...OVERLAYS };
     mockReads({ overlays });
     remove.mockImplementation(async ({ path }) => {
-      if (path === 'multiData/edits/card-1/editorA') delete overlays.editorA;
+      if (path === 'multiData/profileProposals/live/heads/update/card-1/editorA') delete overlays.editorA;
     });
 
     await removeOverlayForUserCard({ cardUserId: 'card-1', editorUserId: 'editorA' });
@@ -292,17 +292,17 @@ describe('рішення адміна не лишає слідів', () => {
 
     expect(push).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsHistory/card-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }),
       { h2: null },
     );
   });
 
   it('повідомляє про збій очищення журналу', async () => {
     get.mockImplementation(async ({ path }) => {
-      if (path === 'multiData/edits/card-1/editorA') {
+      if (path === 'multiData/profileProposals/live/heads/update/card-1/editorA') {
         return { exists: () => true, val: () => OVERLAYS.editorA };
       }
-      if (path === 'multiData/editsHistory/card-1') throw new Error('history unavailable');
+      if (path === 'multiData/profileProposals/live/history/update/card-1') throw new Error('history unavailable');
       return { exists: () => false, val: () => null };
     });
 
@@ -320,6 +320,11 @@ describe('шар, який дублює картку', () => {
   it('знімається, щойно картка містить те саме значення', async () => {
     const canonical = { userId: 'card-1', phone: ['380509677493', '380503355666'] };
     mockReads({ canonical });
+    onValue.mockImplementation((target, listener) => { listener(); return jest.fn(); });
+    runTransaction.mockImplementation(async (target, updater) => {
+      const next = updater(OVERLAYS.editorA);
+      return { committed: next !== undefined, snapshot: { val: () => next } };
+    });
 
     const pruned = await pruneOverlaysMatchingCanonical({
       cardUserId: 'card-1',
@@ -386,7 +391,7 @@ describe('запис журналу з кількома значеннями', (
       action: 'accept',
     });
 
-    const historyUpdate = update.mock.calls.find(([target]) => target.path === 'multiData/editsHistory/card-1');
+    const historyUpdate = update.mock.calls.find(([target]) => target.path === 'multiData/profileProposals/live/history/update/card-1');
     expect(historyUpdate[1]).toEqual({
       m1: null,
       'rewritten-1': expect.objectContaining({
@@ -424,7 +429,7 @@ describe('запис журналу з кількома значеннями', (
       action: 'discard',
     });
 
-    const historyUpdate = update.mock.calls.find(([target]) => target.path === 'multiData/editsHistory/card-1');
+    const historyUpdate = update.mock.calls.find(([target]) => target.path === 'multiData/profileProposals/live/history/update/card-1');
     expect(historyUpdate[1]).toEqual({ solo: null });
   });
 });
@@ -468,7 +473,7 @@ describe('paired list decisions', () => {
       proposal: { revision: 2, replacements: JSON.stringify({ phone: [second] }) },
     });
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsHistory/card-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }),
       { revised: null, 'entry-new': { ...revised, change: { ...remaining, replacements: [second] } } },
     );
   });

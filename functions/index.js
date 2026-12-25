@@ -55,9 +55,9 @@ const { mergeAccounts, resolveAccountOnSignIn, unlinkMergedAccount } = require('
 const { renderAccountMergedEmail } = require('./emails/accountMerged');
 const {
   PROFILE_PROPOSAL_CONTROL,
-  LEGACY_PROFILE_PROPOSAL_PATHS,
   UNIFIED_PROFILE_PROPOSAL_PATHS,
   claimProposalCleanup,
+  hasProposalCleanup,
   releaseProposalCleanup,
   shouldRecordProposalWrite,
 } = require('./profileProposalStorage');
@@ -765,7 +765,7 @@ exports.purgeDeletedAccount = onCall(
     if (leaseToken) {
       const now = Date.now();
       const result = await control.transaction(current => claimProposalCleanup(current, leaseToken, now));
-      if (!result.committed) throw new HttpsError('unavailable', 'Account cleanup is temporarily unavailable.');
+      if (!result.committed || !hasProposalCleanup(result.snapshot.val(), leaseToken)) throw new HttpsError('unavailable', 'Account cleanup is temporarily unavailable.');
     }
 
     let result;
@@ -1078,30 +1078,24 @@ const ACTIVITY_TRIGGER_OPTIONS = {
   maxInstances: 5,
 };
 
-const activityTrigger = (ref, classify, actorParam, writer) => onValueWritten(
+const activityTrigger = (ref, classify, actorParam, { proposals = false } = {}) => onValueWritten(
   { ...ACTIVITY_TRIGGER_OPTIONS, ref },
   async event => {
     const events = classify({ ...event.params, before: event.data.before.val(), after: event.data.after.val(), now: Date.now(), authType: event.authType });
     if (!events.length) return;
-    if (writer) {
+    if (proposals) {
       const control = (await getDatabase().ref(PROFILE_PROPOSAL_CONTROL).get()).val();
-      if (!shouldRecordProposalWrite(control, writer, event.time)) return;
+      if (!shouldRecordProposalWrite(control, event.time)) return;
     }
     await recordActivity(events, event, actorParam ? event.params[actorParam] : '');
   },
 );
 
-exports.recordAdminActivityEdits = activityTrigger(
-  `${LEGACY_PROFILE_PROPOSAL_PATHS.update}/{cardId}/{editorId}`, adminActivity.classifyEditsWrite, 'editorId', 'legacy',
-);
-exports.recordAdminActivityDrafts = activityTrigger(
-  `${LEGACY_PROFILE_PROPOSAL_PATHS.create}/{authorId}/{cardId}`, adminActivity.classifyDraftWrite, 'authorId', 'legacy',
-);
 exports.recordAdminActivityUnifiedProposalUpdates = activityTrigger(
-  `${UNIFIED_PROFILE_PROPOSAL_PATHS.update}/{cardId}/{editorId}`, adminActivity.classifyEditsWrite, 'editorId', 'unified',
+  `${UNIFIED_PROFILE_PROPOSAL_PATHS.update}/{cardId}/{editorId}`, adminActivity.classifyEditsWrite, 'editorId', { proposals: true },
 );
 exports.recordAdminActivityUnifiedProposalCreates = activityTrigger(
-  `${UNIFIED_PROFILE_PROPOSAL_PATHS.create}/{authorId}/{cardId}`, adminActivity.classifyDraftWrite, 'authorId', 'unified',
+  `${UNIFIED_PROFILE_PROPOSAL_PATHS.create}/{authorId}/{cardId}`, adminActivity.classifyDraftWrite, 'authorId', { proposals: true },
 );
 exports.recordAdminActivityContacts = activityTrigger(
   'multiData/contactViews/{viewerId}/{cardId}', adminActivity.classifyContactWrite, 'viewerId',

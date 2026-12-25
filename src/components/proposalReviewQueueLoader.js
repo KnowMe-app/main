@@ -15,7 +15,7 @@ import { hasFilledProfileDraftData } from 'utils/profileDraftContent';
 import { INDEXABLE_DRAFT_STATUSES } from 'utils/profileDraftIndexing';
 import { loadProfileMutation } from 'utils/profileMutations';
 import { profileProposalService } from 'utils/profileProposalRepository';
-import { profileProposalPaths, usesUnifiedProposalStorage } from 'utils/profileProposalStoragePaths';
+import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
 import { draftProposalToRecentCard } from 'utils/recentChangesList';
 import { auth, database, fetchMatchingCardsByIds, fetchUsersByIds } from './config';
 import { listNodeKeys } from './flowOwnersRemote';
@@ -49,18 +49,16 @@ const readCreateRefs = async () => {
   const refs = await Promise.all(lists.flat().map(async ({ cardId, createdBy }) => {
     const item = { key: refKey('create', cardId, createdBy), operation: 'create', cardId, createdBy };
     // Час правки чернетки — у її публічній картці.
-    const cardUpdatedAt = usesUnifiedProposalStorage
-      ? await readValue(`${getProfileDraftCardPath(cardId)}/updatedAt`).catch(() => null)
-      : null;
+    const cardUpdatedAt = await readValue(`${getProfileDraftCardPath(cardId)}/updatedAt`).catch(() => null);
     if (cardUpdatedAt) return { ...item, updatedAt: Number(cardUpdatedAt) };
     // Без картки лишаються прийняті чернетки (їхній запис — архів, у черзі йому
-    // не місце), заведені до появи карток і старе сховище: питаємо сам запис.
+    // не місце) й заведені до появи карток: питаємо сам запис.
     const recordPath = `${profileProposalPaths.create}/${createdBy}/${cardId}`;
     const [status, updatedAt] = await Promise.all([
       readValue(`${recordPath}/status`), readValue(`${recordPath}/updatedAt`),
     ]);
     if (status === 'accepted') return null;
-    return { ...item, updatedAt: Number(updatedAt) || 0, withoutCard: usesUnifiedProposalStorage };
+    return { ...item, updatedAt: Number(updatedAt) || 0, withoutCard: true };
   }));
   return refs.filter(Boolean);
 };

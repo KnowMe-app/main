@@ -3,40 +3,14 @@
 const {
   PROFILE_DRAFT_CARDS,
   PROFILE_PROPOSAL_DECISIONS,
-  PROFILE_PROPOSAL_ARCHIVE,
-  LEGACY_PROFILE_PROPOSAL_PATHS: legacy,
   UNIFIED_PROFILE_PROPOSAL_PATHS: unified,
 } = require('./profileProposalStorage');
 
 const entries = value => (value && typeof value === 'object' ? Object.entries(value) : []);
 
-const parseRecord = value => {
-  if (typeof value !== 'string') return null;
-  try { return JSON.parse(value); } catch { return null; }
-};
-
-const archivedAddress = record => {
-  if (typeof record?.sourcePath !== 'string') return [];
-  const [multiData, collection, parent, child] = record.sourcePath.split('/');
-  return multiData === 'multiData' ? [collection, parent, child] : [];
-};
-
 const isHistoryActor = (record, uid) => (
   record?.editorUserId === uid || record?.actorUid === uid || record?.createdBy === uid
 );
-
-// Архів підтверджує колізію, але право видалити саму картку доводять
-// лише наявні голови пропозицій разом із перевіркою профілю й Auth.
-const archivedDraftOwners = archive => {
-  const owners = new Map();
-  for (const [, record] of [...entries(archive?.records), ...entries(archive?.unmapped)]) {
-    const [collection, author, card] = archivedAddress(record);
-    if (collection !== 'profileMutations' || !author || !card) continue;
-    if (!owners.has(card)) owners.set(card, new Set());
-    owners.get(card).add(author);
-  }
-  return owners;
-};
 
 const buildRelatedCardUpdates = (root, path, cardIds, matches) => {
   const updates = {};
@@ -118,53 +92,6 @@ const buildLiveProposalCleanup = (live, uid, cardIds, mergedUids = []) => ({
   ...buildRelationshipUpdates({ ...live, byEditor: live?.targetsByEditor }, unified, uid, cardIds),
 });
 
-const matchesArchivedProposal = (record, uid, cardIds) => {
-  const [collection, parent, child] = archivedAddress(record);
-  if (collection === 'profileMutations') return parent === uid || cardIds.has(child);
-  if (collection === 'edits') return child === uid || cardIds.has(parent);
-  return false;
-};
-
-const buildArchiveProposalCleanup = (archive, uid, cardIds) => {
-  const updates = {};
-  const removedKeys = new Set();
-  for (const [id, record] of entries(archive?.records)) {
-    if (!matchesArchivedProposal(record, uid, cardIds)) continue;
-    removedKeys.add(id);
-    updates[`${PROFILE_PROPOSAL_ARCHIVE}/records/${id}`] = null;
-  }
-  for (const [id, record] of entries(archive?.unmapped)) {
-    if (matchesArchivedProposal(record, uid, cardIds)) updates[`${PROFILE_PROPOSAL_ARCHIVE}/unmapped/${id}`] = null;
-  }
-  for (const [id, record] of entries(archive?.history)) {
-    const [, sourceCardId] = archivedAddress(record);
-    if (cardIds.has(record?.cardId) || cardIds.has(sourceCardId)
-      || removedKeys.has(record?.proposalKey) || isHistoryActor(parseRecord(record?.entryJson), uid)) {
-      updates[`${PROFILE_PROPOSAL_ARCHIVE}/history/${id}`] = null;
-    }
-  }
-
-  const relationshipPaths = Object.fromEntries(Object.entries(legacy).map(([key, path]) => [
-    key, `${PROFILE_PROPOSAL_ARCHIVE}/legacyRelationships/${path.split('/').at(-1)}`,
-  ]));
-  const relationships = archive?.legacyRelationships;
-  return {
-    ...updates,
-    ...buildRelationshipUpdates({
-      byEditor: relationships?.editsByEditor,
-      contributors: relationships?.editsContributors,
-      identityClaims: relationships?.profileIdentityClaims,
-      owners: relationships?.profileMutationOwners,
-    }, relationshipPaths, uid, cardIds),
-  };
-};
-
 module.exports = {
-  archivedDraftOwners,
-  buildArchiveProposalCleanup,
-  buildContributorUpdates,
-  buildDraftOwnerUpdates,
-  buildHistoryUpdates,
   buildLiveProposalCleanup,
-  isHistoryActor,
 };

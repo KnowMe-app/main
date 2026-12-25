@@ -1,11 +1,12 @@
-const { get, push, ref, remove, set, update } = require('firebase/database');
+const { get, onValue, push, ref, remove, runTransaction, update } = require('firebase/database');
 
 jest.mock('firebase/database', () => ({
   get: jest.fn(),
+  onValue: jest.fn(),
   push: jest.fn(() => ({ key: 'history-entry' })),
   ref: jest.fn((db, path) => ({ db, path })),
   remove: jest.fn(),
-  set: jest.fn(),
+  runTransaction: jest.fn(),
   update: jest.fn(),
 }));
 
@@ -58,18 +59,24 @@ describe('multiAccountEdits storage structure', () => {
     jest.clearAllMocks();
     ref.mockImplementation((db, path) => ({ db, path }));
     push.mockImplementation(() => ({ key: 'history-entry' }));
+    onValue.mockImplementation((_ref, listener) => { listener(); return () => {}; });
+    runTransaction.mockImplementation(async (_ref, change) => {
+      const value = change(null);
+      return { committed: true, snapshot: { exists: () => value != null, val: () => value } };
+    });
   });
 
   it('removes exactly one overlay history journal entry', async () => {
     await removeOverlayHistoryEntry({ cardUserId: 'card-1', entryId: 'history-2' });
 
     expect(remove).toHaveBeenCalledWith(expect.objectContaining({
-      path: 'multiData/editsHistory/card-1/history-2',
+      path: 'multiData/profileProposals/live/history/update/card-1/history-2',
     }));
   });
 
   it('saves overlay under cardUserId/editorUserId path', async () => {
     await saveOverlayForUserCard({
+      expectedCurrent: null,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: {
@@ -78,8 +85,9 @@ describe('multiAccountEdits storage structure', () => {
       },
     });
 
-    expect(set).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editor-1' }),
+    const [target, change] = runTransaction.mock.calls[0];
+    expect(target.path).toBe('multiData/profileProposals/live/heads/update/card-1/editor-1');
+    expect(change(null)).toEqual(
       expect.objectContaining({
         cardUserId: 'card-1',
         editorUserId: 'editor-1',
@@ -97,13 +105,14 @@ describe('multiAccountEdits storage structure', () => {
    */
   it('records the card in the editor own overlay index', async () => {
     await saveOverlayForUserCard({
+      expectedCurrent: null,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: { phone: { added: ['380501112233'] } },
     });
 
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsByEditor/editor-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/targetsByEditor/editor-1' }),
       { 'card-1': expect.any(Number) },
     );
   });
@@ -114,7 +123,7 @@ describe('multiAccountEdits storage structure', () => {
     await removeOverlayForUserCard({ editorUserId: 'editor-1', cardUserId: 'card-1' });
 
     expect(remove).toHaveBeenCalledWith(expect.objectContaining({
-      path: 'multiData/editsByEditor/editor-1/card-1',
+      path: 'multiData/profileProposals/live/targetsByEditor/editor-1/card-1',
     }));
   });
 
@@ -157,7 +166,7 @@ describe('multiAccountEdits storage structure', () => {
     });
 
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsByEditor/editor-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/targetsByEditor/editor-1' }),
       { 'card-legacy': expect.any(Number) },
     );
   });
@@ -199,13 +208,14 @@ describe('multiAccountEdits storage structure', () => {
     get.mockResolvedValueOnce({ exists: () => false });
 
     await saveOverlayForUserCard({
+      expectedCurrent: null,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: { phone: { removed: ['111'] } },
     });
 
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsHistory/card-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/history/update/card-1' }),
       {
         'history-entry': expect.objectContaining({
           action: 'edit',
@@ -224,13 +234,14 @@ describe('multiAccountEdits storage structure', () => {
     get.mockResolvedValueOnce({ exists: () => false });
 
     await saveOverlayForUserCard({
+      expectedCurrent: null,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: { phone: { added: ['222'] } },
     });
 
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/editsContributors/card-1' }),
+      expect.objectContaining({ path: 'multiData/profileProposals/live/contributors/card-1' }),
       { 'editor-1': expect.any(Number) },
     );
   });
@@ -242,6 +253,7 @@ describe('multiAccountEdits storage structure', () => {
     get.mockResolvedValueOnce({ exists: () => false });
 
     await saveOverlayForUserCard({
+      expectedCurrent: null,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: {
@@ -256,8 +268,8 @@ describe('multiAccountEdits storage structure', () => {
     });
 
     expect(updateSearchId.mock.calls).toEqual([
-      ['phone', '380505553344', 'card-1', 'add'],
-      ['surname', 'Бугаренко', 'card-1', 'add'],
+      ['phone', '380505553344', 'card-1', 'add', { verify: true }],
+      ['surname', 'Бугаренко', 'card-1', 'add', { verify: true }],
     ]);
   });
 
@@ -284,7 +296,7 @@ describe('multiAccountEdits storage structure', () => {
 
     const overlays = await getOverlaysForCard('card-1');
 
-    expect(get).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/edits/card-1' }));
+    expect(get).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/profileProposals/live/heads/update/card-1' }));
     expect(Object.keys(overlays)).toEqual(['editorA', 'editorB']);
     expect(overlays.editorA.fields.name.to).toBe('b');
   });
@@ -335,23 +347,21 @@ describe('multiAccountEdits storage structure', () => {
 
   it('removes only the selected author’s proposal', async () => {
     await removeOverlayForUserCard({ editorUserId: 'editor-1', cardUserId: 'card-1' });
-    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/edits/card-1/editor-1' }));
+    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ path: 'multiData/profileProposals/live/heads/update/card-1/editor-1' }));
   });
 
   it('does not save overlay with technical-only fields', async () => {
-    await saveOverlayForUserCard({
+    await expect(saveOverlayForUserCard({
+      expectedCurrent: null,
       editorUserId: 'editor-1',
       cardUserId: 'card-1',
       fields: {
         lastAction: { from: 1, to: 2 },
         cachedAt: { from: 1, to: 2 },
       },
-    });
+    })).rejects.toMatchObject({ code: 'INVALID_DRAFT' });
 
-    expect(remove).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'multiData/edits/card-1/editor-1' }),
-    );
-    expect(set).not.toHaveBeenCalled();
+    expect(runTransaction).not.toHaveBeenCalled();
   });
 });
 

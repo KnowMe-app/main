@@ -14,7 +14,6 @@ import {
   loadOwnProfileMutations,
   loadProfileMutationHistory,
   purgeProfileMutationHistoryValue,
-  loadSharedProfileMutations,
 } from 'utils/profileMutations';
 import { createEditorSnapshot } from 'utils/profileProposalEditor';
 import { READONLY_ADMIN_UIDS } from 'utils/accessLevel';
@@ -132,7 +131,6 @@ jest.mock('utils/profileMutations', () => ({
   loadOwnProfileMutations: jest.fn(),
   loadProfileMutationHistory: jest.fn(),
   purgeProfileMutationHistoryValue: jest.fn(),
-  loadSharedProfileMutations: jest.fn(),
   reserveProfileCardId: jest.fn(() => 'new-card'),
 }));
 
@@ -174,7 +172,6 @@ beforeEach(() => {
   fetchUsersByIds.mockResolvedValue({ 'editor-1': { name: 'Оля', surname: 'Р.' } });
   setDrafts([draftMutation]);
   loadOwnProfileMutations.mockResolvedValue([]);
-  loadSharedProfileMutations.mockResolvedValue([]);
   loadProfileMutationHistory.mockResolvedValue([]);
   getOverlayHistoryForCard.mockResolvedValue([
     { entryId: 'h1', fieldName: 'name', at: 10, action: 'edit', editorUserId: 'author-1', change: { from: '', to: "Ім'я5" } },

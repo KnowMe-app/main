@@ -1994,7 +1994,7 @@ export const TopBlock = ({
     let toastMsg = 'Не вдалося завантажити дані';
     try {
       // Перечитується те джерело, де анкета справді лежить: у чернетки це
-      // `multiData/profileMutations`, а не вузли готової анкети — ті для неї
+      // `multiData/profileProposals/live/heads/create`, а не вузли готової анкети — ті для неї
       // порожні, і доти тут виходило «Свіжі дані відсутні» над старим знімком.
       fresh = await fetchProfileRecordById(cardData.userId, {
         prefer: isDraftProfileRecord(cardData) ? 'draft' : '',
@@ -2428,7 +2428,7 @@ export const TopBlock = ({
               {cardData.lastAction && <span>{formatDateToDisplay(normalizeLastAction(cardData.lastAction))}</span>}
               {cardData.lastAction && cardData.userId && <span>·</span>}
               {cardData.userId && (
-                // Чернетка лежить не в `users`, а в `multiData/profileMutations`:
+                // Чернетка лежить не в `users`, а в `multiData/profileProposals/live/heads/create`:
                 // посилання веде туди, де її дані справді є.
                 <a
                   href={getDraftRecordDataSegments(cardData)

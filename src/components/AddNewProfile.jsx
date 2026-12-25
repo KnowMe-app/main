@@ -2802,7 +2802,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
 
     // Чернетка у формі — це знімок, узятий з видачі пошуку чи з кеша карток,
     // а автор править її далі. Перечитується вона за власною адресою
-    // (`multiData/profileMutations/{автор}/{картка}`, один точковий запит), і
+    // (`multiData/profileProposals/live/heads/create/{автор}/{картка}`, один точковий запит), і
     // новіша ревізія заміняє знімок — доки адмін сам нічого не змінив.
     // Вузли готової анкети тут питати нема чого: у чернетки їх немає, і
     // відповідь «порожньо» лишала б на екрані старе.
@@ -4671,7 +4671,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         return [node, Object.keys(value).length];
       }));
 
-      // Чернетки лежать не у вузлах анкет, а в `multiData/profileMutations` —
+      // Чернетки лежать не у вузлах анкет, а в `multiData/profileProposals/live/heads/create` —
       // і без них локально зібраний `searchId` знищив би записи, якими
       // чернетки боронять себе від дубля.
       const draftsSnapshot = await get(ref(database, PROFILE_DRAFTS_INDEX_NODE));

@@ -6,7 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HistoricalFieldEdit, ProfileCreationWorkspace } from './ProfileCreationWorkspace';
 import { buildFieldVersionHistory } from 'utils/draftFieldEdits';
 import { applyOverlayToCard, buildOverlayFromDraft } from 'utils/multiAccountEdits';
-import { loadOwnProfileMutations, loadSharedProfileMutations } from 'utils/profileMutations';
+import { loadOwnProfileMutations } from 'utils/profileMutations';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
 
 jest.mock('utils/profileProposalRepository', () => ({
@@ -73,7 +73,6 @@ jest.mock('utils/profileMutations', () => ({
   acceptCreateProfileMutation: jest.fn(),
   getEffectiveProfile: ({ mutation }) => mutation.data,
   loadOwnProfileMutations: jest.fn(async () => []),
-  loadSharedProfileMutations: jest.fn(async () => []),
   rejectCreateProfileMutation: jest.fn(),
   reserveProfileCardId: jest.fn(() => 'new-card'),
   saveCreateProfileMutation: jest.fn(),
@@ -104,8 +103,7 @@ const sharedDraft = {
 };
 
 const openSharedDraft = async () => {
-  loadOwnProfileMutations.mockResolvedValue([]);
-  loadSharedProfileMutations.mockResolvedValue([sharedDraft]);
+  loadOwnProfileMutations.mockResolvedValue([sharedDraft]);
   render(<ProfileCreationWorkspace />);
   fireEvent.click(await screen.findByRole('button', { name: 'Шукати (тест)' }));
   fireEvent.click(await screen.findByRole('button', { name: /^Відкрити: / }));
@@ -215,8 +213,7 @@ describe('ProfileCreationWorkspace history tones', () => {
 // людину, якої в анкеті організації немає.
 describe('чернетка агенції питає себе мовою своєї ролі', () => {
   it('називає розділ роллю й не питає по батькові', async () => {
-    loadOwnProfileMutations.mockResolvedValue([]);
-    loadSharedProfileMutations.mockResolvedValue([{ ...sharedDraft, data: { ...sharedDraft.data, role: 'ag' } }]);
+    loadOwnProfileMutations.mockResolvedValue([{ ...sharedDraft, data: { ...sharedDraft.data, role: 'ag' } }]);
     render(<ProfileCreationWorkspace />);
     fireEvent.click(await screen.findByRole('button', { name: 'Шукати (тест)' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Відкрити: / }));

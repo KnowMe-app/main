@@ -66,14 +66,7 @@ jobs:
           (cd functions && npm ci && npm test)
 
       - name: Build
-        env:
-          REACT_APP_PROFILE_PROPOSAL_STORAGE: unified
-        run: |
-          case "$REACT_APP_PROFILE_PROPOSAL_STORAGE" in
-            legacy|unified) ;;
-            *) echo '::error::REACT_APP_PROFILE_PROPOSAL_STORAGE must be legacy or unified'; exit 1 ;;
-          esac
-          npm run build
+        run: npm run build
 
       - name: Deploy 🚀
         uses: JamesIves/github-pages-deploy-action@v4

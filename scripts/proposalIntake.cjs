@@ -189,7 +189,6 @@ const bootstrap = ({ uid = INSPECTOR_UID, appName = 'proposal-intake' } = {}) =>
   }
   process.env.NODE_ENV = 'test';
   process.env.BABEL_ENV = 'test';
-  process.env.REACT_APP_PROFILE_PROPOSAL_STORAGE = 'unified';
   const fnReq = Module.createRequire(path.join(ROOT, 'functions/package.json'));
   const rootReq = Module.createRequire(path.join(ROOT, 'package.json'));
   const { initializeApp, cert } = fnReq('firebase-admin/app');
@@ -238,7 +237,7 @@ const bootstrap = ({ uid = INSPECTOR_UID, appName = 'proposal-intake' } = {}) =>
     service: src('utils/profileProposalRepository').profileProposalService,
     buildEditorProposal: src('utils/profileProposalEditor').buildEditorProposal,
     reserveProfileCardId: src('utils/profileMutations').reserveProfileCardId,
-    updateHistoryPath: src('utils/profileProposalStoragePaths').UNIFIED_PROFILE_PROPOSAL_PATHS.updateHistory,
+    updateHistoryPath: src('utils/profileProposalStoragePaths').profileProposalPaths.updateHistory,
     schema: src('utils/profileNodeSchema'),
   };
 };

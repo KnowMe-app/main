@@ -27,8 +27,9 @@ beforeEach(() => {
   )));
   ref.mockImplementation((db, path) => path);
   get.mockImplementation(async path => {
-    const [field, cardId] = path.split('/').reverse();
-    const value = records[cardId]?.[field] ?? null;
+    const [field, cardId, parent] = path.split('/').reverse();
+    // Прийнята чернетка картки не має.
+    const value = (parent === 'cards' && records[cardId]?.status === 'accepted') ? null : records[cardId]?.[field] ?? null;
     return { exists: () => value !== null, val: () => value };
   });
   listNodeKeys.mockImplementation(async path => (

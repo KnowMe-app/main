@@ -25,10 +25,10 @@ jest.mock('components/config', () => ({
 
 const creatorUid = 'author-1';
 const phone = '380501112201';
-const identityPath = `multiData/profileIdentityClaims/phone_${phone}`;
+const identityPath = `multiData/profileProposals/live/identityClaims/phone_${phone}`;
 const searchPath = `searchId/${phone}/phone`;
-const mutationPath = cardId => `multiData/profileMutations/${creatorUid}/${cardId}`;
-const historyPath = cardId => `multiData/profileMutationHistory/${cardId}`;
+const mutationPath = cardId => `multiData/profileProposals/live/heads/create/${creatorUid}/${cardId}`;
+const historyPath = cardId => `multiData/profileProposals/live/history/create/${cardId}`;
 const snapshot = value => ({ exists: () => value != null, val: () => value ?? null });
 
 describe('create draft lifecycle before publication', () => {
@@ -78,7 +78,8 @@ describe('create draft lifecycle before publication', () => {
 
     expect(Object.fromEntries(stored)).toEqual({
       [mutationPath(cardId)]: expect.objectContaining({ cardId }),
-      [`multiData/profileMutationOwners/${cardId}`]: creatorUid,
+      [`multiData/profileProposals/live/cards/${cardId}`]: expect.objectContaining({ createdBy: creatorUid, status: 'pendingReview' }),
+      [`multiData/profileProposals/live/owners/${cardId}`]: creatorUid,
       [identityPath]: cardId,
       [searchPath]: cardId,
     });

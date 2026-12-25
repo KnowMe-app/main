@@ -57,7 +57,6 @@ import {
   getProfileMutationOwnerPath,
 } from '../utils/profileDraftIndexing';
 import { getProfileDraftCardPath, profileDraftCardToMutation } from '../utils/profileDraftCard';
-import { usesUnifiedProposalStorage } from '../utils/profileProposalStoragePaths';
 import {
   SEARCH_ID_INDEXED_FIELDS,
   SEARCH_ID_ROOT,
@@ -414,7 +413,7 @@ export const loadProfilesFromNodesForIndexing = async (options = {}) => {
  * `searchId` — навпаки: саме туди її кладе `saveCreateProfileMutation`, і саме
  * звідти перевіряється «чи такий контакт уже заведено».
  *
- * Читання кореня `multiData/profileMutations` має лише адмін — а перебудова
+ * Читання кореня `multiData/profileProposals/live/heads/create` має лише адмін — а перебудова
  * індексу і є адмінською операцією. Відмова не валить перебудову: краще індекс
  * без чернеток, ніж жодного, але мовчати про це не можна.
  */
@@ -435,7 +434,7 @@ export const loadProfileDraftsForIndexing = async () => {
  * Сама чернетка пише свою пару на кожному збереженні (`indexDraftOwner`), тож
  * нові картки мапа дістає сама. Старі ж лежать без неї — і доти знайти їх може
  * лише автор та службовий читач, тобто рівно та поломка, заради якої мапа й
- * зʼявилась. Читання кореня `multiData/profileMutations` адмінське, тож запускає
+ * зʼявилась. Читання кореня `multiData/profileProposals/live/heads/create` адмінське, тож запускає
  * це адмін — чекбоксом «Автори чернеток» у панелі індексації на
  * `AddNewProfile`.
  *
@@ -3946,7 +3945,7 @@ const collectDraftOwnersByCardId = (mutationsByCreator = {}) => {
 };
 
 // Розгорнута чернетка несе з собою адресу свого джерела: хто автор
-// (`multiData/profileMutations/{автор}/{картка}`) і яка ревізія прочитана.
+// (`multiData/profileProposals/live/heads/create/{автор}/{картка}`) і яка ревізія прочитана.
 // Без них екран, що отримав чернетку з видачі, не мав як ні перечитати її, ні
 // записати назад — і писав у вузли готової анкети, яких у чернетки немає
 // (див. `utils/profileRecordSource.js`).
@@ -3977,13 +3976,13 @@ const expandProfileDraft = (cardId, mutation, viewerId) => {
  *
  * Шлях до чернетки починається з автора, а пошук дає самий лише id картки,
  * тож доти прочитати знайдену **чужу** чернетку можна було єдиним способом:
- * узяти `multiData/profileMutations` цілим вузлом. Право на це має лише адмін
+ * узяти `multiData/profileProposals/live/heads/create` цілим вузлом. Право на це має лише адмін
  * — тобто той, кому відкрито «хто що завів по всій базі». Звичайний читач на той самий точний номер бачив «Не знайшов» і
  * заготовку «Створити нову», а натиснувши її, діставав `DUPLICATE_PROFILE`:
  * номер тримає заявка на унікальність. Пошук казав «такої немає» рівно там, де
  * вона є.
  *
- * Для доступної чернетки автора називає `multiData/profileMutationOwners/{картка}`.
+ * Для доступної чернетки автора називає `multiData/profileProposals/live/owners/{картка}`.
  * Читання коштує два точкові запити замість вузла на всю базу.
  * Для адміна й інспектора старий
  * вузол лишився запасним джерелом адреси до появи мапи авторів. Після цього
@@ -4045,7 +4044,6 @@ const showProfileDraftHit = async (cardId, mutation, viewerId) => {
  * автору. Система не чекає адміна: знайдене видно одразу, але обмежено.
  */
 const readProfileDraftCardAt = async (cardId, viewerId) => {
-  if (!usesUnifiedProposalStorage) return null;
   try {
     const snapshot = await get(ref2(database, getProfileDraftCardPath(cardId)));
     if (auth.currentUser?.uid !== viewerId) return null;
@@ -4061,7 +4059,7 @@ const readProfileDraftCardAt = async (cardId, viewerId) => {
 const findProfileDraft = async (cardId, viewerId) => {
   const own = await readProfileDraftAt(viewerId, cardId, viewerId);
   if (own) return own;
-  if (usesUnifiedProposalStorage && !isAdminUid(viewerId)) return readProfileDraftCardAt(cardId, viewerId);
+  if (!isAdminUid(viewerId)) return readProfileDraftCardAt(cardId, viewerId);
 
   const ownerId = await readProfileDraftOwnerId(cardId);
   if (ownerId && ownerId !== viewerId) {

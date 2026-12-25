@@ -9,24 +9,9 @@ import { buildEditorProposal } from 'utils/profileProposalEditor';
 describe('ProfileCreationWorkspace shared drafts', () => {
   const source = fs.readFileSync(path.join(__dirname, 'ProfileCreationWorkspace.jsx'), 'utf8');
 
-  it('loads drafts created by other users, tolerating a rules denial', () => {
-    expect(source).toContain("loadSharedProfileMutations,");
-    // Звичайному читачеві в новому сховищі перелік чужих чернеток закритий:
-    // чужу чернетку він відкриває точково, її карткою.
-    expect(source).toContain('setSharedMutations(usesUnifiedProposalStorage ? [] : sortByRecency(await loadSharedProfileMutations(userId)))');
-    expect(source).toContain("console.warn('[ProfileCreationWorkspace] shared drafts unavailable', error)");
-    expect(source).toContain('setSharedMutations([]);');
-  });
-
-  it('offers every matching shared draft from search instead of a duplicate card', () => {
-    expect(source).toContain('findMatchingProfileMutations(sharedMutations, detectSearchParams(search))');
-    expect(source).toContain('{matchingSharedDrafts.map(mutation => <DraftListCard');
-    // Спільна чернетка рахується знайденим нарівні з карткою: від цього
-    // залежить підпис кнопки створення й те, чи підставляти в нову картку
-    // набраний контакт (він уже стоїть у знайденій чернетці).
-    expect(source).toContain('const hasExistingMatches = searchResults.length > 0');
-    expect(source).toContain('|| matchingSharedDrafts.length > 0;');
-    expect(source).toContain('Спільні чернетки');
+  // Переліку чужих чернеток у читача немає: чужу він відкриває точково.
+  it('opens a foreign draft by its own address', () => {
+    expect(source).toContain('fetchProfileDraftMutationById(requestedCardId)');
   });
 
   it('renders the draft as every editor overlay stacked onto the author data', () => {

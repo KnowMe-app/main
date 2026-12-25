@@ -15,7 +15,7 @@ import { buildOverlayFromDraft, collectOverlaySearchIdValues, getOverlaysForCard
 import { getProfileMutationOwnerPath } from './profileDraftIndexing';
 import { removeProfileDraftCard, writeProfileDraftCard } from './profileDraftCard';
 import { appendProfileProposalJournal } from './profileProposalJournal';
-import { profileProposalPaths, usesUnifiedProposalStorage } from './profileProposalStoragePaths';
+import { profileProposalPaths } from './profileProposalStoragePaths';
 import { PROFILE_NODES } from './profileNodeSchema';
 import { buildProfileNodePatch } from './profileNodeWriter';
 import { areProposalValuesEqual } from './profileProposals';
@@ -632,24 +632,6 @@ export const loadOwnProfileMutations = async (creatorUid, { includeAccepted = fa
   ));
 };
 
-// Drafts somebody else created that this user may open and edit. Only cards
-// still waiting for review are shared: a draft an admin sent back to
-// `private` belongs to its author again, and an accepted one is a normal
-// card. Editing one of these never writes to the author's node - the edits
-// land in the editor's own overlay (multiData/edits/{cardId}/{editorUid}).
-export const loadSharedProfileMutations = async viewerUid => {
-  const snapshot = await get(ref(database, PROFILE_MUTATIONS_ROOT));
-  if (!snapshot.exists()) return [];
-  return Object.values(snapshot.val() || {}).flatMap(creatorMutations => (
-    Object.values(creatorMutations || {})
-  )).filter(item => (
-    item?.operation === 'create'
-    && item.status === 'pendingReview'
-    && item.createdBy
-    && item.createdBy !== viewerUid
-  ));
-};
-
 export const loadAllCreateProfileMutations = async () => {
   const snapshot = await get(ref(database, PROFILE_MUTATIONS_ROOT));
   if (!snapshot.exists()) return [];
@@ -826,11 +808,6 @@ export const acceptCreateProfileMutation = async ({ cardId, creatorUid, expected
       console.warn('[profileMutations] overlay visibility cleanup unavailable', error);
     });
   }
-  if (!usesUnifiedProposalStorage) {
-    remove(ref(database, getProfileMutationHistoryPath(cardId))).catch(error => {
-      console.warn('[profileMutations] revision history cleanup unavailable', error);
-    });
-  }
   releaseProfileIdentities(cardId, (pendingMutation.identityKeys || []).filter(key => !identityKeys.includes(key))).catch(() => {});
   // Опублікована анкета має власну картку стрічки; картку чернетки знімаємо.
   await removeProfileDraftCard(database, cardId);
@@ -886,9 +863,9 @@ export const rejectCreateProfileMutation = async ({ cardId, creatorUid, expected
  * Чистити доводиться **всі** сліди, і це не перелік «про всяк випадок»:
  * кожен з них — місце, звідки видалена картка повертається на екран.
  *
- *   — `multiData/profileMutations/{автор}/{картка}` — сама чернетка;
- *   — `multiData/profileMutationHistory/{картка}` — журнал її ревізій;
- *   — `multiData/profileIdentityClaims/*` — заявки на унікальність. Поки вони
+ *   — `multiData/profileProposals/live/heads/create/{автор}/{картка}` — сама чернетка;
+ *   — `multiData/profileProposals/live/history/create/{картка}` — журнал її ревізій;
+ *   — `multiData/profileProposals/live/identityClaims/*` — заявки на унікальність. Поки вони
  *     стоять, номер видаленої чернетки лишається зайнятим, і наступна спроба
  *     завести з ним картку попереджає про дубль із карткою, якої вже немає,
  *     а нова картка заявки на свій номер не дістає;
@@ -993,7 +970,7 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
   await step('overlays', () => (guarded ? purgeCardOverlays(cardId, { throwOnError: true }) : purgeCardOverlays(cardId)));
   await step('publicComments', () => remove(ref(database, `${PUBLIC_COMMENTS_ROOT_PATH}/${cardId}`)));
   await step('draftCard', async () => {
-    if (usesUnifiedProposalStorage && !(await removeProfileDraftCard(database, cardId))) throw new Error('draft card not removed');
+    if (!(await removeProfileDraftCard(database, cardId))) throw new Error('draft card not removed');
   });
   // Звичайний шлях знімає ці дані в `removeCardAndSearchId` нижче.
   if (guarded) await step('adminCardData', () => removeAdminDataOfCard(cardId));
@@ -1009,7 +986,7 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
   // Вузли анкети, `searchKey` і проєкція стрічки — там же, де їх чистить
   // звичайне видалення картки. Для неопублікованої чернетки це no-op.
   if (!guarded) await step('profileNodes', () => (retryIncomplete
-    ? removeCardAndSearchId(cardId, { notify: false, purgeProposals: usesUnifiedProposalStorage, strict: true })
+    ? removeCardAndSearchId(cardId, { notify: false, purgeProposals: true, strict: true })
     : removeCardAndSearchId(cardId)));
   // Журнал ревізій зноситься поштучно: `.write` у правилах стоїть на
   // `profileMutationHistory/$картка/$запис`, а на самій картці його немає, тож
@@ -1079,6 +1056,6 @@ export const deleteProfileByCardId = async ({ cardId, creatorUid, actorUid }) =>
     });
     return { deletedDraft: true, failures };
   }
-  await removeCardAndSearchId(cardId, { purgeProposals: usesUnifiedProposalStorage, strict: true });
+  await removeCardAndSearchId(cardId, { purgeProposals: true, strict: true });
   return { deletedDraft: false, failures: [] };
 };

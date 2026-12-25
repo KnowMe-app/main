@@ -32,7 +32,7 @@ describe('cardBackendExtras', () => {
       `multiData/comments/${ADMIN}/AA123`,
       'comments/AA123',
       `multiData/favorites/${VIEWER}/AA123`,
-      'multiData/edits/AA123',
+      'multiData/profileProposals/live/heads/update/AA123',
       'multiData/programs/AA123',
     ]));
   });
@@ -41,7 +41,7 @@ describe('cardBackendExtras', () => {
     firebaseGet.mockImplementation(async ({ path }) => {
       if (path === 'comments/AA123') return snap({ c1: { text: 'Відгук', authorId: 'x' } });
       if (path === `multiData/comments/${VIEWER}/AA123`) return snap({ text: 'Моя', updatedAt: 1 });
-      if (path === 'multiData/edits/AA123') throw new Error('PERMISSION_DENIED: Permission denied');
+      if (path === 'multiData/profileProposals/live/heads/update/AA123') throw new Error('PERMISSION_DENIED: Permission denied');
       return snap(null);
     });
 
@@ -51,7 +51,7 @@ describe('cardBackendExtras', () => {
 
     expect(byPath['comments/AA123'].value).toEqual({ c1: { text: 'Відгук', authorId: 'x' } });
     expect(byPath[`multiData/comments/${VIEWER}/AA123`].value.text).toBe('Моя');
-    expect(byPath['multiData/edits/AA123'].error).toBe('немає доступу (правила бази)');
+    expect(byPath['multiData/profileProposals/live/heads/update/AA123'].error).toBe('немає доступу (правила бази)');
     // Порожня чужа нотатка — не дані картки.
     expect(byPath[`multiData/comments/${ADMIN}/AA123`]).toBeUndefined();
 

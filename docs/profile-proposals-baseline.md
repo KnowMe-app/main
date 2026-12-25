@@ -1,5 +1,7 @@
 # Profile proposals, Stage 0 baseline
 
+> Historical record. The nodes named here were migrated to `multiData/profileProposals/live` and removed on 25.12.2026; see [profile-proposals-access.md](profile-proposals-access.md).
+
 The source baseline is `KnowMe-app/main` at `bc99ca2bd48322569a38334b18225e7cb9a6a061`. This audit covers the current application and checked-in Firebase rules. The test added in this stage exercises legacy behavior.
 
 ## Architecture map

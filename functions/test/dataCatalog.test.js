@@ -8,7 +8,7 @@ const path = require('node:path');
 const { DATA_CATALOG } = require('../dataCatalog');
 const { purgeAccountData } = require('../accountDeletion');
 const { OWNER_MULTIDATA_NODES, PROFILE_FIELD_NODES, WHOLE_NODES } = require('../accountMerge');
-const { PROFILE_PROPOSAL_ARCHIVE, PROFILE_PROPOSAL_LIVE, UNIFIED_PROFILE_PROPOSAL_PATHS } = require('../profileProposalStorage');
+const { PROFILE_PROPOSAL_LIVE, UNIFIED_PROFILE_PROPOSAL_PATHS } = require('../profileProposalStorage');
 
 const FUNCTIONS_DIR = path.join(__dirname, '..');
 const { rules } = JSON.parse(fs.readFileSync(path.join(FUNCTIONS_DIR, '..', 'database.rules.json'), 'utf8'));
@@ -78,28 +78,6 @@ const draftHead = { operation: 'create', createdBy: UID, cardId: DRAFT };
 // Вузли, де очищення спирається на вміст запису, а не лише на його адресу.
 const OWN_VALUES = {
   'searchId/{value}/{field}': { 'searchId/380/phone': UID, 'searchId/381/phone': DRAFT },
-  'multiData/profileMutations/{accountId}/{cardId}': { [`multiData/profileMutations/${UID}/${DRAFT}`]: draftHead },
-  'multiData/profileIdentityClaims/{claimKey}': { 'multiData/profileIdentityClaims/own': UID },
-  'multiData/profileMutationHistory/{cardId}/{eventId}': {
-    [`multiData/profileMutationHistory/${DRAFT}/e`]: { actorUid: OTHER },
-    [`multiData/profileMutationHistory/${CARD}/own`]: { actorUid: UID },
-  },
-  'multiData/editsHistory/{cardId}/{eventId}': {
-    [`multiData/editsHistory/${UID}/e`]: { editorUserId: OTHER },
-    [`multiData/editsHistory/${CARD}/own`]: { editorUserId: UID },
-  },
-  'multiData/profileProposals/records/{recordKey}': {
-    [`${PROFILE_PROPOSAL_ARCHIVE}/records/own`]: { sourcePath: `multiData/profileMutations/${UID}/${DRAFT}` },
-  },
-  'multiData/profileProposals/unmapped/{recordKey}': {
-    [`${PROFILE_PROPOSAL_ARCHIVE}/unmapped/own`]: { sourcePath: `multiData/profileMutations/${UID}/x` },
-  },
-  'multiData/profileProposals/history/{recordKey}': {
-    [`${PROFILE_PROPOSAL_ARCHIVE}/history/own`]: { cardId: DRAFT },
-  },
-  'multiData/profileProposals/legacyRelationships': {
-    [`${PROFILE_PROPOSAL_ARCHIVE}/legacyRelationships/profileMutationOwners/${DRAFT}`]: UID,
-  },
   [`${UNIFIED_PROFILE_PROPOSAL_PATHS.create}/{accountId}/{cardId}`]: { [`${UNIFIED_PROFILE_PROPOSAL_PATHS.create}/${UID}/${DRAFT}`]: draftHead },
   [`${UNIFIED_PROFILE_PROPOSAL_PATHS.identityClaims}/{claimKey}`]: { [`${UNIFIED_PROFILE_PROPOSAL_PATHS.identityClaims}/own`]: DRAFT },
   [`${PROFILE_PROPOSAL_LIVE}/decisions/{cardId}`]: {
@@ -115,7 +93,6 @@ const OWN_VALUES = {
     [`${UNIFIED_PROFILE_PROPOSAL_PATHS.updateHistory}/${UID}/e`]: { editorUserId: OTHER },
     [`${UNIFIED_PROFILE_PROPOSAL_PATHS.updateHistory}/${CARD}/own`]: { editorUserId: UID },
   },
-  'multiData/profileMutationOwners/{cardId}': { [`multiData/profileMutationOwners/${DRAFT}`]: UID },
   'multiData/profileShareSlots/{accountId}': { [`multiData/profileShareSlots/${UID}/0`]: { token: TOKEN } },
   'profileShares/{token}': { [`profileShares/${TOKEN}`]: { owner: UID } },
   'comments/{cardId}/{commentId}': {

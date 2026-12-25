@@ -37,12 +37,12 @@ const creatorUid = 'creator-1';
 const anotherEditor = 'editor-2';
 
 const overlayLocation = { operation: 'update', cardId: 'canonical-card', createdBy: creatorUid };
-const overlayPath = `multiData/edits/${overlayLocation.cardId}/${creatorUid}`;
+const overlayPath = `multiData/profileProposals/live/heads/update/${overlayLocation.cardId}/${creatorUid}`;
 const phone = ['380507700001', '380507700002', '380507700003'];
 const canonical = { userId: overlayLocation.cardId, rev: 8, phone: phone.slice(0, 2), city: null };
 
 const mutationLocation = { operation: 'create', cardId: 'draft-card', createdBy: creatorUid };
-const mutationPath = `multiData/profileMutations/${creatorUid}/${mutationLocation.cardId}`;
+const mutationPath = `multiData/profileProposals/live/heads/create/${creatorUid}/${mutationLocation.cardId}`;
 
 const createDraft = data => buildCreateProposal({
   id: 'new-proposal', reservedCardId: mutationLocation.cardId, createdBy: creatorUid, at: 1, data,
@@ -67,7 +67,7 @@ const rtdbValue = value => {
   return value ?? null;
 };
 
-describe('profile proposal service wired to the legacy RTDB adapters', () => {
+describe('profile proposal service wired to the RTDB adapters', () => {
   let tree;
   let unsubscribe;
 
@@ -126,7 +126,7 @@ describe('profile proposal service wired to the legacy RTDB adapters', () => {
   });
 
   it('reads only the requested author leaf when a different author has a proposal on the same card', async () => {
-    writeAt(`multiData/edits/${overlayLocation.cardId}/${anotherEditor}`, {
+    writeAt(`multiData/profileProposals/live/heads/update/${overlayLocation.cardId}/${anotherEditor}`, {
       cardUserId: overlayLocation.cardId,
       editorUserId: anotherEditor,
       updatedAt: 10,
@@ -203,7 +203,7 @@ describe('profile proposal service wired to the legacy RTDB adapters', () => {
       data: { city: 'Odesa' },
     });
     expect(readAt(mutationPath).proposalId).toBe(draft.id);
-    expect(readAt(`multiData/profileMutationHistory/${mutationLocation.cardId}`)).toEqual({
+    expect(readAt(`multiData/profileProposals/live/history/create/${mutationLocation.cardId}`)).toEqual({
       'history-1': expect.objectContaining({
         revision: 2,
         actorUid: creatorUid,
@@ -226,7 +226,7 @@ describe('profile proposal service wired to the legacy RTDB adapters', () => {
   });
 
   it('returns an editor’s history even after that editor’s current overlay is gone', async () => {
-    const history = `multiData/editsHistory/${overlayLocation.cardId}`;
+    const history = `multiData/profileProposals/live/history/update/${overlayLocation.cardId}`;
     const editorEntry = { fieldName: 'city', editorUserId: creatorUid, change: { to: 'Lviv' }, at: 5 };
     writeAt(`${history}/own-entry`, editorEntry);
     writeAt(`${history}/other-entry`, { ...editorEntry, editorUserId: anotherEditor });
@@ -266,24 +266,11 @@ describe('profile proposal service wired to the legacy RTDB adapters', () => {
     expect(removeCardAndSearchId).not.toHaveBeenCalled();
   });
 
-  it('keeps the old unconditional overlay writer compatible with legacy readers', async () => {
-    await saveOverlayForUserCard({
-      cardUserId: overlayLocation.cardId,
-      editorUserId: creatorUid,
-      fields: { phone: { added: [phone[0]] } },
-    });
-
-    expect(readAt(overlayPath)).toEqual({
-      cardUserId: overlayLocation.cardId,
-      editorUserId: creatorUid,
-      fields: { phone: { added: [phone[0]] } },
-      updatedAt: expect.any(Number),
-    });
-    await expect(profileProposalService.getDraft(overlayLocation)).resolves.toMatchObject({
-      createdBy: creatorUid,
-      revision: null,
-      changes: { phone: { added: [phone[0]] } },
-    });
+  it('refuses an overlay write that was not based on a read state', async () => {
+    await expect(saveOverlayForUserCard({
+      cardUserId: overlayLocation.cardId, editorUserId: creatorUid, fields: { phone: { added: [phone[0]] } },
+    })).rejects.toMatchObject({ code: 'INVALID_DRAFT' });
+    expect(readAt(overlayPath)).toBeNull();
   });
 
   const reviewCreate = (expected, action = 'accept', finalData = expected.data) => profileProposalService.reviewDraft({
@@ -313,7 +300,7 @@ describe('profile proposal service wired to the legacy RTDB adapters', () => {
   it('returns a create draft to its author with the record and edit history intact', async () => {
     const draft = await profileProposalService.createDraft(createDraft({ city: 'Lviv' }));
     const revised = await profileProposalService.saveDraft(createDraft({ city: 'Kyiv' }), { expected: draft });
-    const history = `multiData/profileMutationHistory/${mutationLocation.cardId}`;
+    const history = `multiData/profileProposals/live/history/create/${mutationLocation.cardId}`;
     const previousHistory = readAt(history);
     auth.currentUser = { uid: ADMIN_UIDS[0] };
 

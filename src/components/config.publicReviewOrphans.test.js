@@ -30,7 +30,7 @@ const mockDatabase = {
     SIBLING: { c8: review('отказалась после обследования участвовать в прогамме, потому что работает') },
   },
   matchingCards: { LIVE: { name: 'Кристина' }, KATE: { name: 'Катерина' } },
-  'multiData/profileMutationOwners/DRAFT': 'author-uid',
+  'multiData/profileProposals/live/owners/DRAFT': 'author-uid',
 };
 
 jest.mock('firebase/database', () => ({

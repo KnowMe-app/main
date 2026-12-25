@@ -4,9 +4,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  buildEditsHistoryUpdates,
-  buildEditsUpdates,
-  buildIdentityClaimUpdates,
   buildLikedAudienceUpdates,
   buildOwnedPaths,
   buildOwnerCardUpdates,
@@ -30,8 +27,7 @@ const {
 } = require('../accountDeletion');
 const { renderAccountDeletedEmail } = require('../emails/accountDeleted');
 const {
-  PROFILE_PROPOSAL_ARCHIVE,
-  LEGACY_PROFILE_PROPOSAL_PATHS: legacyProposals,
+  PROFILE_PROPOSAL_LIVE,
   UNIFIED_PROFILE_PROPOSAL_PATHS: unifiedProposals,
 } = require('../profileProposalStorage');
 
@@ -55,7 +51,7 @@ test('searchId: знімаються видалені id, а чужі анкет
   });
 });
 
-test('searchKey, зрізи доступу й заявки на унікальність: лише записи видалених карток', () => {
+test('searchKey і зрізи доступу: лише записи видалених карток', () => {
   assert.deepEqual(buildSearchKeyUpdates({
     role: { ed: { [UID]: true, other: true }, ag: { other: true } },
     age: { a26_30: { [UID]: true } },
@@ -65,10 +61,6 @@ test('searchKey, зрізи доступу й заявки на унікальн
   });
   assert.deepEqual(buildSearchKeySetUpdates({ owner__1: { role: { ed: { [UID]: true, x: true } } } }, IDS), {
     [`searchKeySets/owner__1/role/ed/${UID}`]: null,
-  });
-  assert.deepEqual(buildIdentityClaimUpdates({ k1: UID, k2: 'AA1', k3: DRAFT }, IDS), {
-    'multiData/profileIdentityClaims/k1': null,
-    'multiData/profileIdentityClaims/k3': null,
   });
 });
 
@@ -89,13 +81,7 @@ test('чужі лайки, дизлайки, позначки й нотатки 
   });
 });
 
-test('сліди на чужих картках: доповнення, журнал, відгуки з прапорцем, спільний доступ, Telegram', () => {
-  assert.deepEqual(buildEditsUpdates({ AA1: { [UID]: {}, other: {} }, [UID]: { x: {} } }, UID, IDS), {
-    [`multiData/edits/AA1/${UID}`]: null,
-  });
-  assert.deepEqual(buildEditsHistoryUpdates({ AA1: { e1: { editorUserId: UID }, e2: { editorUserId: 'x' } } }, UID, IDS), {
-    'multiData/editsHistory/AA1/e1': null,
-  });
+test('сліди на чужих картках: відгуки з прапорцем, спільний доступ, Telegram', () => {
   assert.deepEqual(buildPublicCommentUpdates({
     AA1: { c1: { authorId: UID }, c2: { authorId: 'x' } },
     AA2: { c3: { authorId: UID } },
@@ -121,9 +107,7 @@ test('видаляються вузли анкети й чернеток, вла
   ['matchingCards', 'profileDetails', 'profileContacts', 'profileWorkflow', 'profileTechnical', 'users', 'usersIndex', 'comments']
     .forEach(root => assert.ok(paths.includes(`${root}/${UID}`), root));
   assert.ok(paths.includes(`multiData/favorites/${UID}`));
-  assert.ok(paths.includes(`multiData/profileMutations/${UID}`));
   assert.ok(paths.includes(`comments/${DRAFT}`));
-  assert.ok(paths.includes(`multiData/profileMutationOwners/${DRAFT}`));
 });
 
 test('чернеткою вважається лише доведене сервером: чужа анкета під id «чернетки» не видаляється', async () => {
@@ -136,8 +120,8 @@ test('чернеткою вважається лише доведене серв
     '-Nforged': { operation: 'create', createdBy: 'someoneElse', cardId: '-Nforged' },
     '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2': { operation: 'create', createdBy: UID, cardId: '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' },
   };
+  const live = { heads: { create: { [UID]: drafts, other: { '-Nshared': {} } } } };
   const data = {
-    'multiData/profileMutations': { [UID]: drafts, other: { '-Nshared': {} } },
     'profileDetails/AA0001': { name: 'Оксана' },
   };
   const deps = {
@@ -147,7 +131,7 @@ test('чернеткою вважається лише доведене серв
       throw Object.assign(new Error('nf'), { code: 'auth/user-not-found' });
     },
   };
-  assert.deepEqual(await verifyDraftCardIds(deps, UID, drafts), [DRAFT]);
+  assert.deepEqual(await verifyDraftCardIds(deps, UID, live), [DRAFT]);
 });
 
 test('адмінів і інспектора видалити не можна', () => {
@@ -394,7 +378,7 @@ test('права: очищає лише повний адмін, чергу ба
 test('крок адміна: чужі сліди, база, фото, посилання — і запис черги знято', async () => {
   const { deps, updates, files } = fakeDeps({
     [`multiData/profileShareSlots/${UID}`]: { 0: { token: 'tokentokentoken1' } },
-    [`multiData/profileMutations/${UID}`]: { [DRAFT]: { operation: 'create', createdBy: UID, cardId: DRAFT } },
+    [PROFILE_PROPOSAL_LIVE]: { heads: { create: { [UID]: { [DRAFT]: { operation: 'create', createdBy: UID, cardId: DRAFT } } } }, owners: { [DRAFT]: UID } },
     searchId: { '380': { phone: UID }, '381': { phone: DRAFT } },
     'multiData/favorites': { agency: { [UID]: true, [DRAFT]: true } },
     'multiData/dislikes': { donor: { [UID]: 123 } },
@@ -415,7 +399,7 @@ test('крок адміна: чужі сліди, база, фото, посил
   assert.equal(merged['profileShares/tokentokentoken1'], null);
   assert.equal(merged[`matchingCards/${UID}`], null);
   assert.equal(merged[`profileDetails/${UID}`], null);
-  assert.equal(merged[`multiData/profileMutationOwners/${DRAFT}`], null);
+  assert.equal(merged[`${unifiedProposals.owners}/${DRAFT}`], null);
   assert.equal(merged[`accountDeletions/${UID}`], null);
   assert.deepEqual(files, [`avatar/${UID}/`, `avatar/${DRAFT}/`, 'profileShares/tokentokentoken1/']);
 });
@@ -489,51 +473,24 @@ test('крок адміна: збій лишає запис у черзі з п�
   assert.deepEqual(updates[updates.length - 1], { [`accountDeletions/${UID}/lastPurge`]: { at: 7, failed: ['nodes'] } });
 });
 
-test('видалення охоплює старі, нові та архівні пропозиції й захищає чернетки з конфліктом авторства', async () => {
+test('видалення охоплює пропозиції й захищає чернетки з конфліктом авторства', async () => {
   const other = 'otherWriterOnAnotherLane';
   const shared = '-NsharedBetweenStores';
-  const archived = '-NarchivedOtherOwner';
   const owned = id => ({ operation: 'create', createdBy: UID, cardId: id });
-  const after = `${PROFILE_PROPOSAL_ARCHIVE}/legacyRelationships`;
   const { deps, updates, files } = fakeDeps({
-    [legacyProposals.create]: { [other]: { [shared]: { operation: 'create', createdBy: other, cardId: shared } } },
-    [legacyProposals.createHistory]: { unrelated: { authored: { actorUid: UID }, kept: { actorUid: other } } },
-    [legacyProposals.contributors]: { unrelated: { [UID]: 1, [other]: 2 } },
-    [PROFILE_PROPOSAL_ARCHIVE]: {
-      live: {
-        heads: {
-          create: { [UID]: { [DRAFT]: owned(DRAFT), [shared]: owned(shared), [archived]: owned(archived) } },
-          update: { [DRAFT]: { [other]: {} }, [shared]: { [UID]: {}, [other]: {} }, unrelated: { [other]: {} } },
-        },
-        history: {
-          create: { [DRAFT]: { a: { actorUid: other } }, unrelated: { own: { actorUid: UID }, kept: { actorUid: other } } },
-          update: { [shared]: { own: { editorUserId: UID }, kept: { editorUserId: other } } },
-        },
-        owners: { [DRAFT]: UID, [shared]: other },
-        identityClaims: { ownClaim: DRAFT, sharedClaim: shared },
-        targetsByEditor: { [UID]: { [shared]: 1 }, [other]: { [DRAFT]: 2, [shared]: 3 } },
-        contributors: { [DRAFT]: { [other]: 1 }, [shared]: { [UID]: 1, [other]: 2 } },
-      },
-      records: {
-        owned: { sourcePath: `${legacyProposals.create}/${UID}/${DRAFT}` },
-        ownedShared: { sourcePath: `${legacyProposals.create}/${UID}/${shared}` },
-        keepsArchivedOwner: { sourcePath: `${legacyProposals.create}/${other}/${archived}` },
-        linked: { sourcePath: `${legacyProposals.update}/${DRAFT}/${other}` },
-        kept: { sourcePath: `${legacyProposals.update}/${shared}/${other}` },
+    [PROFILE_PROPOSAL_LIVE]: {
+      heads: {
+        create: { [UID]: { [DRAFT]: owned(DRAFT), [shared]: owned(shared) }, [other]: { [shared]: { operation: 'create', createdBy: other, cardId: shared } } },
+        update: { [DRAFT]: { [other]: {} }, [shared]: { [UID]: {}, [other]: {} }, unrelated: { [other]: {} } },
       },
       history: {
-        linked: { entryJson: JSON.stringify({ actorUid: other }), proposalKey: 'ownedShared' },
-        authored: { entryJson: JSON.stringify({ actorUid: UID }), cardId: 'unrelated' },
-        target: { sourcePath: `${legacyProposals.updateHistory}/${DRAFT}/event` },
-        kept: { entryJson: JSON.stringify({ actorUid: other }), cardId: shared },
+        create: { [DRAFT]: { a: { actorUid: other } }, unrelated: { own: { actorUid: UID }, kept: { actorUid: other } } },
+        update: { [shared]: { own: { editorUserId: UID }, kept: { editorUserId: other } } },
       },
-      unmapped: { owned: { sourcePath: `${legacyProposals.create}/${UID}/unmapped` } },
-      legacyRelationships: {
-        profileIdentityClaims: { ownClaim: DRAFT, sharedClaim: shared },
-        profileMutationOwners: { [DRAFT]: UID, [shared]: other },
-        editsByEditor: { [other]: { [DRAFT]: 1, [shared]: 2 } },
-        editsContributors: { [shared]: { [UID]: 2, [other]: 3 } },
-      },
+      owners: { [DRAFT]: UID, [shared]: other },
+      identityClaims: { ownClaim: DRAFT, sharedClaim: shared },
+      targetsByEditor: { [UID]: { [shared]: 1 }, [other]: { [DRAFT]: 2, [shared]: 3 } },
+      contributors: { [DRAFT]: { [other]: 1 }, [shared]: { [UID]: 1, [other]: 2 } },
     },
     searchId: { kept: { email: shared }, removed: { email: DRAFT } },
   });
@@ -548,26 +505,18 @@ test('видалення охоплює старі, нові та архівні
     `${unifiedProposals.createHistory}/${DRAFT}`, `${unifiedProposals.createHistory}/unrelated/own`,
     `${unifiedProposals.updateHistory}/${shared}/own`, `${unifiedProposals.owners}/${DRAFT}`,
     `${unifiedProposals.identityClaims}/ownClaim`, `${unifiedProposals.byEditor}/${UID}`, `${unifiedProposals.byEditor}/${other}/${DRAFT}`,
-    `${unifiedProposals.contributors}/${shared}/${UID}`, `${legacyProposals.createHistory}/unrelated/authored`,
-    `${legacyProposals.contributors}/unrelated/${UID}`, `${PROFILE_PROPOSAL_ARCHIVE}/records/owned`,
-    `${PROFILE_PROPOSAL_ARCHIVE}/records/ownedShared`, `${PROFILE_PROPOSAL_ARCHIVE}/records/linked`,
-    `${PROFILE_PROPOSAL_ARCHIVE}/history/linked`, `${PROFILE_PROPOSAL_ARCHIVE}/history/authored`,
-    `${PROFILE_PROPOSAL_ARCHIVE}/history/target`, `${PROFILE_PROPOSAL_ARCHIVE}/unmapped/owned`,
-    `${after}/profileIdentityClaims/ownClaim`, `${after}/profileMutationOwners/${DRAFT}`,
-    `${after}/editsByEditor/${other}/${DRAFT}`, `${after}/editsContributors/${shared}/${UID}`, 'searchId/removed/email',
+    `${unifiedProposals.contributors}/${shared}/${UID}`, 'searchId/removed/email',
   ]) assert.equal(merged[path], null, path);
   for (const path of [
     `${unifiedProposals.update}/${shared}/${other}`, `${unifiedProposals.owners}/${shared}`,
-    `${unifiedProposals.identityClaims}/sharedClaim`, `${PROFILE_PROPOSAL_ARCHIVE}/records/kept`,
-    `${PROFILE_PROPOSAL_ARCHIVE}/records/keepsArchivedOwner`, `${PROFILE_PROPOSAL_ARCHIVE}/history/kept`,
-    `${after}/profileIdentityClaims/sharedClaim`, `profileDetails/${shared}`, 'searchId/kept/email',
+    `${unifiedProposals.identityClaims}/sharedClaim`, `profileDetails/${shared}`, 'searchId/kept/email',
   ]) assert.equal(Object.hasOwn(merged, path), false, path);
 });
 
-test('помилка перевірки архіву зупиняє видалення до першого запису', async () => {
+test('помилка читання пропозицій зупиняє видалення до першого запису', async () => {
   const { deps, updates, log, files } = fakeDeps({}, {
     read: async path => {
-      if (path === PROFILE_PROPOSAL_ARCHIVE) throw new Error('read failed');
+      if (path === PROFILE_PROPOSAL_LIVE) throw new Error('read failed');
       return null;
     },
   });
@@ -582,17 +531,14 @@ test('помилка перевірки архіву зупиняє видале
 test('після збою очищення фото лишаються голови й покажчики для доказу під час повтору', async () => {
   const head = { operation: 'create', createdBy: UID, cardId: DRAFT };
   const { deps, updates } = fakeDeps({
-    [`${legacyProposals.create}/${UID}`]: { [DRAFT]: head },
-    [legacyProposals.owners]: { [DRAFT]: UID },
-    [PROFILE_PROPOSAL_ARCHIVE]: { live: { heads: { create: { [UID]: { [DRAFT]: head } } }, owners: { [DRAFT]: UID } } },
+    [PROFILE_PROPOSAL_LIVE]: { heads: { create: { [UID]: { [DRAFT]: head } } }, owners: { [DRAFT]: UID } },
   }, { deleteFiles: async () => { throw new Error('storage unavailable'); } });
 
   const result = await purgeAccountData(deps, UID);
   assert.deepEqual(result.failed, ['storage']);
   const merged = Object.assign({}, ...updates);
   for (const path of [
-    `${legacyProposals.create}/${UID}`, `${unifiedProposals.create}/${UID}`,
-    `${legacyProposals.owners}/${DRAFT}`, `${unifiedProposals.owners}/${DRAFT}`,
+    `${unifiedProposals.create}/${UID}`, `${unifiedProposals.owners}/${DRAFT}`,
   ]) assert.equal(Object.hasOwn(merged, path), false, path);
 });
 
@@ -652,22 +598,18 @@ test('очищення головного знімає й журнал його 
   assert.deepEqual(buildLiveProposalCleanup(live, UID, new Set([UID])), {});
 });
 
-test('чернетка, перенесена злиттям, видаляється разом зі старою копією другорядного', async () => {
+test('чернетка, перенесена злиттям, видаляється разом зі слідами другорядного', async () => {
   const record = createdBy => ({ operation: 'create', createdBy, cardId: DRAFT });
   const data = {
     accountAliases: { second: { primary: UID }, unrelated: { primary: 'other' } },
-    [legacyProposals.create]: { second: { [DRAFT]: record('second') } },
-    [`${legacyProposals.create}/second/${DRAFT}`]: record('second'),
-    [legacyProposals.owners]: { [DRAFT]: 'second' },
-    [PROFILE_PROPOSAL_ARCHIVE]: { live: { heads: { create: { [UID]: { [DRAFT]: record(UID) } } }, owners: { [DRAFT]: UID },
-      history: { create: { [DRAFT]: { e: { editorUserId: 'second' } } } }, decisions: { [DRAFT]: { e: { editorUserId: 'second' } } } } },
+    [PROFILE_PROPOSAL_LIVE]: { heads: { create: { [UID]: { [DRAFT]: record(UID) } } }, owners: { [DRAFT]: UID },
+      history: { create: { [DRAFT]: { e: { editorUserId: 'second' } } } }, decisions: { [DRAFT]: { e: { editorUserId: 'second' } } } },
   };
   const { deps, updates } = fakeDeps(data, { getAuthUser: async () => { throw notFound(); } });
   const result = await purgeAccountData(deps, UID);
   assert.deepEqual(result.failed, []);
   assert.deepEqual(result.draftIds, [DRAFT]);
   const merged = Object.assign({}, ...updates);
-  assert.equal(merged[`${legacyProposals.create}/second/${DRAFT}`], null);
   assert.equal(merged['accountAliases/second'], null);
   assert.ok(!('accountAliases/unrelated' in merged));
   // RTDB відхиляє запис, де поруч стоять шлях і його нащадок.

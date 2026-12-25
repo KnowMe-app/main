@@ -222,7 +222,7 @@ const isTransferredProposal = ({ before, after, authType }) => (
   authType === 'admin' && before == null && Number(after.transferredAt) > 0
 );
 
-/** Доповнення чужої картки: шар редактора `multiData/edits/{картка}/{редактор}`. */
+/** Доповнення чужої картки: шар редактора `live/heads/update/{картка}/{редактор}`. */
 const classifyEditsWrite = ({ cardId, before, after, authType }) => {
   if (!isPlainObject(after)) return [];
   if (JSON.stringify(before ?? null) === JSON.stringify(after) || isTransferredProposal({ before, after, authType })) return [];
@@ -230,7 +230,7 @@ const classifyEditsWrite = ({ cardId, before, after, authType }) => {
   return [{ type: 'card_suggestion', card: cardId, meta: { fields: fields.slice(0, 6).join(', ') } }];
 };
 
-/** Чернетка `multiData/profileMutations/{автор}/{картка}`. */
+/** Чернетка `live/heads/create/{автор}/{картка}`. */
 const classifyDraftWrite = ({ cardId, before, after, authType }) => {
   if (!isPlainObject(after)) return [];
   if (isTransferredProposal({ before, after, authType })) return [];
