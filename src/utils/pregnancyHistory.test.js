@@ -39,9 +39,24 @@ describe('pregnancyHistory', () => {
         z: { kind: 'other', events: { e1: { type: 'loss', kind: 'ectopic' } } },
       },
     });
-    expect(history.cycles.map(cycle => cycle.key)).toEqual(['a', 'b']);
+    expect(history.cycles.map(cycle => cycle.key)).toEqual(['a', 'b', 'z']);
     expect(history.cycles[1].events.map(event => event.key)).toEqual(['e0', 'e1', 'e2']);
-    expect(history.undated.map(cycle => cycle.key)).toEqual(['z']);
+  });
+
+  it('places undated cycles by their position in the record, not at the end', () => {
+    const cycle = at => ({ kind: 'surrogacy', events: { e1: { type: 'delivery', ...(at && { at }) } } });
+    const order = cycles => normalizePregnancyHistory({ cycles }).cycles.map(item => item.key);
+    expect(order({ c1: cycle('2015'), c2: cycle(), c3: cycle(), c4: cycle('2022'), c5: cycle(), c6: cycle('2025') }))
+      .toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+    expect(order({ c1: cycle(), c2: cycle(), c3: cycle('2022'), c4: cycle('2019') })).toEqual(['c1', 'c2', 'c4', 'c3']);
+    expect(order({ c1: cycle(), c2: cycle() })).toEqual(['c1', 'c2']);
+  });
+
+  it('shows no pause next to an undated cycle', () => {
+    const cycle = at => ({ kind: 'surrogacy', events: { e1: { type: 'delivery', ...(at && { at }) } } });
+    const types = cycles => buildTimelineRows(normalizePregnancyHistory({ cycles })).map(row => row.type);
+    expect(types({ c1: cycle('2015'), c2: cycle('2022') })).toEqual(['cycle', 'pause', 'cycle']);
+    expect(types({ c1: cycle('2015'), c2: cycle(), c3: cycle('2022') })).toEqual(['cycle', 'cycle', 'cycle']);
   });
 
   it('marks the pregnant phase from a successful transfer to the delivery', () => {

@@ -344,7 +344,7 @@ const CycleBlock = ({ cycle, expanded, onToggle }) => {
           </span>
           {!expanded && (
             <span data-cycle-collapsed-summary style={{ fontSize: 13, color: COLORS.body, fontVariantNumeric: 'tabular-nums' }}>
-              {range && `${range} · `}
+              {range ? `${range} · ` : <span style={{ color: COLORS.muted }}>без дати · </span>}
               <span style={{ color: CYCLE_OUTCOME_TONE[cycle.outcome] || COLORS.body, fontWeight: 600 }}>
                 {cycle.outcome === 'loss' && cycle.events.some(event => event.type === 'delivery' && event.outcome === 'neonatalDeath')
                   ? 'дитина не вижила'
@@ -438,7 +438,7 @@ const Summary = ({ summary }) => {
 // Відкритий за замовчуванням лише поточний цикл: решта згорнуті до рядка,
 // щоб довгу історію було зручно гортати.
 const defaultExpanded = normalized => new Set(
-  [...normalized.cycles, ...normalized.undated]
+  normalized.cycles
     .filter(cycle => cycle.status === 'ongoing')
     .map(cycle => cycle.key),
 );
@@ -459,7 +459,7 @@ export const PregnancyTimelineView = ({ history, isExample = false }) => {
   const summary = useMemo(() => summarizePregnancyHistory(normalized), [normalized]);
   const rows = useMemo(() => buildTimelineRows(normalized), [normalized]);
   const allKeys = useMemo(
-    () => [...normalized.cycles, ...normalized.undated].map(cycle => cycle.key),
+    () => normalized.cycles.map(cycle => cycle.key),
     [normalized],
   );
   const [expanded, setExpanded] = useState(() => defaultExpanded(normalized));
@@ -497,12 +497,6 @@ export const PregnancyTimelineView = ({ history, isExample = false }) => {
       {rows.map(row => (row.type === 'pause'
         ? <PauseRow key={row.key} row={row} />
         : renderCycle(row.cycle)))}
-      {normalized.undated.length > 0 && (
-        <>
-          <div style={{ fontSize: 12, color: COLORS.muted, margin: '8px 0 4px' }}>Без дати</div>
-          {normalized.undated.map(renderCycle)}
-        </>
-      )}
       {normalized.verify.length > 0 && (
         <details style={{ marginTop: 8, fontSize: 12.5, color: COLORS.text }}>
           <summary style={{ cursor: 'pointer', color: COLORS.verify }}>

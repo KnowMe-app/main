@@ -32,6 +32,21 @@ describe('PregnancyTimeline', () => {
     expect(success.style.color).toBe('rgb(46, 125, 50)');
   });
 
+  it('shows an undated cycle in its place, marked as undated', async () => {
+    const birth = at => ({ e01: { type: 'delivery', ...(at && { at }) } });
+    const history = { cycles: {
+      c01: { kind: 'own', title: 'Власна', events: birth('2015') },
+      c02: { kind: 'surrogacy', title: 'Програма 1', events: birth() },
+      c03: { kind: 'surrogacy', title: 'Програма 2', events: birth('2022') },
+    } };
+    render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(history)} />);
+    await screen.findByTestId('pregnancy-timeline-ready');
+    const cycles = screen.getAllByTestId('pregnancy-cycle-birth').map(node => node.textContent);
+    expect(cycles.map(text => /без дати/.test(text))).toEqual([false, true, false]);
+    expect(cycles[1]).toContain('Програма 1');
+    expect(screen.queryByText(/пауза/)).toBeNull();
+  });
+
   it('labels a donation cycle neutrally, not as a missing pregnancy', async () => {
     const history = { cycles: { c1: { kind: 'donation', title: 'Донорство 1', events: { e1: { type: 'stimulation', at: '2024-01' } } } } };
     render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(history)} />);
