@@ -11,7 +11,6 @@ import {
   purgeOverlayHistoryEntries,
 } from 'utils/multiAccountEdits';
 import {
-  loadAllCreateProfileMutations,
   loadOwnProfileMutations,
   loadProfileMutationHistory,
   purgeProfileMutationHistoryValue,
@@ -115,9 +114,21 @@ const mockResolvedReview = (draft, remaining = {}) => {
   });
 };
 
+let mockDrafts;
+const setDrafts = value => { mockDrafts = value; };
+// Список читає лише показану сторінку; тут — сама відповідь бази.
+jest.mock('./proposalReviewQueueLoader', () => ({
+  openDraftReviewList: async () => ({
+    loadPage: async () => {
+      const drafts = typeof mockDrafts === 'function' ? mockDrafts() : mockDrafts;
+      return { drafts, count: drafts.length, totalPages: 1 };
+    },
+  }),
+  forgetReviewedCard: () => {},
+}));
+
 jest.mock('utils/profileMutations', () => ({
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(),
   loadOwnProfileMutations: jest.fn(),
   loadProfileMutationHistory: jest.fn(),
   purgeProfileMutationHistoryValue: jest.fn(),
@@ -161,7 +172,7 @@ beforeEach(() => {
   profileProposalService.saveDraft.mockImplementation(async (proposal, { expected }) => ({ ...proposal, revision: expected.revision + 1 }));
   fetchUserById.mockResolvedValue({ canCreateProfiles: true });
   fetchUsersByIds.mockResolvedValue({ 'editor-1': { name: 'Оля', surname: 'Р.' } });
-  loadAllCreateProfileMutations.mockResolvedValue([draftMutation]);
+  setDrafts([draftMutation]);
   loadOwnProfileMutations.mockResolvedValue([]);
   loadSharedProfileMutations.mockResolvedValue([]);
   loadProfileMutationHistory.mockResolvedValue([]);
@@ -179,7 +190,7 @@ applyUkrainianInterface();
 
 describe('ProfileCreationWorkspace admin review', () => {
   it('lets an admin review and correct the public comment before publication', async () => {
-    loadAllCreateProfileMutations.mockResolvedValue([{
+    setDrafts([{
       ...draftMutation,
       data: { ...draftMutation.data, publicComment: 'Авторський коментар' },
     }]);
@@ -277,7 +288,7 @@ describe('ProfileCreationWorkspace admin review', () => {
   it('lets an inspector save their own draft while keeping publication disabled', async () => {
     [mockViewerUid] = READONLY_ADMIN_UIDS;
     const ownedDraft = { ...draftMutation, createdBy: mockViewerUid };
-    loadAllCreateProfileMutations.mockResolvedValue([ownedDraft]);
+    setDrafts([ownedDraft]);
     loadOwnProfileMutations.mockResolvedValue([ownedDraft]);
 
     await openDraftForReview();
@@ -354,7 +365,7 @@ describe('ProfileCreationWorkspace admin review', () => {
 
   it('keeps the displayed draft and proposal after a stale review response', async () => {
     const newerDraft = { ...draftMutation, revision: 4, data: { ...draftMutation.data, name: 'Нове ім’я автора' } };
-    loadAllCreateProfileMutations.mockResolvedValue([newerDraft]);
+    setDrafts([newerDraft]);
     profileProposalService.reviewDraft.mockRejectedValueOnce(Object.assign(new Error('REVISION_CONFLICT'), {
       code: 'REVISION_CONFLICT',
     }));
@@ -446,7 +457,7 @@ describe('ProfileCreationWorkspace admin review', () => {
 
   it('shows option-field history below the selected option', async () => {
     // Поле ролі — власне поле форми («Хто це», `ROLE_FIELD`), а не текстове «роль» довідника.
-    loadAllCreateProfileMutations.mockResolvedValue([{ ...draftMutation, data: { ...draftMutation.data, role: 'B' } }]);
+    setDrafts([{ ...draftMutation, data: { ...draftMutation.data, role: 'B' } }]);
     getOverlayHistoryForCard.mockResolvedValue([
       { entryId: 'role-a', fieldName: 'role', at: 10, action: 'edit', change: { from: '', to: 'A' } },
       { entryId: 'role-b', fieldName: 'role', at: 20, action: 'edit', change: { from: 'A', to: 'B' } },

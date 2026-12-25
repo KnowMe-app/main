@@ -803,6 +803,7 @@ const EN_BY_UK = {
   'Оновлено {date}': 'Updated {date}',
   'Черга на перевірку': 'Review queue',
   '{count} спільних чернеток': '{count} shared drafts',
+  'Не вдалося прочитати чергу. Оновіть сторінку.': 'The queue could not be loaded. Please refresh the page.',
   'Нових профілів поки немає.': 'No new profiles yet.',
   'Нові картки від користувачів з’являться тут.': 'New cards from users will show up here.',
   'Очікує підтвердження': 'Waiting for confirmation',

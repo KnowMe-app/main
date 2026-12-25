@@ -72,7 +72,6 @@ jest.mock('utils/searchKeyUtils', () => ({ getSearchIdIndexedFields: () => [] })
 jest.mock('utils/profileMutations', () => ({
   acceptCreateProfileMutation: jest.fn(),
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(async () => []),
   loadOwnProfileMutations: jest.fn(async () => []),
   loadSharedProfileMutations: jest.fn(async () => []),
   rejectCreateProfileMutation: jest.fn(),

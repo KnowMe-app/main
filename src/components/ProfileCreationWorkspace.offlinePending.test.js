@@ -7,7 +7,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { ProfileCreationWorkspace } from './ProfileCreationWorkspace';
 import { fetchUserById, fetchUsersByIds } from './config';
 import { getOverlayHistoryForCard, getOverlaysForCard } from 'utils/multiAccountEdits';
-import { loadAllCreateProfileMutations, loadOwnProfileMutations } from 'utils/profileMutations';
+import { loadOwnProfileMutations } from 'utils/profileMutations';
 import { createEditorSnapshot, proposalEditorKey } from 'utils/profileProposalEditor';
 import { readCardFormPending, rememberCardFormPending } from 'utils/cardFormPendingEdits';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
@@ -82,9 +82,21 @@ const originalDraft = {
   data: { userId: 'card-1', name: "Ім'я6" },
 };
 
+let mockDrafts;
+const setDrafts = value => { mockDrafts = value; };
+// Список читає лише показану сторінку; тут — сама відповідь бази.
+jest.mock('./proposalReviewQueueLoader', () => ({
+  openDraftReviewList: async () => ({
+    loadPage: async () => {
+      const drafts = typeof mockDrafts === 'function' ? mockDrafts() : mockDrafts;
+      return { drafts, count: drafts.length, totalPages: 1 };
+    },
+  }),
+  forgetReviewedCard: () => {},
+}));
+
 jest.mock('utils/profileMutations', () => ({
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(),
   loadOwnProfileMutations: jest.fn(),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
@@ -126,7 +138,7 @@ beforeEach(() => {
   loadOwnProfileMutations.mockResolvedValue([]);
   getOverlayHistoryForCard.mockResolvedValue([]);
   getOverlaysForCard.mockResolvedValue({});
-  loadAllCreateProfileMutations.mockResolvedValue([originalDraft]);
+  setDrafts([originalDraft]);
   profileProposalService.saveDraft.mockImplementation(async (proposal, { expected }) => ({ ...proposal, revision: expected.revision + 1 }));
 });
 
@@ -242,7 +254,7 @@ it('preserves a newer pending edit until it commits and saves it against the pre
 
 it('keeps a late acknowledgment scoped to the editor that started the save', async () => {
   const secondDraft = { ...originalDraft, cardId: 'card-2', data: { name: 'Інша чернетка', userId: 'card-2' } };
-  loadAllCreateProfileMutations.mockResolvedValue([originalDraft, secondDraft]);
+  setDrafts([originalDraft, secondDraft]);
   let finishFirst;
   profileProposalService.saveDraft.mockImplementationOnce(proposal => new Promise(resolve => {
     finishFirst = () => resolve({ ...proposal, revision: 4 });

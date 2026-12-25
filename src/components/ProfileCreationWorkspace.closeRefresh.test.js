@@ -4,9 +4,9 @@ import React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { ProfileCreationWorkspace } from './ProfileCreationWorkspace';
-import { fetchUserById, fetchUsersByIds } from './config';
+import { fetchProfileDraftMutationById, fetchUserById, fetchUsersByIds } from './config';
 import { getOverlayHistoryForCard, getOverlaysForCard } from 'utils/multiAccountEdits';
-import { loadAllCreateProfileMutations, loadOwnProfileMutations } from 'utils/profileMutations';
+import { loadOwnProfileMutations } from 'utils/profileMutations';
 import { applyUkrainianInterface } from '../testUtils/interfaceLanguage';
 import { renderWithNavigationSlot } from '../testUtils/renderWithNavigationSlot';
 
@@ -29,6 +29,7 @@ jest.mock('firebase/auth', () => ({
 
 jest.mock('./config', () => ({
   auth: { currentUser: { uid: 'admin-1' } },
+  fetchProfileDraftMutationById: jest.fn(),
   fetchUserById: jest.fn(async () => ({ canCreateProfiles: true })),
   fetchUsersByIds: jest.fn(async () => ({})),
   fetchFavoriteUsers: jest.fn(async () => ({})),
@@ -79,10 +80,25 @@ const originalDraft = {
 
 const editedDraft = { ...originalDraft, revision: 4, data: { userId: 'card-1', name: "Ім'я9" } };
 
+let mockDrafts;
+const mockReadDraft = jest.fn();
+const mockOpenList = jest.fn();
+let mockSearch = '';
+const setDrafts = value => { mockDrafts = value; };
+// Список читає лише показану сторінку; тут — сама відповідь бази.
+jest.mock('./proposalReviewQueueLoader', () => ({
+  openDraftReviewList: async options => mockOpenList(options) || ({
+    loadPage: async () => {
+      const drafts = typeof mockDrafts === 'function' ? mockDrafts() : mockDrafts;
+      return { drafts, count: drafts.length, totalPages: 1 };
+    },
+  }),
+  forgetReviewedCard: card => { mockReadDraft(card); },
+}));
+
 jest.mock('utils/profileMutations', () => ({
   acceptCreateProfileMutation: jest.fn(),
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(),
   loadOwnProfileMutations: jest.fn(),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),
@@ -114,10 +130,11 @@ const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   useLocation: () => ({ pathname: '/create-profile' }),
-  useSearchParams: () => [new URLSearchParams(), jest.fn()],
+  useSearchParams: () => [new URLSearchParams(mockSearch), jest.fn()],
 }));
 
 beforeEach(() => {
+  mockSearch = '';
   fetchUserById.mockResolvedValue({ canCreateProfiles: true });
   fetchUsersByIds.mockResolvedValue({});
   loadOwnProfileMutations.mockResolvedValue([]);
@@ -135,7 +152,7 @@ beforeEach(() => {
     saved = true;
     return { ...proposal, revision: editedDraft.revision, data: editedDraft.data };
   });
-  loadAllCreateProfileMutations.mockImplementation(async () => [saved ? editedDraft : originalDraft]);
+  setDrafts(() => [saved ? editedDraft : originalDraft]);
 });
 
 // Ці перевірки описують український бік екрана — мову задаємо явно.
@@ -152,12 +169,20 @@ it('re-fetches the review queue when the editor is closed, so the card reflects 
   fireEvent.blur(nameInput);
   await waitFor(() => expect(profileProposalService.saveDraft).toHaveBeenCalled());
 
-  const queueCallsBeforeClose = loadAllCreateProfileMutations.mock.calls.length;
+  expect(mockReadDraft).not.toHaveBeenCalled();
   // Кнопки «Закрити» внизу форми не стало — повернення живе стрілкою в шапці,
   // тим самим жестом, що й апаратна кнопка телефона.
   fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
 
-  await waitFor(() => expect(loadAllCreateProfileMutations.mock.calls.length).toBeGreaterThan(queueCallsBeforeClose));
+  await waitFor(() => expect(mockReadDraft).toHaveBeenCalledWith({ cardId: 'card-1', createdBy: 'author-1' }));
   expect(await screen.findByText("Ім'я9")).toBeInTheDocument();
   expect(screen.queryByText("Ім'я6")).not.toBeInTheDocument();
+});
+
+it('opens a linked draft without reading the review list', async () => {
+  mockSearch = 'cardId=card-1';
+  fetchProfileDraftMutationById.mockResolvedValue(originalDraft);
+  renderWithNavigationSlot(<ProfileCreationWorkspace />);
+  expect(await screen.findByDisplayValue("Ім'я6")).toBeInTheDocument();
+  expect(mockOpenList).not.toHaveBeenCalled();
 });

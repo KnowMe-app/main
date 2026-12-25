@@ -77,7 +77,6 @@ jest.mock('utils/searchKeyUtils', () => ({
 jest.mock('utils/profileMutations', () => ({
   acceptCreateProfileMutation: jest.fn(),
   getEffectiveProfile: ({ mutation }) => mutation.data,
-  loadAllCreateProfileMutations: jest.fn(async () => []),
   loadOwnProfileMutations: jest.fn(async () => []),
   loadProfileMutationHistory: jest.fn(async () => []),
   purgeProfileMutationHistoryValue: jest.fn(),

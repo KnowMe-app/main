@@ -10,7 +10,7 @@ import {
 } from 'utils/multiAccountEdits';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { getFieldLabel, pickerFields } from './formFields';
-import { describeCard, openProposalReviewQueue } from './proposalReviewQueueLoader';
+import { describeCard, forgetReviewedCard, openProposalReviewQueue } from './proposalReviewQueueLoader';
 import { Pagination } from './Pagination';
 import { UserCard, cardActionButtonStyle } from './UsersList';
 import { btnMore } from './smallCard/btnMore';
@@ -357,7 +357,7 @@ export const ProposalReviewQueue = ({
         toast.error(`${failureMessage}: ${error?.code || error?.message || 'unknown'}`);
       }
     } finally {
-      queueRef.current?.forget(cardId);
+      forgetReviewedCard({ cardId });
       await showPage();
       setBusy(false);
     }
@@ -366,7 +366,7 @@ export const ProposalReviewQueue = ({
   // У відкритій картці ухвалюють рішення по полях, тож її запис після
   // повернення читається знову; решта сторінки лишається з кешу.
   const openEntry = (cardId, open) => {
-    queueRef.current?.forget(cardId);
+    forgetReviewedCard({ cardId });
     open(cardId);
   };
 

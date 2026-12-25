@@ -764,6 +764,7 @@ const BY_UK = {
   'Оновлено {date}': 'Aktualisiert {date}',
   'Черга на перевірку': 'Prüfwarteschlange',
   '{count} спільних чернеток': '{count} geteilte Entwürfe',
+  'Не вдалося прочитати чергу. Оновіть сторінку.': 'Die Warteschlange konnte nicht geladen werden. Bitte laden Sie die Seite neu.',
   'Нових профілів поки немає.': 'Noch keine neuen Profile.',
   'Нові картки від користувачів з’являться тут.': 'Neue Karten von Nutzern erscheinen hier.',
   'Очікує підтвердження': 'Wartet auf Bestätigung',
