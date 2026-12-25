@@ -46,9 +46,10 @@ describe('збереження анкети не залежить від legacy-
     expect(writer).toContain('if (!nodesWritten) throwProfileWriteFailure(userId,');
   });
 
-  it('розкладка по вузлах теж не кидає, але звітує про успіх', () => {
+  it('анкета пишеться одним записом: відмова одного вузла — відмова всього', () => {
     const fanOut = sliceFn('const fanOutProfileNodes = async', '\n// ---');
-    expect(fanOut).toContain('return results.some(Boolean);');
+    expect(fanOut).toContain("await update(ref2(database, '/'), patch);");
+    expect(fanOut.match(/\bupdate\(/g)).toHaveLength(1);
   });
 
   it('картка стрічки перебудовується з вузлів, а не з legacy', () => {

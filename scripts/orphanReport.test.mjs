@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchAuthIds, findOrphans, formatReport } from './orphanReport.mjs';
+import { countPendingWork, fetchAuthIds, findOrphans, formatReport } from './orphanReport.mjs';
 
 const base = () => ({
   authIds: ['acc'], matchingCards: { card: true }, profileDetails: null, profileContacts: null, profileWorkflow: { hidden: true },
@@ -55,4 +55,17 @@ test('акаунти читаються всіма сторінками, від�
   assert.deepEqual(await fetchAuthIds({ projectId: 'p', token: 't', fetchImpl }), ['a', 'b']);
   assert.match(urls[1], /nextPageToken=n/);
   await assert.rejects(fetchAuthIds({ projectId: 'p', token: 't', fetchImpl: async () => ({ ok: false, status: 403 }) }), /403/);
+});
+
+test('цифри етапів 5 і 6: лише те, чого немає в новому сховищі, і лише за злитими акаунтами', () => {
+  const rows = countPendingWork({
+    ...base(),
+    profileMutations: { a: {
+      lost: { status: 'pendingReview' }, moved: { status: 'private' }, card: { status: 'pendingReview' }, done: { status: 'accepted' },
+    } },
+    edits: { card: { e1: {}, e2: {} }, gone: { e1: {} } },
+    live: { heads: { create: { a: { moved: {} }, second: { d1: {}, d2: {} } }, update: { card: { e1: {}, second: {} } } } },
+    accountAliases: { second: { primary: 'acc' }, broken: {} },
+  });
+  assert.deepEqual(rows.map(([, count]) => count), [4, 3, 1, 3, 1, 0, 0, 1, 2, 1]);
 });

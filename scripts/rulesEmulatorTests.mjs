@@ -610,6 +610,22 @@ await it('читає власну картку стрічки, щоб знати
 await it('не читає технічних даних чужої картки', () =>
   assertFails(get(ref(db(PROFILE_OWNER), `profileTechnical/${CARD}`))));
 
+await it('зберігає анкету одним записом у чотири вузли, а відмова одного поля не лишає половини', async () => {
+  const patch = city => ({
+    [`profileDetails/${PROFILE_OWNER}/education`]: city,
+    [`profileContacts/${PROFILE_OWNER}/skype`]: city,
+    [`profileWorkflow/${PROFILE_OWNER}/cycleStatus`]: city,
+    [`profileTechnical/${PROFILE_OWNER}/language`]: city,
+  });
+  for (const writer of [PROFILE_OWNER, SUPERADMIN]) {
+    await assertSucceeds(update(ref(db(writer)), patch('atomic')));
+  }
+  await assertFails(update(ref(db(PROFILE_OWNER)), { ...patch('half'), [`profileTechnical/${PROFILE_OWNER}/password`]: 'x' }));
+  const left = await get(ref(db(PROFILE_OWNER), `profileContacts/${PROFILE_OWNER}/skype`));
+  if (left.val() !== 'atomic') throw new Error('половина анкети записалась');
+  await assertSucceeds(update(ref(db(PROFILE_OWNER)), patch(null)));
+});
+
 describe('profileTechnical — власник і суперадміни, більше ніхто');
 
 await it('матчинговий переглядач не читає технічних даних чужої картки', () =>
