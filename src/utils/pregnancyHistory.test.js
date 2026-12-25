@@ -89,6 +89,14 @@ describe('pregnancyHistory', () => {
     expect(cycles.map(cycle => cycle.outcome)).toEqual(['noPregnancy', 'loss', 'loss', 'ongoingPregnant']);
   });
 
+  it('does not read a donation cycle as a failed pregnancy', () => {
+    const outcomeOf = cycle => normalizePregnancyHistory({ cycles: { c1: cycle } }).cycles[0].outcome;
+    const stimulation = { e1: { type: 'stimulation', at: '2024-01' } };
+    expect(outcomeOf({ kind: 'donation', events: stimulation })).toBe('donation');
+    expect(outcomeOf({ kind: 'donation', status: 'ongoing', events: stimulation })).toBe('ongoing');
+    expect(outcomeOf({ kind: 'surrogacy', events: stimulation })).toBe('noPregnancy');
+  });
+
   it('inserts a pause row with years only for a long gap', () => {
     const rows = buildTimelineRows(normalizePregnancyHistory(SYNTHETIC_PREGNANCY_HISTORY));
     const pauses = rows.filter(row => row.type === 'pause');

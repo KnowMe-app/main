@@ -133,13 +133,16 @@ const assignPhases = events => {
   });
 };
 
-const cycleOutcome = (events, status) => {
+// Донорство не має на меті вагітності, тож її відсутність — не невдача:
+// без цього кожна донація читалась би червоним «без вагітності».
+const cycleOutcome = (events, status, kind) => {
   if (events.some(event => event.type === 'delivery' && event.outcome !== 'neonatalDeath')) return 'birth';
   if (events.some(event => event.type === 'delivery' || event.type === 'loss')) return 'loss';
   if (status === 'ongoing') {
     return events.some(event => event.phase === 'pregnant') ? 'ongoingPregnant' : 'ongoing';
   }
-  return events.some(event => event.phase === 'pregnant') ? 'unknown' : 'noPregnancy';
+  if (events.some(event => event.phase === 'pregnant')) return 'unknown';
+  return kind === 'donation' ? 'donation' : 'noPregnancy';
 };
 
 export const normalizePregnancyHistory = raw => {
@@ -167,7 +170,7 @@ export const normalizePregnancyHistory = raw => {
         from,
         to,
         events,
-        outcome: cycleOutcome(events, status),
+        outcome: cycleOutcome(events, status, cycle.kind),
       };
     })
     .filter(Boolean);
