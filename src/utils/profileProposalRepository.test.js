@@ -24,6 +24,7 @@ jest.mock('components/config', () => ({
   fetchProfileDraftById: jest.fn(),
   normalizeStoredDates: data => data,
   PUBLIC_COMMENTS_ROOT_PATH: 'publicComments',
+  removeAdminDataOfCard: jest.fn(),
   removeCardAndSearchId: jest.fn(),
   reportSearchIdIndexFailure: jest.fn(),
   syncMatchingCardIndex: jest.fn(),

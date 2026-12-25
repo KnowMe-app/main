@@ -21,6 +21,7 @@ jest.mock('firebase/database', () => ({
 jest.mock('components/config', () => ({
   PUBLIC_COMMENTS_ROOT_PATH: 'comments',
   database: {},
+  removeAdminDataOfCard: jest.fn(),
   removeCardAndSearchId: jest.fn(async () => {}),
   syncUserSearchKeyIndex: jest.fn(),
   syncMatchingCardIndex: jest.fn(),
@@ -33,7 +34,7 @@ jest.mock('../multiAccountEdits', () => ({
 }));
 
 const { get, ref, remove, runTransaction } = require('firebase/database');
-const { removeCardAndSearchId } = require('components/config');
+const { removeAdminDataOfCard, removeCardAndSearchId } = require('components/config');
 const { purgeCardOverlays } = require('../multiAccountEdits');
 const { ADMIN_UIDS } = require('../accessLevel');
 const { usesUnifiedProposalStorage } = require('../profileProposalStoragePaths');
@@ -54,6 +55,15 @@ const MUTATION = {
 };
 
 describe('deleteCreateProfileMutation', () => {
+  it('порожня чернетка, знята адміном, забирає нотатку інспектора й історію вагітностей; збій названо', async () => {
+    get.mockImplementation(async () => ({ exists: () => false, val: () => null }));
+    removeAdminDataOfCard.mockRejectedValueOnce(new Error('не знято: історія вагітностей'));
+    const report = await deleteCreateProfileMutation({ cardId: 'card-1', creatorUid: 'author-1', expectedCurrent: MUTATION });
+    expect(removeAdminDataOfCard).toHaveBeenCalledWith('card-1');
+    expect(removeCardAndSearchId).not.toHaveBeenCalled();
+    expect(report.failures).toContainEqual({ step: 'adminCardData', message: 'не знято: історія вагітностей' });
+  });
+
   // CRA скидає моки перед кожним тестом (`resetMocks`), тож реалізації живуть
   // тут, а не у фабриці `jest.mock`.
   beforeEach(() => {

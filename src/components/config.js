@@ -163,7 +163,8 @@ import {
   planOwnerMarksTransfer,
 } from '../utils/ownerMarksTransfer';
 import { inspectorNotePath, inspectorNoteText, planInspectorNoteTransfer } from '../utils/inspectorNotes';
-import { pregnancyHistoryPath } from '../utils/pregnancyHistory';
+import { planPregnancyHistoryTransfer, pregnancyHistoryPath } from '../utils/pregnancyHistory';
+import { cardKeyedAdminNodes } from '../utils/cardKeyedNodes';
 import {
   configureWriteOutbox,
   enqueueOutboxWrite,
@@ -2667,13 +2668,31 @@ export const transferInspectorNoteBetweenCards = async ({ sourceCardId, targetCa
   return { moved, cleared: patch[inspectorNotePath(sourceCardId)] === null };
 };
 
-export const removeInspectorNoteOfCard = async cardId => {
-  if (!cardId) return false;
-  const existing = await fetchInspectorNote(cardId);
+/** Перенести історію вагітностей з дубля на картку й зняти з дубля. `moved` — скільки циклів і рядків додано. */
+export const transferPregnancyHistoryBetweenCards = async ({ sourceCardId, targetCardId } = {}) => {
+  if (!sourceCardId || !targetCardId || sourceCardId === targetCardId) return { moved: 0, cleared: false };
+  const [source, target] = await Promise.all([sourceCardId, targetCardId].map(cardId => fetchPregnancyHistory(cardId)));
+  const { patch, moved } = planPregnancyHistoryTransfer({ sourceCardId, targetCardId, source, target });
+  if (!Object.keys(patch).length) return { moved: 0, cleared: false };
+  // Одним записом від кореня: перенос і зняття з дубля — атомарно.
+  await update(ref2(database), patch);
+  return { moved, cleared: true };
+};
+
+/**
+ * Зняти адмінські дані, що лежать цілком під карткою (`utils/cardKeyedNodes`):
+ * нотатку інспектора й історію вагітностей. Правила відкривають ці вузли лише
+ * адмінам, тож решті знімати нема чого. Кожен шлях — окремим записом: відмова
+ * на одному не лишає решту, а помилка називає, що саме лишилось.
+ */
+export const removeAdminDataOfCard = async cardId => {
+  if (!cardId || !isAdminUid(auth.currentUser?.uid)) return;
+  noteRealtimeDemand();
   forgetInspectorNote(cardId);
-  if (!existing) return false;
-  await remove(ref2(database, inspectorNotePath(cardId)));
-  return true;
+  const nodes = cardKeyedAdminNodes(cardId);
+  const results = await Promise.allSettled(nodes.map(({ path }) => remove(ref2(database, path))));
+  const failed = nodes.filter((node, index) => results[index].status === 'rejected').map(({ label }) => label);
+  if (failed.length) throw new Error(`не знято: ${failed.join(', ')}`);
 };
 
 const buildFlowRef = ownerId => ref2(database, `multiData/flow/${ownerId}`);
@@ -12098,12 +12117,18 @@ export const removeCardAndSearchId = invalidatingLiveSearchMemo(async (userId, {
     try {
       const { cleared } = await removeOwnerMarksOfCard(userId);
       if (cleared) console.log(`Знято позначок власників: ${cleared}`);
-      // Нотатка інспектора лежить під карткою (`multiData/inspectorNotes`) і
-      // йде разом з нею; переносити її теж треба порівнянням до видалення.
-      if (await removeInspectorNoteOfCard(userId)) console.log('Знято нотатку інспектора');
     } catch (error) {
       console.warn(`Не вдалося зняти позначки власників картки ${userId}`, error);
       toast.error(`Позначки власників картки ${userId} не знято: ${error?.message || error}`);
+    }
+    // Нотатка інспектора й історія вагітностей лежать під карткою і йдуть
+    // разом з нею; переносити їх теж треба порівнянням до видалення.
+    try {
+      await removeAdminDataOfCard(userId);
+    } catch (error) {
+      console.warn(`Не вдалося зняти адмінські дані картки ${userId}`, error);
+      toast.error(`Дані картки ${userId} ${error?.message || error}`);
+      if (strict) throw error;
     }
 
     removeCard(userId);

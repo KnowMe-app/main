@@ -13,6 +13,7 @@ const {
   buildLiveProposalCleanup,
   isHistoryActor,
 } = require('./profileProposalCleanup');
+const { OWNED_BRANCHES } = require('./dataCatalog');
 
 /**
  * Видалення акаунта у два кроки: людина видаляє свій акаунт входу й ховає
@@ -79,21 +80,6 @@ const OWNER_CARD_NODES = Object.freeze([
   'stimulationSchedule',
   'stimulationShortcuts',
   'flow',
-]);
-
-// Решта вузлів, що лежать під самою людиною або під її карткою.
-const OWNED_MULTIDATA_NODES = Object.freeze([
-  ...OWNER_CARD_NODES,
-  'likedAudience',
-  'searchQueries',
-  'programs',
-  'profileShareSlots',
-  'profileMutations',
-  'profileMutationOwners',
-  'profileMutationHistory',
-  'edits',
-  'editsByEditor',
-  'editsHistory',
 ]);
 
 // Пакет одного `update`: тисячі шляхів одним записом RTDB приймає, але
@@ -172,35 +158,15 @@ const verifyDraftCardIds = async (deps, uid, drafts, archive) => {
   return verified;
 };
 
-/** Шляхи, які видаляються цілком. */
+/**
+ * Шляхи, які видаляються цілком, — за каталогом вузлів (`dataCatalog.json`):
+ * новий вузол із `onAccountDelete: 'remove'` потрапляє сюди сам.
+ */
 const buildOwnedPaths = (uid, cardIds = [uid]) => {
   const cards = [...toIdSet([uid, ...cardIds])];
-  return [
-    ...cards.flatMap(id => PROFILE_NODE_ROOTS.map(root => `${root}/${id}`)),
-    ...OWNED_MULTIDATA_NODES.map(node => `multiData/${node}/${uid}`),
-    ...cards.flatMap(id => [
-      `multiData/profileMutationOwners/${id}`,
-      `multiData/profileMutationHistory/${id}`,
-      `multiData/edits/${id}`,
-      `multiData/editsHistory/${id}`,
-      `multiData/programs/${id}`,
-      // Лічильник колишніх сповіщень донорці «вашу анкету вподобали» (14.11,
-      // прибрано 15.11): записи, що встигли лягти, теж належать людині.
-      `likeNotifications/${id}`,
-      // Публічні відгуки про людину: картки, до якої вони, більше немає.
-      `comments/${id}`,
-    ]),
-    // Legacy-копія анкети: застосунок її не читає, але дані там ще лежать, і
-    // «профіль видалено» мусить означати й її.
-    `users/${uid}`,
-    `usersIndex/${uid}`,
-    // Межі відправок листів підтвердження цього акаунта.
-    `emailVerificationSends/byUid/${uid}`,
-    // Токени push-сповіщень пристроїв цього акаунта.
-    `pushTokens/${uid}`,
-    // Позначка другорядного акаунта (`accountMerge.js`).
-    `accountAliases/${uid}`,
-  ];
+  return OWNED_BRANCHES.flatMap(({ prefix, key }) => (
+    (key === 'cardId' ? cards : [uid]).map(id => `${prefix}${id}`)
+  ));
 };
 
 /**
@@ -912,7 +878,6 @@ module.exports = {
   ADMIN_UIDS,
   canPurgeAccounts,
   canViewDeletionQueue,
-  OWNED_MULTIDATA_NODES,
   OWNER_CARD_NODES,
   PROFILE_NODE_ROOTS,
   PROTECTED_UIDS,

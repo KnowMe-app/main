@@ -7,6 +7,7 @@ import {
   fetchPublicProfileCommentsStrict,
   fetchUserById,
   fetchInspectorNote,
+  fetchPregnancyHistory,
   fetchUserComment,
   getAllUserPhotos,
   photoComparisonKey,
@@ -16,12 +17,14 @@ import {
   saveComparisonField,
   transferInspectorNoteBetweenCards,
   transferOwnerMarksBetweenCards,
+  transferPregnancyHistoryBetweenCards,
   updateProfileRole,
 } from '../config';
 import { setLocalComment } from '../../utils/commentsStorage';
 import { copyPublicCommentsBetweenCards } from '../../utils/legacyImportCommentMigration';
 import { ADMIN_UIDS, isAdminUid } from '../../utils/accessLevel';
 import { describeOwnerMarks } from '../../utils/ownerMarksTransfer';
+import { describePregnancyHistory } from '../../utils/pregnancyHistory';
 import { OWNER_MULTI_DATA_STRING_FIELDS, resolveFieldOwnerNode } from '../../utils/profileNodeSchema';
 import { getDraftRecordCreator, isDraftProfileRecord } from '../../utils/profileRecordSource';
 import { updateCachedUser } from '../../utils/cache';
@@ -268,6 +271,20 @@ export const btnCompare = (
     await refreshComparison();
   };
 
+  // Історія вагітностей — так само під карткою: цикли отримувача лишаються, з
+  // дубля додаються лише ті, яких там немає (`planPregnancyHistoryTransfer`).
+  const movePregnancyHistory = async (sourceUserId, targetUserId) => {
+    try {
+      const { moved, cleared } = await queueCardSave(targetUserId, () => (
+        transferPregnancyHistoryBetweenCards({ sourceCardId: sourceUserId, targetCardId: targetUserId })
+      ));
+      toast.success(`Історія вагітностей: ${moved ? `перенесена в ${targetUserId}` : 'вже є на отримувачі'}${cleared ? `, знята з ${sourceUserId}` : ''}`, { duration: 3500 });
+    } catch (error) {
+      toast.error(`Не вдалося перенести історію вагітностей: ${error?.message || error}`);
+    }
+    await refreshComparison();
+  };
+
   // Програми лежать окремим вузлом (`multiData/programs/{uid}`), а не в
   // анкеті, тож переносяться власним рядком: дотик дописує програми картки
   // до іншої, не стираючи програм отримувача (`transferProgramsBetweenCards`).
@@ -356,6 +373,16 @@ export const btnCompare = (
         return { failed: true };
       }
     };
+    const loadPregnancyHistories = async () => {
+      if (remotePairIds.length !== 2) return {};
+      try {
+        const histories = await Promise.all(remotePairIds.map(cardId => fetchPregnancyHistory(cardId)));
+        return Object.fromEntries(remotePairIds.map((cardId, index) => [cardId, histories[index]]));
+      } catch (error) {
+        console.warn('[btnCompare] історію вагітностей не прочитано', error);
+        return { failed: true };
+      }
+    };
     // Старі програми, записані ще в анкету, теж показуємо: картку з ними
     // не відкривали після переїзду програм в окремий вузол.
     const loadPrograms = async user => {
@@ -372,7 +399,7 @@ export const btnCompare = (
         return { failed: true };
       }
     };
-    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes, programPair] = await Promise.all([
+    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes, pregnancyHistories, programPair] = await Promise.all([
       ownerId && remoteId(currentUserRaw) ? fetchUserComment(ownerId, currentUserRaw.userId) : null,
       ownerId && remoteId(nextUserRaw) ? fetchUserComment(ownerId, nextUserRaw.userId) : null,
       fetchPublicProfileComments([remoteId(currentUserRaw), remoteId(nextUserRaw)].filter(Boolean)),
@@ -380,6 +407,7 @@ export const btnCompare = (
       remoteId(nextUserRaw) ? getAllUserPhotos(nextUserRaw.userId) : [],
       loadOwnerMarks(),
       loadInspectorNotes(),
+      loadPregnancyHistories(),
       loadProgramPair(),
     ]);
     if (requestId !== latestCompareRequest || generation !== refreshGeneration) return;
@@ -537,6 +565,32 @@ export const btnCompare = (
         </tr>
       );
     })();
+    const pregnancyHistoryRow = (() => {
+      if (pregnancyHistories.failed) return <tr key="pregnancy-history-failed"><td colSpan={3}>Історію вагітностей не прочитано</td></tr>;
+      const onCurrent = describePregnancyHistory(pregnancyHistories[currentUser.userId]);
+      const onNext = describePregnancyHistory(pregnancyHistories[nextUser.userId]);
+      if (!onCurrent.length && !onNext.length) return null;
+      const historyCell = (lines, source, target) => {
+        const canMove = canMoveOwnerMarks && lines.length > 0;
+        return (
+          <td
+            style={{ width: '40%', whiteSpace: 'pre-line', wordBreak: 'break-word', cursor: canMove ? 'pointer' : 'default' }}
+            title={canMove ? `Перенести історію вагітностей в ${target.userId} і зняти з ${source.userId}` : undefined}
+            onClick={canMove ? () => movePregnancyHistory(source.userId, target.userId) : undefined}
+          >
+            {lines.join('\n')}
+            {canMove ? <div style={{ fontWeight: 700 }}>→ перенести й зняти тут</div> : null}
+          </td>
+        );
+      };
+      return (
+        <tr key="pregnancy-history">
+          <td style={{ width: '20%', wordBreak: 'break-word' }}>Історія вагітностей</td>
+          {historyCell(onCurrent, currentUser, nextUser)}
+          {historyCell(onNext, nextUser, currentUser)}
+        </tr>
+      );
+    })();
     const programsRow = (() => {
       if (programPair.failed) return <tr key="programs-failed"><td colSpan={3}>Програми не прочитано</td></tr>;
       const [currentPrograms, nextPrograms] = programPair;
@@ -578,7 +632,7 @@ export const btnCompare = (
               {onOpenCard && !isJsonStateCard(user) ? <button type="button" onClick={() => onOpenCard(user.userId, () => refreshComparison(true))}>{user.userId}</button> : user.userId}
             </th>
           ))}</tr></thead>
-          <tbody>{inspectorNoteRow}{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{programsRow}{rows}</tbody>
+          <tbody>{inspectorNoteRow}{pregnancyHistoryRow}{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{programsRow}{rows}</tbody>
         </table>
       </div>,
     );

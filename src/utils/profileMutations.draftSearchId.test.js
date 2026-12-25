@@ -12,6 +12,7 @@ jest.mock('firebase/database', () => ({
 jest.mock('components/config', () => ({
   database: { app: 'db' },
   PUBLIC_COMMENTS_ROOT_PATH: 'comments',
+  removeAdminDataOfCard: jest.fn(),
   removeCardAndSearchId: jest.fn(),
   reportSearchIdIndexFailure: jest.fn(),
   syncUserSearchKeyIndex: jest.fn(),

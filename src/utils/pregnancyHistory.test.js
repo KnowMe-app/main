@@ -1,9 +1,11 @@
 import {
   SYNTHETIC_PREGNANCY_HISTORY,
   buildTimelineRows,
+  describePregnancyHistory,
   isPregnancyHistoryEmpty,
   normalizePregnancyHistory,
   parseAt,
+  planPregnancyHistoryTransfer,
   pregnancyHistoryToEditorText,
   pregnancyHistoryPath,
   summarizePregnancyHistory,
@@ -194,5 +196,56 @@ describe('pregnancyHistory', () => {
       verify: { 0: 'перевірити' },
     });
     expect(pregnancyHistoryToEditorText(null)).toBe('');
+  });
+});
+
+describe('перенос історії вагітностей з дубля', () => {
+  const cycle = (title, at) => ({ kind: 'surrogacy', title, events: { e01: { type: 'transfer', at } } });
+  const plan = (source, target) => planPregnancyHistoryTransfer({ sourceCardId: 'dup', targetCardId: 'main', source, target });
+  const DUP = pregnancyHistoryPath('dup');
+  const MAIN = pregnancyHistoryPath('main');
+
+  it('на порожню картку переїжджає вся й знімається з дубля', () => {
+    const { patch, moved } = plan({ updatedAt: 5, source: 'нотатка', cycles: { c01: cycle('А', '2024') }, verify: { v01: 'дата?' } }, null);
+    expect(moved).toBe(2);
+    expect(patch).toEqual({
+      [MAIN]: { updatedAt: 5, source: 'нотатка', cycles: { c01: cycle('А', '2024') }, verify: { v01: 'дата?' } },
+      [DUP]: null,
+    });
+  });
+
+  it('цикли отримувача лишаються під своїми ключами, чужі додаються під вільними', () => {
+    const { patch, moved } = plan(
+      { updatedAt: 9, cycles: { c01: cycle('Б', '2025'), c02: cycle('А', '2024') }, verify: { v01: 'нове' } },
+      { updatedAt: 5, source: 'своє', cycles: { c01: cycle('А', '2024'), c03: cycle('В', '2023') }, verify: { v01: 'старе' } },
+    );
+    expect(moved).toBe(2);
+    expect(patch[MAIN]).toEqual({
+      updatedAt: 9,
+      source: 'своє',
+      cycles: { c01: cycle('А', '2024'), c02: cycle('Б', '2025'), c03: cycle('В', '2023') },
+      verify: { v01: 'старе', v02: 'нове' },
+    });
+    expect(patch[DUP]).toBeNull();
+  });
+
+  it('те саме з іншим порядком полів чи масивом замість обʼєкта — не дублюється', () => {
+    const { patch, moved } = plan(
+      { updatedAt: 9, cycles: [{ title: 'А', events: [{ at: '2024', type: 'transfer' }], kind: 'own' }] },
+      { updatedAt: 5, cycles: { c01: { kind: 'own', title: 'А', events: { 0: { type: 'transfer', at: '2024' } } } } },
+    );
+    expect(moved).toBe(0);
+    expect(patch).toEqual({ [DUP]: null });
+  });
+
+  it('немає історії або та сама картка — нічого не пише', () => {
+    expect(plan(null, { cycles: { c01: cycle('А', '2024') } })).toEqual({ patch: {}, moved: 0 });
+    expect(planPregnancyHistoryTransfer({ sourceCardId: 'x', targetCardId: 'x', source: { cycles: {} } }).patch).toEqual({});
+  });
+
+  it('опис для таблиці: цикл, кількість подій, скільки перевірити', () => {
+    expect(describePregnancyHistory({ cycles: { c01: cycle('А', '2024'), c02: { kind: 'own', events: {} } }, verify: { v01: 'x' } }))
+      .toEqual(['А · подій: 1', 'c02 · подій: 0', 'Перевірити: 1']);
+    expect(describePregnancyHistory(null)).toEqual([]);
   });
 });

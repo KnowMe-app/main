@@ -4,6 +4,7 @@ import {
   PUBLIC_COMMENTS_ROOT_PATH,
   auth,
   database,
+  removeAdminDataOfCard,
   removeCardAndSearchId,
   reportSearchIdIndexFailure,
   syncUserSearchKeyIndex,
@@ -994,6 +995,8 @@ export const deleteCreateProfileMutation = async ({ cardId, creatorUid, expected
   await step('draftCard', async () => {
     if (usesUnifiedProposalStorage && !(await removeProfileDraftCard(database, cardId))) throw new Error('draft card not removed');
   });
+  // Звичайний шлях знімає ці дані в `removeCardAndSearchId` нижче.
+  if (guarded) await step('adminCardData', () => removeAdminDataOfCard(cardId));
   if (guarded) {
     await step('draftOwner', async () => {
       const ownerPath = getProfileMutationOwnerPath(cardId);

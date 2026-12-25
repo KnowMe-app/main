@@ -937,6 +937,16 @@ const recordOwnerMarkChange = kind => onValueWritten(
     try {
       await stampOwnerMarkChange(event.params.ownerId, kind, {
         updateVersion: (path, updater) => getDatabase().ref(path).transaction(updater),
+        removed: event.data.after.val() === null,
+        ownerExists: async uid => {
+          try {
+            await getAuth().getUser(uid);
+            return true;
+          } catch (error) {
+            if (error.code === 'auth/user-not-found') return false;
+            throw error;
+          }
+        },
       });
     } catch (error) {
       logger.error('owner mark version write failed', { kind, ownerId: event.params.ownerId, error: error.message });
