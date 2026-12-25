@@ -111,7 +111,7 @@ describe('pregnancyHistory', () => {
     const stimulation = { e1: { type: 'stimulation', at: '2024-01' } };
     expect(outcomeOf({ kind: 'donation', events: stimulation })).toBe('donation');
     expect(outcomeOf({ kind: 'donation', status: 'ongoing', events: stimulation })).toBe('ongoing');
-    expect(outcomeOf({ kind: 'surrogacy', events: stimulation })).toBe('noPregnancy');
+    expect(outcomeOf({ kind: 'surrogacy', events: stimulation })).toBe('unclear');
   });
 
   it('inserts a pause row with years only for a long gap', () => {

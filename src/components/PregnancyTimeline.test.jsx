@@ -6,13 +6,13 @@ import { SYNTHETIC_PREGNANCY_HISTORY } from '../utils/pregnancyHistory';
 jest.mock('./config', () => ({ fetchPregnancyHistory: jest.fn(), savePregnancyHistory: jest.fn() }));
 
 describe('PregnancyTimeline', () => {
-  it('draws cycles, a pause with years, hearts for births and crosses for failed transfers', async () => {
+  it('draws cycles, a pause, hearts for births and crosses for failed transfers', async () => {
     render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} />);
     expect(await screen.findByTestId('pregnancy-timeline-ready')).toBeTruthy();
     expect(screen.getAllByTestId('pregnancy-cycle-birth')).toHaveLength(3);
     expect(screen.getByTestId('pregnancy-cycle-loss')).toBeTruthy();
     expect(screen.getByTestId('pregnancy-cycle-ongoingPregnant')).toBeTruthy();
-    expect(screen.getByText('2008 – 2013 · пауза 5 р.')).toBeTruthy();
+    expect(screen.getByText('пауза 5 р.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Розгорнути всі' }));
     expect(screen.getAllByText(/не прижився/).length).toBeGreaterThan(0);
     expect(screen.getByText('пологи у програмах')).toBeTruthy();
@@ -24,7 +24,7 @@ describe('PregnancyTimeline', () => {
     render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(SYNTHETIC_PREGNANCY_HISTORY)} />);
     await screen.findByTestId('pregnancy-timeline-ready');
     const program1 = screen.getByRole('button', { name: /Програма 1/ });
-    expect(within(program1).getByText('пологи').style.color).toBe('rgb(194, 24, 91)');
+    expect(within(program1).getByText('Пологи, грудень').style.color).toBe('rgb(194, 24, 91)');
     fireEvent.click(screen.getByRole('button', { name: 'Розгорнути всі' }));
     const failed = screen.getAllByText(/Перенос.*не прижився/)[0];
     expect(failed.style.color).toBe('rgb(198, 40, 40)');
@@ -51,8 +51,7 @@ describe('PregnancyTimeline', () => {
     const history = { cycles: { c1: { kind: 'donation', title: 'Донорство 1', events: { e1: { type: 'stimulation', at: '2024-01' } } } } };
     render(<PregnancyTimeline cardId="card1" loadHistory={() => Promise.resolve(history)} />);
     const cycle = await screen.findByRole('button', { name: /Донорство 1/ });
-    expect(within(cycle).getByText('донорство').style.color).not.toBe('rgb(198, 40, 40)');
-    expect(within(cycle).queryByText('без вагітності')).toBeNull();
+    expect(cycle.textContent).toBe('▶▸Донорство 12024');
   });
 
   it('collapses every cycle except the ongoing one and toggles each separately', async () => {
@@ -62,15 +61,15 @@ describe('PregnancyTimeline', () => {
     const program3 = screen.getByRole('button', { name: /Програма 3/ });
     expect(program1.getAttribute('aria-expanded')).toBe('false');
     expect(program3.getAttribute('aria-expanded')).toBe('true');
-    expect(program1.textContent).toContain('02.2019 – 12.2019 · пологи · 5 подій');
+    expect(program1.textContent).toBe('▶Програма 12019Пологи, грудень · Клініка «Альфа»');
     expect(screen.queryByText('ІЦН — шов на 24 тиж.')).toBeNull();
-    expect(screen.getByText('серцебиття, 7 тиж.')).toBeTruthy();
+    expect(screen.getByText('Серцебиття, 7 тиж.')).toBeTruthy();
 
     fireEvent.click(program1);
     expect(program1.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('ІЦН — шов на 24 тиж.')).toBeTruthy();
     fireEvent.click(program3);
-    expect(screen.queryByText('серцебиття, 7 тиж.')).toBeNull();
+    expect(screen.queryByText('Серцебиття, 7 тиж.')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Розгорнути всі' }));
     expect(screen.getAllByRole('button', { expanded: true })).toHaveLength(5);
