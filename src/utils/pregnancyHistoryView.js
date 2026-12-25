@@ -84,10 +84,19 @@ const unquote = text => text.replace(/^«([^«»]*)»$/, '$1');
 
 const YEAR_RE = /^(?:до |після |≈|початок |кінець |весна |літо |осінь |зима )?(?:[а-яіїєґ]+ )?≈?((?:19|20)\d{2})(?:\s?[–-]\s?((?:19|20)\d{2}))?(?: року)?$/i;
 
-// Результат, який словами вже сказано в назві: показуємо його один раз.
-const OUTCOME_IN_TITLE = {
-  noPregnancy: /^(поки )?без вагітності$/i,
-  loss: /^(завмерла|викидень|переривання|анембріонія|дві втрати)( вагітність)?( на .*)?$/i,
+/**
+ * Що лишається від фрагмента назви, коли результат уже показано словом. Втрату
+ * прибираємо, лише якщо подія знає той самий вид і термін: «завмерла на 9
+ * тижнях» без `weeks` у події лишає «на 9 тижнях».
+ */
+const withoutResult = (item, cycle) => {
+  if (cycle.outcome === 'noPregnancy') return /^(поки )?без вагітності$/i.test(item) ? '' : item;
+  if (cycle.outcome !== 'loss') return item;
+  const losses = cycle.events.filter(event => event.type === 'loss');
+  if (losses.length === 2 && /^дві втрати$/i.test(item)) return '';
+  const said = item.match(/^(?:завмерла|викидень|переривання)(?: вагітність)?(?: (на (\S+) тиж\S*))?$/i);
+  if (!said || losses.length !== 1 || !LOSS_SAID[losses[0].kind]?.test(item)) return item;
+  return said[1] && said[2] !== losses[0].weeks ? said[1] : '';
 };
 // «Без пологів» нічого не додає до втрати чи «без вагітності».
 const IMPLIED_BY_OUTCOME = {
@@ -200,9 +209,10 @@ export const describeCycle = cycle => {
     if (place.some(known => samePlace(known, item))) return;
     if (!cycle.from && UNKNOWN_DATE_RE.test(item)) return;
     if (IMPLIED_BY_OUTCOME[cycle.outcome]?.test(item)) return;
-    if (OUTCOME_IN_TITLE[cycle.outcome]?.test(item)) return;
+    const left = withoutResult(item, cycle);
+    if (!left) return;
     if (NO_RESULT_NEEDED.test(item)) noResult = true;
-    details.push(unquote(item));
+    details.push(unquote(left));
   });
   if (KIND_IN_NAME[cycle.kind] && !KIND_IN_NAME[cycle.kind].test(name)) details.unshift(KIND_HINTS[cycle.kind]);
 

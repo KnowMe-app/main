@@ -28,6 +28,13 @@ describe('describeCycle', () => {
       .toEqual(['Власні вагітності', '', '2 пологи', 'син і донька']);
   });
 
+  it('keeps loss facts that only the title knows', () => {
+    const own = (title, loss) => show({ kind: 'own', title, events: events({ type: 'loss', ...loss }) }).slice(2);
+    expect(own('Власна вагітність — завмерла на 9 тижнях', { kind: 'missed' })).toEqual(['Завмерла', 'на 9 тижнях']);
+    expect(own('Власна вагітність — завмерла на 9 тижнях', { kind: 'missed', weeks: '9' })).toEqual(['Завмерла на 9 тиж.', '']);
+    expect(own('Власна вагітність — викидень', {})).toEqual(['Втрата', 'викидень']);
+  });
+
   it('does not contradict a count said in words', () => {
     expect(show({ kind: 'own', title: 'Попередні пологи — шість', events: events(birth(), birth()) }))
       .toEqual(['Попередні пологи', '', '', 'власна вагітність · шість']);
