@@ -75,11 +75,16 @@ test('копія лише рахує, перенесення пише одноз
   assert.deepEqual(live.contributors, { card: { author: 7 } });
   assert.equal(db.root.searchId[380500000001].phone, 'd1');
   assert.equal(db.root.searchId[380500000003].phone, 'card');
-  // Старі вузли на місці.
+  // Старі вузли на місці, додалась лише позначка.
+  copy.profileMutations.author.d1.restoredAt = 99;
+  copy.edits.card.author.restoredAt = 99;
   assert.deepEqual({ ...db.root.multiData, profileProposals: undefined }, { ...copy, profileProposals: undefined });
 
-  const again = await restoreLegacyProposals(db, { copy, now: 100, write: true });
-  assert.equal(again['Чернетки'].alreadyThere, 1);
+  // Адмін уже розглянув: повтор не повертає ні чернетки, ні доповнення.
+  db.root.multiData.profileProposals.live = {};
+  const again = await restoreLegacyProposals(db, { copy: copyOf(db), now: 100, write: true });
+  assert.equal(again['Чернетки'].restored, 1);
+  assert.equal(again['Доповнення'].restored, 1);
   assert.equal(again['Чернетки'].moved + again['Доповнення'].moved, 0);
   assert.equal(db.writes.length, 2);
 });
@@ -99,4 +104,17 @@ test('звіт не містить id', async () => {
   const db = createDb(seed());
   const text = formatRestoreReport(await restoreLegacyProposals(db, { copy: copyOf(db), now: 1 }));
   assert.doesNotMatch(text, /author|d1|380|undefined/);
+});
+
+test('чужий ключ заявки не стає шляхом, а «лише для адмінів» не йде в пошук', async () => {
+  const data = seed();
+  data.multiData.profileMutations.author.d1.identityKeys = ['x/../../../accountDeletions/victim'];
+  data.multiData.edits.card.author.adminOnly = true;
+  const db = createDb(data);
+  await restoreLegacyProposals(db, { copy: copyOf(db), now: 1, write: true });
+  const { live } = db.root.multiData.profileProposals;
+  assert.deepEqual(live.identityClaims, { phone_380500000001: 'd1' });
+  assert.deepEqual(live.heads.create.author.d1.identityKeys, ['phone_380500000001']);
+  assert.equal(live.heads.update.card.author.adminOnly, true);
+  assert.equal(db.root.searchId[380500000003], undefined);
 });

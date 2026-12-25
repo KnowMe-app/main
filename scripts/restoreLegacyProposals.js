@@ -30,7 +30,8 @@ const { PROFILE_NODES } = require('../src/utils/profileNodeSchema');
 const { LEGACY_PROFILE_PROPOSAL_PATHS: OLD, PROFILE_PROPOSAL_LIVE, UNIFIED_PROFILE_PROPOSAL_PATHS: LIVE } = require('../src/utils/profileProposalStoragePaths');
 const { readLegacyCreateProposal, readLegacyUpdateProposal } = require('../src/utils/profileProposalLegacyRecords');
 const {
-  SEARCH_ID_INDEXED_FIELDS, appendSearchIdEntryId, buildSearchIdEntryPath, describeSearchIdRecord, readSearchIdEntryIds,
+  SEARCH_ID_INDEXED_FIELDS, appendSearchIdEntryId, buildSearchIdClaimKey, buildSearchIdEntryPath, describeSearchIdRecord,
+  readSearchIdEntryIds,
 } = require('../src/utils/searchKeyUtils');
 
 const entries = value => (isPlainObject(value) ? Object.entries(value) : []);
@@ -87,15 +88,18 @@ const planDraft = async (deps, view, { author, cardId, record, history, now }) =
     const ids = readSearchIdEntryIds(await deps.read(buildSearchIdEntryPath(contact.valueKey, contact.field)));
     for (const id of ids) if (id !== cardId && await view.isTaken(id)) return 'duplicate';
   }
-  const claims = list(record.identityKeys).map(key => `${LIVE.identityClaims}/${key}`);
-  for (const claim of claims) {
-    const owner = await deps.read(claim);
+  // Ключі заявок виводимо з контактів: `identityKeys` писав клієнт, а Admin SDK
+  // обходить правила, тож чужий рядок тут став би довільним шляхом.
+  const identityKeys = contacts.map(contact => buildSearchIdClaimKey(contact.field, contact.valueKey))
+    .filter(key => Buffer.byteLength(key, 'utf8') <= 700);
+  for (const key of identityKeys) {
+    const owner = await deps.read(`${LIVE.identityClaims}/${key}`);
     if (owner != null && owner !== cardId) return 'duplicate';
   }
 
   const head = {
     ...record, cardId, operation: 'create', createdBy: author, revision: proposal.revision || 1,
-    proposalId: proposal.id, transferredAt: now,
+    proposalId: proposal.id, identityKeys, transferredAt: now,
   };
   return {
     target: `${LIVE.create}/${author}/${cardId}`,
@@ -103,7 +107,7 @@ const planDraft = async (deps, view, { author, cardId, record, history, now }) =
       [`${LIVE.create}/${author}/${cardId}`]: head,
       [`${LIVE.owners}/${cardId}`]: author,
       [`${PROFILE_PROPOSAL_LIVE}/cards/${cardId}`]: buildProfileDraftCard(cardId, head),
-      ...Object.fromEntries(claims.map(claim => [claim, cardId])),
+      ...Object.fromEntries(identityKeys.map(key => [`${LIVE.identityClaims}/${key}`, cardId])),
       ...historyUpdates(history, 'create', cardId),
       ...(await view.searchUpdates(indexRecords(pairs), cardId)),
     },
@@ -124,7 +128,8 @@ const planOverlay = async (deps, view, { author, cardId, record, history, now })
       [`${LIVE.byEditor}/${author}/${cardId}`]: stamp,
       [`${LIVE.contributors}/${cardId}/${author}`]: stamp,
       ...historyUpdates(history, 'update', cardId, entry => entry.editorUserId === author),
-      ...(await view.searchUpdates(indexRecords(overlayPairs(record.fields)), cardId)),
+      // Значення «лише для адмінів» у спільний пошук не потрапляють.
+      ...(record.adminOnly !== true && await view.searchUpdates(indexRecords(overlayPairs(record.fields)), cardId)),
     },
   };
 };
@@ -150,7 +155,7 @@ const restoreLegacyProposals = async (deps, { copy, now, write = false }) => {
   for (const [kind, items, plan] of [['Чернетки', drafts, planDraft], ['Доповнення', overlays, planOverlay]]) {
     const counts = { total: items.length, ready: 0, moved: 0 };
     for (const item of items) {
-      const outcome = await plan(deps, view, item);
+      const outcome = item.record?.restoredAt ? 'restored' : await plan(deps, view, item);
       if (typeof outcome === 'string') {
         counts[outcome] = (counts[outcome] || 0) + 1;
       } else {
@@ -160,7 +165,9 @@ const restoreLegacyProposals = async (deps, { copy, now, write = false }) => {
           if (!same(source, item.record) || target != null) {
             counts.changed = (counts.changed || 0) + 1;
           } else {
-            await deps.update(outcome.updates);
+            // Позначка в старому записі лягає тим самим записом: без неї повторний
+            // запуск повернув би в чергу те, що вже розглянули чи видалили.
+            await deps.update({ ...outcome.updates, [`${item.source}/restoredAt`]: item.now });
             if ((await deps.read(outcome.target)) == null) throw new Error('Запис не підтверджено');
             counts.moved += 1;
           }
@@ -176,6 +183,7 @@ const LABELS = {
   total: 'не завершено у старих вузлах',
   ready: 'можна перенести',
   moved: 'перенесено',
+  restored: 'перенесено раніше',
   alreadyThere: 'уже є в новому сховищі',
   taken: 'під цим номером уже є анкета або чернетка',
   duplicate: 'контакт уже має інша анкета: звірити вручну',
