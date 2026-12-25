@@ -204,6 +204,9 @@ const formatRestoreReport = report => ['| Що | Стан | Кількість |
 ))].join('\n');
 
 const connect = () => {
+  // SDK сам пише в консоль попередження зі шляхом, а в `searchId` шлях — це
+  // контакт людини. Власні повідомлення друкуємо повз консоль.
+  for (const method of ['log', 'info', 'warn', 'error', 'debug']) console[method] = () => {};
   const load = name => require(require.resolve(name, { paths: [path.resolve(__dirname, '../functions')] }));
   const { applicationDefault, initializeApp } = load('firebase-admin/app');
   const app = initializeApp({ credential: applicationDefault(), databaseURL: process.env.DATABASE_URL });
@@ -230,16 +233,17 @@ const main = async ([mode, file]) => {
     fs.writeFileSync(file, JSON.stringify(Object.fromEntries(nodes)), { mode: 0o600 });
   }
   const copy = JSON.parse(fs.readFileSync(file, 'utf8'));
-  console.log(formatRestoreReport(await restoreLegacyProposals(deps, { copy, now: Date.now(), write: mode === 'restore' })));
+  const report = await restoreLegacyProposals(deps, { copy, now: Date.now(), write: mode === 'restore' });
+  process.stdout.write(`${formatRestoreReport(report)}\n`);
 };
 
 module.exports = { formatRestoreReport, restoreLegacyProposals };
 
 if (require.main === module) {
-  main(process.argv.slice(2)).then(() => process.exit(0), error => {
+  main(process.argv.slice(2)).then(() => process.stdout.write('', () => process.exit(0)), error => {
     // Повідомлення SDK може містити шлях із id, а журнал публічний.
     const known = /^(Usage|Нове сховище|Запис не)/.test(error?.message || '');
-    console.error(known ? error.message : `Збій: ${error?.code || error?.name || 'невідомо'}`);
-    process.exit(1);
+    const code = /^[\w/-]{1,60}$/.test(error?.code || '') ? error.code : 'невідомо';
+    process.stderr.write(`${known ? error.message : `Збій: ${code}`}\n`, () => process.exit(1));
   });
 }
