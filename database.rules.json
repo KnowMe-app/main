@@ -1022,6 +1022,27 @@
               }
             }
           },
+          "decisions": {
+            "$cardId": {
+              ".read": "auth != null && (auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || (auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2'))",
+              ".write": "auth != null && !newData.exists() && (auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
+              "$decisionId": {
+                ".write": "auth != null && !data.exists() && (auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
+                ".validate": "newData.hasChildren(['cardId', 'operation', 'action', 'editorUserId', 'actorUid', 'at']) && newData.child('cardId').val() == $cardId && newData.child('actorUid').val() == auth.uid && ((newData.child('operation').val() == 'create' && (newData.child('action').val() == 'publish' || newData.child('action').val() == 'return')) || (newData.child('operation').val() == 'update' && (newData.child('action').val() == 'accept' || newData.child('action').val() == 'reject') && newData.child('fieldName').exists()))",
+                "cardId": {},
+                "operation": {},
+                "action": {},
+                "actorUid": {},
+                "at": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 600000" },
+                "fieldName": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128" },
+                "value": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000" },
+                "acceptedValue": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000" },
+                "from": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000" },
+                "editorUserId": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128" },
+                "$other": { ".validate": false }
+              }
+            }
+          },
           "cards": {
             "$cardId": {
               ".read": "(root.child('profileProposalControl').child('activeWriter').val() == 'unified') && auth != null",

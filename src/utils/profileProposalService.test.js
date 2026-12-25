@@ -267,3 +267,25 @@ describe('update draft targets', () => {
     await expect(serviceAs(admin).listDrafts({ review: true })).resolves.toEqual(expect.arrayContaining([firstSaved, secondSaved]));
   });
 });
+
+describe('журнал рішень', () => {
+  const decision = { operation: 'update', action: 'accept', cardUserId: 'card', editorUserId: 'author', fieldName: 'city', value: 'Київ' };
+  const admin = '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2';
+  const service = (review, recordDecision) => createProfileProposalService({
+    handlers: { update: { review } }, getActorUid: () => admin, recordDecision, now: () => 7,
+  });
+
+  it('пишеться після виконаного рішення й не затримує його', async () => {
+    const record = jest.fn(() => new Promise(() => {}));
+    await expect(service(async () => 'done', record).reviewDraft(decision)).resolves.toBe('done');
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({
+      operation: 'update', action: 'accept', cardId: 'card', editorUserId: 'author', actorUid: admin, fieldName: 'city', value: 'Київ', at: 7,
+    }));
+  });
+
+  it('відхилене базою рішення не записується', async () => {
+    const record = jest.fn();
+    await expect(service(async () => { throw new Error('REVISION_CONFLICT'); }, record).reviewDraft(decision)).rejects.toThrow();
+    expect(record).not.toHaveBeenCalled();
+  });
+});

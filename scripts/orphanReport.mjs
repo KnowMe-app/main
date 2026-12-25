@@ -83,6 +83,48 @@ export const countPendingWork = data => {
   ];
 };
 
+/**
+ * Чи справді старі пропозиції ніхто не розглядав. Перехід копіював чинні
+ * записи в нове сховище, а старі лишав: копія, розглянута вже там, виглядає
+ * тут «відсутньою». Рядки нижче показують, на що спиратись, перш ніж щось
+ * повертати в чергу.
+ */
+export const countLegacyEvidence = data => {
+  const live = data.live ?? {};
+  const activatedAt = Number(data.profileProposalControl?.activatedAt) || 0;
+  const canonical = new Set(CANONICAL_NODES.flatMap(node => keysOf(data[node])));
+  const liveDrafts = new Set(nestedKeys(live.heads?.create));
+  const accounts = new Set(data.authIds);
+  const deleting = new Set(keysOf(data.accountDeletions));
+  const openDrafts = Object.entries(data.profileMutations ?? {}).flatMap(([author, cards]) => Object.entries(cards ?? {})
+    .filter(([, record]) => DRAFT_STATUSES.has(record?.status)).map(([card, record]) => ({ author, card, record })));
+  const overlays = Object.entries(data.edits ?? {}).flatMap(([card, editors]) => Object.entries(editors ?? {})
+    .map(([author, record]) => ({ author, card, record })));
+  const missing = {
+    'Чернетки': openDrafts.filter(({ card }) => !liveDrafts.has(card) && !canonical.has(card)),
+    'Доповнення': overlays.filter(({ card, author }) => !live.heads?.update?.[card]?.[author] && (canonical.has(card) || liveDrafts.has(card))),
+  };
+  const count = (rows, test) => rows.filter(test).length;
+  const isOlder = ({ record }) => Number(record?.updatedAt) > 0 && Number(record.updatedAt) <= activatedAt;
+  const hasTrace = kind => ({ card, author }) => (kind === 'Чернетки'
+    ? Boolean(live.history?.create?.[card] || live.owners?.[card])
+    : Boolean(live.contributors?.[card]?.[author] || live.targetsByEditor?.[author]?.[card]
+      || Object.values(live.history?.update?.[card] ?? {}).some(entry => entry?.editorUserId === author)));
+  return [
+    ['Дата переходу відома (1 — так)', activatedAt ? 1 : 0],
+    ['Старі незавершені чернетки, що є в новому сховищі', count(openDrafts, ({ card }) => liveDrafts.has(card))],
+    ['Старі доповнення, що є в новому сховищі', count(overlays, ({ card, author }) => live.heads?.update?.[card]?.[author])],
+    ...Object.entries(missing).flatMap(([kind, rows]) => [
+      [`${kind}, яких бракує`, rows.length],
+      ['— змінені до переходу', count(rows, isOlder)],
+      ['— зі слідом у новому сховищі', count(rows, hasTrace(kind))],
+      ['— «на розгляді»', count(rows, ({ record }) => record?.status === 'pendingReview')],
+      ['— автор ще має акаунт', count(rows, ({ author }) => accounts.has(author))],
+      ['— автор або картка в черзі видалення', count(rows, ({ author, card }) => deleting.has(author) || deleting.has(card))],
+    ]),
+  ];
+};
+
 export const formatPendingWork = rows => ['| Що | Кількість |', '|---|---|', ...rows.map(([label, count]) => `| ${label} | ${count} |`)].join('\n');
 
 const LABELS = {
@@ -104,7 +146,7 @@ export const formatReport = result => [
 ].join('\n');
 
 const FILES = [...CANONICAL_NODES, ...CARD_NODES, ...OWNER_NODES, 'live', 'profileMutations', 'edits', 'accountDeletions', 'authIds',
-  'accountAliases', 'archiveRecords', 'archiveUnmapped'];
+  'accountAliases', 'archiveRecords', 'archiveUnmapped', 'profileProposalControl'];
 
 export const loadExport = dir => Object.fromEntries(FILES.map(name => {
   let value;
@@ -145,7 +187,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     fs.writeFileSync(file, JSON.stringify(ids));
   } else if (mode && !mode.startsWith('--')) {
     const data = loadExport(mode);
-    console.log(`${formatReport(findOrphans(data))}\n\n#### Для етапів 5 і 6\n\n${formatPendingWork(countPendingWork(data))}`);
+    console.log(`${formatReport(findOrphans(data))}\n\n#### Для етапів 5 і 6\n\n${formatPendingWork(countPendingWork(data))}\n\n#### Чи розглядали старі пропозиції\n\n${formatPendingWork(countLegacyEvidence(data))}`);
   } else {
     console.error('Usage: node scripts/orphanReport.mjs <export dir> | --auth-ids <file>');
     process.exit(2);

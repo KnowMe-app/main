@@ -215,17 +215,25 @@ const classifySearchWrite = ({ before, after }) => {
   return [{ type: 'search', card: '', meta: { query: maskDigits(clip(after.query, 80)) } }];
 };
 
+// Пропозиція, яку переніс сервер (злиття акаунтів, старі вузли), не нова: її
+// вже бачили, і сповіщати про неї адмінів нема чого. Позначку може поставити й
+// клієнт, тож віримо їй лише в записі сервера.
+const isTransferredProposal = ({ before, after, authType }) => (
+  authType === 'admin' && before == null && Number(after.transferredAt) > 0
+);
+
 /** Доповнення чужої картки: шар редактора `multiData/edits/{картка}/{редактор}`. */
-const classifyEditsWrite = ({ cardId, before, after }) => {
+const classifyEditsWrite = ({ cardId, before, after, authType }) => {
   if (!isPlainObject(after)) return [];
-  if (JSON.stringify(before ?? null) === JSON.stringify(after)) return [];
+  if (JSON.stringify(before ?? null) === JSON.stringify(after) || isTransferredProposal({ before, after, authType })) return [];
   const fields = Object.keys(after).filter(key => !key.startsWith('_') && !['updatedAt', 'createdAt', 'at'].includes(key));
   return [{ type: 'card_suggestion', card: cardId, meta: { fields: fields.slice(0, 6).join(', ') } }];
 };
 
 /** Чернетка `multiData/profileMutations/{автор}/{картка}`. */
-const classifyDraftWrite = ({ cardId, before, after }) => {
+const classifyDraftWrite = ({ cardId, before, after, authType }) => {
   if (!isPlainObject(after)) return [];
+  if (isTransferredProposal({ before, after, authType })) return [];
   if (!isPlainObject(before)) return [{ type: 'draft_created', card: cardId }];
   if (JSON.stringify(before) === JSON.stringify(after)) return [];
   return [{ type: 'draft_updated', card: cardId }];

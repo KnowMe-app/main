@@ -19,7 +19,9 @@
  * Дані доливаються **лише туди, де в головному порожньо**: значення головного
  * не переписується ніколи (`fillMissing`). Дані другорядного не стираються —
  * лишаються копією, а його картку стрічки ховає `feedDate: false`, щоб у
- * стрічці й пошуку не було двох однакових анкет. Права (`accessLevel` тощо)
+ * стрічці й пошуку не було двох однакових анкет. Нерозглянуті чернетки й
+ * доповнення, навпаки, **переходять** (`proposalTransfer.js`), і розʼєднання їх
+ * не повертає. Права (`accessLevel` тощо)
  * не переносяться: їх видає лише адмін.
  *
  * Доказ, що обидва акаунти одної людини, дає той, хто кличе: код із Telegram
@@ -31,6 +33,8 @@
  * Чиста логіка з підставними залежностями (`deps.read`, `deps.update`), щоб
  * перевіряти без мережі (`test/accountMerge.test.js`).
  */
+
+const { transferProposals } = require('./proposalTransfer');
 
 const ALIASES_ROOT = 'accountAliases';
 const TELEGRAM_ACCOUNTS_ROOT = 'telegramAccounts';
@@ -246,7 +250,13 @@ const mergeAccounts = async (deps, { primaryUid, secondaryUid, via = '', now = D
     const providers = deps.listProviders ? await deps.listProviders(secondaryUid) : null;
     if (!Array.isArray(providers) || providers.length) return { status: 'refused', reason: 'secondary-has-sign-in' };
   }
-  const primary = await resolvePrimaryUid(deps, primaryUid);
+  let primary = await resolvePrimaryUid(deps, primaryUid);
+  if (primary !== primaryUid && deps.userExists && !(await deps.userExists(primary))) {
+    // Головний видалили: зливаємо в той акаунт, у якому людина справді сидить,
+    // а не переносимо пропозиції в нікуди.
+    await deps.update({ [`${ALIASES_ROOT}/${primaryUid}`]: null });
+    primary = primaryUid;
+  }
   if (primary === secondaryUid) return { status: 'refused', reason: 'cycle' };
   if (primary === (await resolvePrimaryUid(deps, secondaryUid))) {
     return { status: 'already-merged', primaryUid: primary };
@@ -255,13 +265,16 @@ const mergeAccounts = async (deps, { primaryUid, secondaryUid, via = '', now = D
   // Другорядний уже веде на інший головний: перезливати чуже не беремось.
   if (existing && existing.primary) return { status: 'refused', reason: 'merged-elsewhere' };
 
+  // До позначки злиття: після неї повтор відповідає `already-merged`, і
+  // пропозиції, не перенесені через збій, лишились би в другорядному назавжди.
+  const proposals = await transferProposals(deps, { from: secondaryUid, to: primary, now });
   const updates = await buildMergeUpdates(deps, primary, secondaryUid, { now, via });
   for (const part of chunk(updates)) {
     // eslint-disable-next-line no-await-in-loop
     await deps.update(part);
   }
   const filled = Object.keys(updates).filter(path => path.includes(`/${primary}`)).length;
-  return { status: 'merged', primaryUid: primary, filled };
+  return { status: 'merged', primaryUid: primary, filled, proposals };
 };
 
 /**

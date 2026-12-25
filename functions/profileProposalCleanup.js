@@ -2,6 +2,7 @@
 
 const {
   PROFILE_DRAFT_CARDS,
+  PROFILE_PROPOSAL_DECISIONS,
   PROFILE_PROPOSAL_ARCHIVE,
   LEGACY_PROFILE_PROPOSAL_PATHS: legacy,
   UNIFIED_PROFILE_PROPOSAL_PATHS: unified,
@@ -97,12 +98,23 @@ const buildDraftCardUpdates = (root, cardIds, uid) => Object.fromEntries(
     .map(([cardId]) => [`${PROFILE_DRAFT_CARDS}/${cardId}`, null]),
 );
 
-const buildLiveProposalCleanup = (live, uid, cardIds) => ({
+// Злиття акаунтів лишає в журналі розглянутого старий uid тієї самої людини.
+// `cardIds` ті самі, що в решти очищення: гілка картки знімається цілком, а
+// RTDB відхиляє запис, де поруч стоять шлях і його нащадок.
+const buildMergedHistoryUpdates = (live, mergedUids, cardIds) => Object.assign({}, ...mergedUids.flatMap(uid => [
+  buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, cardIds),
+  buildHistoryUpdates(live?.history?.update, unified.updateHistory, uid, cardIds),
+  buildHistoryUpdates(live?.decisions, PROFILE_PROPOSAL_DECISIONS, uid, cardIds),
+]));
+
+const buildLiveProposalCleanup = (live, uid, cardIds, mergedUids = []) => ({
+  ...buildMergedHistoryUpdates(live, mergedUids, cardIds),
   ...buildDraftCardUpdates(live?.cards, cardIds, uid),
   ...buildRelatedAuthorUpdates(live?.heads?.create, unified.create, uid, cardIds),
   ...buildRelatedCardUpdates(live?.heads?.update, unified.update, cardIds, editor => editor === uid),
   ...buildHistoryUpdates(live?.history?.create, unified.createHistory, uid, cardIds),
   ...buildHistoryUpdates(live?.history?.update, unified.updateHistory, uid, cardIds),
+  ...buildHistoryUpdates(live?.decisions, PROFILE_PROPOSAL_DECISIONS, uid, cardIds),
   ...buildRelationshipUpdates({ ...live, byEditor: live?.targetsByEditor }, unified, uid, cardIds),
 });
 

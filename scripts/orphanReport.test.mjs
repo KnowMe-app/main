@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countPendingWork, fetchAuthIds, findOrphans, formatReport } from './orphanReport.mjs';
+import { countLegacyEvidence, countPendingWork, fetchAuthIds, findOrphans, formatReport } from './orphanReport.mjs';
 
 const base = () => ({
   authIds: ['acc'], matchingCards: { card: true }, profileDetails: null, profileContacts: null, profileWorkflow: { hidden: true },
@@ -68,4 +68,21 @@ test('цифри етапів 5 і 6: лише те, чого немає в но
     accountAliases: { second: { primary: 'acc' }, broken: {} },
   });
   assert.deepEqual(rows.map(([, count]) => count), [4, 3, 1, 3, 1, 0, 0, 1, 2, 1]);
+});
+
+test('докази по старих пропозиціях: до переходу, слід у новому сховищі, автор', () => {
+  const rows = countLegacyEvidence({
+    ...base(),
+    authIds: ['acc', 'a'],
+    profileProposalControl: { activeWriter: 'unified', activatedAt: 100 },
+    profileMutations: { a: { old: { status: 'pendingReview', updatedAt: 50 }, moved: { status: 'private' } }, gone: { late: { status: 'private', updatedAt: 150 } } },
+    edits: { card: { e1: { updatedAt: 50 }, a: { updatedAt: 100 } } },
+    accountDeletions: { gone: {} },
+    live: {
+      heads: { create: { a: { moved: {} } }, update: { card: { e1: {} } } },
+      history: { create: { old: { x: {} } } },
+      contributors: { card: { a: 1 } },
+    },
+  });
+  assert.deepEqual(rows.map(([, count]) => count), [1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0]);
 });

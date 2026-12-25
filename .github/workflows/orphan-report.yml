@@ -62,6 +62,7 @@ jobs:
           get multiData/profileProposals/records archiveRecords --shallow
           get multiData/profileProposals/unmapped archiveUnmapped --shallow
           get accountAliases accountAliases
+          get profileProposalControl profileProposalControl
           for node in matchingCards profileDetails profileContacts profileWorkflow profileTechnical accountDeletions; do
             get "$node" "$node" --shallow
           done

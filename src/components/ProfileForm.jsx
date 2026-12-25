@@ -52,6 +52,7 @@ import {
   subscribeOverlayDecisions,
 } from 'utils/adminOverlayPendingDecisions';
 import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
+import { recordProposalDecision } from 'utils/proposalDecisions';
 import { areProposalValuesEqual } from 'utils/profileProposals';
 import { isTelegramMessageLink } from 'utils/profileFieldChanges';
 import { SCREEN_ACCESS_OPTIONS, encodeScreenAccess, isAdminUid, isReadOnlyAdminUid, parseScreenAccess } from 'utils/accessLevel';
@@ -1417,7 +1418,10 @@ export const ProfileForm = ({
       // Попередня версія вже живе лише в журналі. Поточне доповнення
       // приймається тим самим писачем, що й у черзі доповнень.
       let result;
-      if (entry.superseded) result = await settleSupersededOverlayValue(decision);
+      if (entry.superseded) {
+        result = await settleSupersededOverlayValue(decision);
+        if (result) recordProposalDecision(database, { ...decision, cardId: state.userId, actorUid: auth.currentUser?.uid });
+      }
       else result = await profileProposalService.reviewDraft({ ...decision, action: action === 'accept' ? 'accept' : 'reject' });
       if (!result) throw new Error('Overlay value was not settled');
       // Після запису перечитуємо шари картки: доти список пропозицій жив із

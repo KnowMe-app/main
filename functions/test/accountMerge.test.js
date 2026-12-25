@@ -220,3 +220,108 @@ test('права з переліку застосунку не перенося�
   appFields.forEach(field => assert.ok(PRIVILEGED_TECHNICAL_FIELDS.includes(field), `${field} must not be merged`));
   assert.ok(OWNER_MULTIDATA_NODES.includes('utilities'));
 });
+
+const proposalSeed = () => ({
+  ...seed(),
+  profileProposalControl: { activeWriter: 'unified' },
+});
+const withProposals = live => {
+  const data = proposalSeed();
+  data.multiData = { ...data.multiData, profileProposals: { live } };
+  return data;
+};
+const draft = (cardId, extra = {}) => ({ cardId, operation: 'create', createdBy: SECONDARY, status: 'pendingReview', revision: 2, data: {}, ...extra });
+const merge = deps => mergeAccounts(deps, { primaryUid: PRIMARY, secondaryUid: SECONDARY, via: 'id-token', now: 5 });
+
+test('злиття переносить чернетку й доповнення цілком: один автор, один запис на картку', async () => {
+  const { root, deps, updates } = createDb(withProposals({
+    heads: {
+      create: { [SECONDARY]: { d1: draft('d1') } },
+      update: { card1: { [SECONDARY]: { editorUserId: SECONDARY, cardUserId: 'card1', updatedAt: 3, fields: { city: { to: 'Київ' } } } } },
+    },
+    owners: { d1: SECONDARY },
+    cards: { d1: { createdBy: SECONDARY, status: 'pendingReview' } },
+    targetsByEditor: { [SECONDARY]: { card1: 3 } },
+    contributors: { card1: { [SECONDARY]: 3, [OTHER]: 1 } },
+    history: { update: { card1: { mine: { editorUserId: SECONDARY, action: 'edit' }, foreign: { editorUserId: OTHER } } } },
+  }));
+  assert.deepEqual((await merge(deps)).proposals, { moved: 2, skipped: 0 });
+  const { live } = root.multiData.profileProposals;
+  // Старий ID закріплено: на нього посилаються чужі доповнення.
+  assert.deepEqual(live.heads.create, { [SECONDARY]: {}, [PRIMARY]: {
+    d1: { ...draft('d1'), createdBy: PRIMARY, proposalId: `legacy:create:${SECONDARY}:d1`, transferredAt: 5 },
+  } });
+  assert.equal(live.owners.d1, PRIMARY);
+  assert.equal(live.cards.d1.createdBy, PRIMARY);
+  assert.deepEqual(Object.keys(live.heads.update.card1), [PRIMARY]);
+  assert.equal(live.heads.update.card1[PRIMARY].editorUserId, PRIMARY);
+  assert.deepEqual(live.targetsByEditor, { [SECONDARY]: {}, [PRIMARY]: { card1: 3 } });
+  assert.deepEqual(live.contributors.card1, { [PRIMARY]: 3, [OTHER]: 1 });
+  // Хто правив насправді, лишається в журналі.
+  assert.deepEqual(live.history.update.card1.mine, { editorUserId: PRIMARY, actorUid: SECONDARY, action: 'edit' });
+  assert.deepEqual(live.history.update.card1.foreign, { editorUserId: OTHER });
+  // Позначка злиття — після пропозицій, інакше збій лишив би їх назавжди.
+  assert.equal(updates.findIndex(patch => `accountAliases/${SECONDARY}` in patch), updates.length - 1);
+});
+
+test('злиття не чіпає публікації, розгляду, зайнятої картки й опублікованого', async () => {
+  const live = {
+    heads: {
+      create: { [SECONDARY]: {
+        publishing: draft('publishing', { status: 'publishing' }), deleting: draft('deleting', { deleting: true }),
+        foreign: draft('foreign'), done: draft('done', { status: 'accepted' }),
+      } },
+      update: {
+        claimed: { [SECONDARY]: { reviewClaim: { at: 1 }, fields: {} } },
+        both: { [SECONDARY]: { fields: {} }, [PRIMARY]: { fields: {} } },
+        [PRIMARY]: { [SECONDARY]: { fields: {} } },
+      },
+    },
+    owners: { foreign: OTHER },
+  };
+  const { root, deps } = createDb(withProposals(live));
+  const result = await merge(deps);
+  assert.equal(result.status, 'merged');
+  assert.deepEqual(result.proposals, { moved: 0, skipped: 6 });
+  assert.deepEqual(root.multiData.profileProposals.live, live);
+});
+
+test('запис, змінений після читання, лишається, а не затирається', async () => {
+  const { root, deps } = createDb(withProposals({ heads: { create: { [SECONDARY]: { d1: draft('d1') } } } }));
+  const path = 'multiData/profileProposals/live/owners/d1';
+  const read = async key => {
+    if (key === path) root.multiData.profileProposals.live.heads.create[SECONDARY].d1.revision = 3;
+    return deps.read(key);
+  };
+  assert.deepEqual((await merge({ ...deps, read })).proposals, { moved: 0, skipped: 1 });
+  assert.equal(root.multiData.profileProposals.live.heads.create[SECONDARY].d1.revision, 3);
+});
+
+test('у старому сховищі пропозицій злиття їх не переносить', async () => {
+  const data = withProposals({ heads: { create: { [SECONDARY]: { d1: draft('d1') } } } });
+  data.profileProposalControl = null;
+  const { deps } = createDb(data);
+  assert.deepEqual((await merge(deps)).proposals, { moved: 0, skipped: 0 });
+});
+
+test('видалений головний не отримує пропозицій: зливаємо в акаунт, де людина сидить', async () => {
+  const data = withProposals({ heads: { create: { [SECONDARY]: { d1: draft('d1') } } } });
+  data.accountAliases = { [PRIMARY]: { primary: OTHER } };
+  const { root, deps } = createDb(data);
+  const result = await merge({ ...deps, userExists: async uid => uid !== OTHER });
+  assert.equal(result.primaryUid, PRIMARY);
+  assert.deepEqual(Object.keys(root.multiData.profileProposals.live.heads.create[PRIMARY]), ['d1']);
+  assert.equal(root.accountAliases[PRIMARY], undefined);
+  assert.equal(root.accountAliases[SECONDARY].primary, PRIMARY);
+});
+
+test('доповнення, яке головний зберіг під час перенесення, не затирається', async () => {
+  const { root, deps } = createDb(withProposals({ heads: { update: { card1: { [SECONDARY]: { fields: { city: 1 } } } } } }));
+  const editors = root.multiData.profileProposals.live.heads.update.card1;
+  const read = async key => {
+    if (key.endsWith('history/update/card1')) editors[PRIMARY] = { fields: { city: 2 } };
+    return deps.read(key);
+  };
+  assert.deepEqual((await merge({ ...deps, read })).proposals, { moved: 0, skipped: 1 });
+  assert.deepEqual(editors, { [SECONDARY]: { fields: { city: 1 } }, [PRIMARY]: { fields: { city: 2 } } });
+});

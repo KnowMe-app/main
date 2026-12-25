@@ -637,3 +637,41 @@ test('очищення знімає події журналу адміна й к
     'search~other~-': 2,
   }, ids), { [`adminActivity/dedup/profile_edited~${UID}~${UID}`]: null });
 });
+
+test('очищення головного знімає й журнал його злитих акаунтів, а чужий лишає', () => {
+  const { buildLiveProposalCleanup } = require('../profileProposalCleanup');
+  const live = {
+    decisions: { card: { mine: { editorUserId: 'second' }, foreign: { editorUserId: 'other' } } },
+    history: { update: { card: { mine: { editorUserId: 'second' } } } },
+    cards: { card: { createdBy: 'second' } },
+  };
+  assert.deepEqual(buildLiveProposalCleanup(live, UID, new Set([UID]), ['second']), {
+    'multiData/profileProposals/live/decisions/card/mine': null,
+    [`${unifiedProposals.updateHistory}/card/mine`]: null,
+  });
+  assert.deepEqual(buildLiveProposalCleanup(live, UID, new Set([UID])), {});
+});
+
+test('чернетка, перенесена злиттям, видаляється разом зі старою копією другорядного', async () => {
+  const record = createdBy => ({ operation: 'create', createdBy, cardId: DRAFT });
+  const data = {
+    accountAliases: { second: { primary: UID }, unrelated: { primary: 'other' } },
+    [legacyProposals.create]: { second: { [DRAFT]: record('second') } },
+    [`${legacyProposals.create}/second/${DRAFT}`]: record('second'),
+    [legacyProposals.owners]: { [DRAFT]: 'second' },
+    [PROFILE_PROPOSAL_ARCHIVE]: { live: { heads: { create: { [UID]: { [DRAFT]: record(UID) } } }, owners: { [DRAFT]: UID },
+      history: { create: { [DRAFT]: { e: { editorUserId: 'second' } } } }, decisions: { [DRAFT]: { e: { editorUserId: 'second' } } } } },
+  };
+  const { deps, updates } = fakeDeps(data, { getAuthUser: async () => { throw notFound(); } });
+  const result = await purgeAccountData(deps, UID);
+  assert.deepEqual(result.failed, []);
+  assert.deepEqual(result.draftIds, [DRAFT]);
+  const merged = Object.assign({}, ...updates);
+  assert.equal(merged[`${legacyProposals.create}/second/${DRAFT}`], null);
+  assert.equal(merged['accountAliases/second'], null);
+  assert.ok(!('accountAliases/unrelated' in merged));
+  // RTDB відхиляє запис, де поруч стоять шлях і його нащадок.
+  updates.forEach(patch => Object.keys(patch).forEach(path => (
+    assert.ok(!Object.keys(patch).some(other => other.startsWith(`${path}/`)), path)
+  )));
+});
