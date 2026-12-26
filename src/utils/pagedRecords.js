@@ -9,19 +9,29 @@
 export const createPagedRecords = ({ refs: initialRefs, pageSize, readRecords }) => {
   let refs = initialRefs;
   const loaded = new Map();
-  // Чинне читання кожного запису. Забутий посеред читання запис не має
-  // повернутись у памʼять старою відповіддю.
+  // Чинне читання кожного запису. Одночасні запити сторінки чекають на те саме
+  // читання: власні скидали б відповіді одне одного й повторювались без кінця.
+  // Забутий посеред читання запис не має повернутись у памʼять старою відповіддю.
   const reading = new Map();
 
+  const startReading = items => {
+    const run = (async () => {
+      try {
+        const records = await readRecords(items);
+        items.forEach((item, index) => {
+          if (reading.get(item.key) === run) loaded.set(item.key, records[index] || null);
+        });
+      } finally {
+        items.forEach(item => { if (reading.get(item.key) === run) reading.delete(item.key); });
+      }
+    })();
+    items.forEach(item => reading.set(item.key, run));
+  };
+
   const read = async missing => {
-    const token = {};
-    missing.forEach(item => reading.set(item.key, token));
-    const records = await readRecords(missing);
-    missing.forEach((item, index) => {
-      if (reading.get(item.key) !== token) return;
-      reading.delete(item.key);
-      loaded.set(item.key, records[index] || null);
-    });
+    const idle = missing.filter(item => !reading.has(item.key));
+    if (idle.length) startReading(idle);
+    await Promise.all(new Set(missing.map(item => reading.get(item.key))));
   };
 
   return {

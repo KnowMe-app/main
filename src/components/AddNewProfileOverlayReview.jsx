@@ -8,9 +8,14 @@ import {
   buildOverlayFieldEntries,
   sortOverlaysByAppliedOrder,
 } from 'utils/multiAccountEdits';
+import { applyPendingCardSave } from 'utils/adminCardPendingSaves';
+import { previewOverlayDecisionValue } from 'utils/adminOverlayDecisionRunner';
+import { buildOverlayDecisionKey, getOverlayEntrySignature } from 'utils/adminOverlayPendingDecisions';
 import { profileProposalService } from 'utils/profileProposalRepository';
 import { getFieldLabel, pickerFields } from './formFields';
-import { describeCard, forgetReviewedCard, openProposalReviewQueue } from './proposalReviewQueueLoader';
+import {
+  describeCard, forgetReviewedCard, openProposalReviewQueue, readUnsentReviewEdits, subscribeSettledReviewEdits,
+} from './proposalReviewQueueLoader';
 import { Pagination } from './Pagination';
 import { UserCard, cardActionButtonStyle } from './UsersList';
 import { btnMore } from './smallCard/btnMore';
@@ -170,6 +175,31 @@ const pendingFieldsOf = entry => buildOverlayFieldEntries(
   entry.overlaysByEditor, { recordsByEditor: entry.recordsByEditor },
 );
 
+const NO_UNSENT_EDITS = Object.freeze({ uid: '', decisions: [], savedCardIds: [] });
+
+// Повернення з картки випереджає її фоновий запис. Черга показує картку такою,
+// якою адмін її лишив, а не якою вона ще кілька секунд лежить у базі.
+const withoutDecided = (cardId, fields, decisions) => {
+  const decided = new Set(decisions.map(({ key }) => key));
+  if (!decided.size) return fields;
+  return Object.fromEntries(Object.entries(fields).map(([fieldName, rows]) => [
+    fieldName,
+    rows.filter(row => !decided.has(buildOverlayDecisionKey({
+      cardUserId: cardId, fieldName, signature: getOverlayEntrySignature(row),
+    }))),
+  ]).filter(([, rows]) => rows.length));
+};
+
+const withUnsentEdits = (card, { uid, decisions }) => {
+  if (!card) return card;
+  return decisions.filter(({ decision }) => decision.cardUserId === card.userId && decision.action === 'accept')
+    .reduce((next, { decision }) => {
+      const { [decision.fieldName]: current, ...rest } = next;
+      const shown = previewOverlayDecisionValue(decision, current ?? null) ?? null;
+      return shown === null ? rest : { ...rest, [decision.fieldName]: shown };
+    }, applyPendingCardSave(uid, card));
+};
+
 /** Картка списку з доповненнями — той самий верхній блок, що й усюди в картотеці. */
 const ReviewCardBody = ({ card, fields, cardProps }) => {
   const { onOpenMoreActions, ...userCardProps } = cardProps || {};
@@ -245,10 +275,9 @@ const CreateCard = ({ entry, card, cardProps, authorNames, busy, readOnly, onOpe
 };
 
 const OverlayCard = ({
-  entry, projection, card, cardProps, targetDraft, authorNames, busy, readOnly,
+  entry, fields, projection, card, cardProps, targetDraft, authorNames, busy, readOnly,
   onAcceptAll, onDiscardAll, onOpen,
 }) => {
-  const fields = useMemo(() => pendingFieldsOf(entry), [entry]);
   return (
     <CardShell>
       <ProposalCardHeader
@@ -303,16 +332,19 @@ export const ProposalReviewQueue = ({
   const pageRef = useRef(page);
   pageRef.current = page;
 
-  const showPage = useCallback(async ({ fresh = false } = {}) => {
+  const showPage = useCallback(async ({ fresh = false, quiet = false } = {}) => {
     requestRef.current += 1;
     const request = requestRef.current;
-    setState(prev => ({ ...prev, status: 'loading', error: '' }));
+    // Знімок береться до читання: рішення, записане посеред нього, у відповіді
+    // могло ще стояти старим.
+    const unsent = readUnsentReviewEdits();
+    if (!quiet) setState(prev => ({ ...prev, status: 'loading', error: '' }));
     try {
       const queue = await openProposalReviewQueue({ fresh });
       const loaded = await queue.loadPage(pageRef.current);
       if (request !== requestRef.current) return;
       queueRef.current = queue;
-      setState({ status: 'ready', error: '', ...loaded });
+      setState({ status: 'ready', error: '', unsent, ...loaded });
     } catch (error) {
       if (request !== requestRef.current) return;
       // Відмова читання — не порожня черга. Найчастіша причина в тому, що
@@ -329,6 +361,8 @@ export const ProposalReviewQueue = ({
     showPage();
     return () => { requestRef.current += 1; };
   }, [showPage, page]);
+
+  useEffect(() => subscribeSettledReviewEdits(() => { showPage({ quiet: true }); }), [showPage]);
 
   const refresh = () => showPage({ fresh: true });
 
@@ -384,7 +418,19 @@ export const ProposalReviewQueue = ({
     'Не вдалося видалити доповнення',
   ), [runAction]);
 
-  const { entries: pageEntries, totalPages, cards } = state;
+  const { entries, totalPages, unsent = NO_UNSENT_EDITS } = state;
+  const unsentCardIds = useMemo(() => new Set([
+    ...unsent.savedCardIds, ...unsent.decisions.map(({ decision }) => decision.cardUserId),
+  ]), [unsent]);
+  const cards = useMemo(() => (unsentCardIds.size === 0 ? state.cards : Object.fromEntries(
+    Object.entries(state.cards).map(([id, card]) => [id, unsentCardIds.has(id) ? withUnsentEdits(card, unsent) : card]),
+  )), [state.cards, unsent, unsentCardIds]);
+  const pageEntries = useMemo(() => entries.map(item => (item.operation === 'update'
+    ? { ...item, fields: withoutDecided(item.entry.cardUserId, pendingFieldsOf(item.entry), unsent.decisions) }
+    : item
+  )).filter(({ operation, entry, fields }) => (
+    operation === 'create' || !unsentCardIds.has(entry.cardUserId) || Object.keys(fields).length > 0
+  )), [entries, unsent, unsentCardIds]);
   const currentPage = Math.min(page, totalPages);
   const loading = state.status === 'loading';
   const actionsBusy = busy || loading;
@@ -428,11 +474,11 @@ export const ProposalReviewQueue = ({
         </ToolDrawerNote>
       )}
 
-      {state.status === 'ready' && state.entries.length === 0 && (
+      {state.status === 'ready' && pageEntries.length === 0 && (
         <ToolDrawerNote>Пропозицій на розгляд немає.</ToolDrawerNote>
       )}
 
-      {pageEntries.map(({ operation, key, entry, targetDraft, projection }) => operation === 'create' ? (
+      {pageEntries.map(({ operation, key, entry, fields, targetDraft, projection }) => operation === 'create' ? (
         <CreateCard
           key={`${operation}:${key}`}
           entry={entry}
@@ -440,7 +486,7 @@ export const ProposalReviewQueue = ({
           cardProps={listCardProps}
           authorNames={state.authorNames}
           busy={actionsBusy}
-          readOnly={readOnly}
+          readOnly={readOnly || unsentCardIds.has(entry.reservedCardId)}
           onOpen={cardId => openEntry(cardId, onOpenDraft)}
           onAccept={draft => reviewCreate(draft, 'accept', 'Анкету створено', 'Не вдалося створити анкету')}
           onReject={draft => reviewCreate(draft, 'reject', 'Чернетку повернуто автору', 'Не вдалося повернути чернетку')}
@@ -449,13 +495,14 @@ export const ProposalReviewQueue = ({
         <OverlayCard
           key={`${operation}:${key}`}
           entry={entry}
+          fields={fields}
           projection={projection}
           card={cards[entry.cardUserId]}
           cardProps={listCardProps}
           targetDraft={targetDraft}
           authorNames={state.authorNames}
           busy={actionsBusy}
-          readOnly={readOnly}
+          readOnly={readOnly || unsentCardIds.has(entry.cardUserId)}
           onAcceptAll={acceptAll}
           onDiscardAll={discardAll}
           onOpen={cardId => openEntry(cardId, onOpenCard)}

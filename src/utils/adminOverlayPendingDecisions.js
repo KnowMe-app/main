@@ -90,6 +90,23 @@ export const buildOverlayDecisionKey = ({ cardUserId, fieldName, signature }) =>
   `${cardUserId}::${fieldName}::${signature || ''}`
 );
 
+export const sanitizeOverlayValue = value => {
+  if (Array.isArray(value)) {
+    const normalized = value.map(item => sanitizeOverlayValue(item)).filter(item => item !== '');
+    return normalized.join(', ');
+  }
+
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+};
+
+/** Підпис рядка пропозиції: той самий у формі картки й у черзі «Пропозиції». */
+export const getOverlayEntrySignature = entry => {
+  const value = sanitizeOverlayValue(entry?.value);
+  const replaced = entry?.replacement ? JSON.stringify(entry.replacement.from) : '';
+  return `${value}::${entry?.editorUserId || ''}::${entry?.isDeleted ? '1' : '0'}::${replaced}`;
+};
+
 /**
  * Покласти рішення на пристрій до запису. Повертає `{ key, at }`, з якими його
  * потім знімає `forgetOverlayDecision`, або `null`, коли диска немає.
