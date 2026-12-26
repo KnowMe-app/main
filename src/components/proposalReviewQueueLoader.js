@@ -8,6 +8,8 @@
 import { get, ref } from 'firebase/database';
 
 import { ADMIN_UIDS, READONLY_ADMIN_UIDS } from 'utils/accessLevel';
+import { listPendingCardSaves, subscribePendingCardSaves } from 'utils/adminCardPendingSaves';
+import { listOverlayDecisions, subscribeOverlayDecisions } from 'utils/adminOverlayPendingDecisions';
 import { readPendingOverlayCard } from 'utils/multiAccountEdits';
 import { createPagedRecords } from 'utils/pagedRecords';
 import { backfillProfileDraftCards, getProfileDraftCardPath } from 'utils/profileDraftCard';
@@ -256,6 +258,40 @@ export const openDraftReviewList = draftList.open;
 export const forgetReviewedCard = card => {
   reviewQueue.forget(card);
   draftList.forget(card);
+};
+
+// Правки й рішення з форми доходять до бази у фоні кілька секунд. Повернення
+// до списку могло прочитати картку раніше за запис, і старе лишалось у памʼяті
+// вкладки. Тож щойно запис знято з пристрою, картка читається наново.
+const settledListeners = new Set();
+let waiting = new Map();
+
+/** Що з форми ще не дійшло до бази: рішення «ОК» / «×» і правки полів. */
+export const readUnsentReviewEdits = () => {
+  const uid = auth?.currentUser?.uid || '';
+  const decisions = listOverlayDecisions(uid);
+  const saves = listPendingCardSaves(uid);
+  waiting = new Map([
+    ...decisions.map(({ key, at, decision }) => [`decision:${key}@${at}`, decision.cardUserId]),
+    ...saves.map(({ cardId, at }) => [`save:${cardId}@${at}`, cardId]),
+  ]);
+  return { uid, decisions, savedCardIds: saves.map(({ cardId }) => cardId) };
+};
+
+const forgetSettledCards = () => {
+  const before = waiting;
+  readUnsentReviewEdits();
+  const settled = [...before].filter(([key]) => !waiting.has(key)).map(([, cardId]) => cardId);
+  if (!settled.length) return;
+  [...new Set(settled)].forEach(cardId => forgetReviewedCard({ cardId }));
+  settledListeners.forEach(listener => listener());
+};
+subscribeOverlayDecisions(forgetSettledCards);
+subscribePendingCardSaves(forgetSettledCards);
+
+export const subscribeSettledReviewEdits = listener => {
+  settledListeners.add(listener);
+  return () => settledListeners.delete(listener);
 };
 
 export const resetProposalReviewQueue = () => {

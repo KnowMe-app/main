@@ -47,8 +47,10 @@ import {
 import {
   buildOverlayDecisionKey,
   getOverlayDecisionsVersion,
+  getOverlayEntrySignature,
   listOverlayDecisions,
   rememberOverlayDecision,
+  sanitizeOverlayValue,
   subscribeOverlayDecisions,
 } from 'utils/adminOverlayPendingDecisions';
 import { profileProposalPaths } from 'utils/profileProposalStoragePaths';
@@ -446,16 +448,6 @@ const buildSearchIdBackendUrl = (searchIdRecordKey, searchIdField) =>
 // параметрі — новий обʼєкт на кожен рендер, і ефект відхилених пропозицій
 // крутився без кінця («Maximum update depth exceeded»).
 const EMPTY_OVERLAY_FIELD_ADDITIONS = Object.freeze({});
-
-const sanitizeOverlayValue = value => {
-  if (Array.isArray(value)) {
-    const normalized = value.map(item => sanitizeOverlayValue(item)).filter(item => item !== '');
-    return normalized.join(', ');
-  }
-
-  if (value === null || value === undefined) return '';
-  return String(value).trim();
-};
 
 const technicalOverlayFields = new Set(['editor', 'cachedAt', 'lastAction', 'cacheVersion']);
 const resolveOverlayIncomingValue = change => {
@@ -1145,12 +1137,6 @@ export const ProfileForm = ({
     return next.filter(field => !PROFILE_FORM_FIELDS_TO_HIDE.has(resolveFieldNameBase(field?.name)));
   })();
 
-
-  const getOverlayEntrySignature = entry => {
-    const value = sanitizeOverlayValue(entry?.value);
-    const replaced = entry?.replacement ? JSON.stringify(entry.replacement.from) : '';
-    return `${value}::${entry?.editorUserId || ''}::${entry?.isDeleted ? '1' : '0'}::${replaced}`;
-  };
 
   const getOverlayEntriesForField = fieldName => {
     if (!isAdmin) return [];

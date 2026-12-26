@@ -111,6 +111,7 @@ import {
   ToolRow,
 } from './AddNewProfileAdminPanel.styled';
 import { ProposalReviewQueue } from './AddNewProfileOverlayReview';
+import { forgetReviewedCard } from './proposalReviewQueueLoader';
 import { makeUploadedInfo } from './makeUploadedInfo';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -3151,6 +3152,13 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     if (!surname) return '??';
     return surname.slice(0, 2).toUpperCase();
   }, []);
+
+  // Картку з черги відкриває не лише «Відкрити», а й олівець на ній самій.
+  // Поки форма відкрита, черги на екрані немає, тож забута тут картка
+  // прочитається наново саме після повернення.
+  useEffect(() => {
+    if (state.userId) forgetReviewedCard({ cardId: String(state.userId) });
+  }, [state.userId]);
 
   const handleOpenProfileById = useCallback(
     async userData => {

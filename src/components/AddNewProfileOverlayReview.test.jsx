@@ -1,6 +1,6 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 jest.mock('react-hot-toast', () => ({
   __esModule: true,
@@ -48,6 +48,9 @@ const { readPendingOverlayCard } = require('utils/multiAccountEdits');
 const { profileProposalService: { getDraft, reviewDraft } } = require('utils/profileProposalRepository');
 const { default: toast } = require('react-hot-toast');
 const { fetchMatchingCardsByIds, fetchUsersByIds } = require('./config');
+const { getOverlayEntrySignature, listOverlayDecisions, forgetOverlayDecision, rememberOverlayDecision } = require('utils/adminOverlayPendingDecisions');
+const { rememberPendingCardSave, settlePendingCardSave } = require('utils/adminCardPendingSaves');
+const config = require('./config');
 const { ProposalReviewQueue } = require('./AddNewProfileOverlayReview');
 const { PROPOSAL_QUEUE_TTL_MS, resetProposalReviewQueue } = require('./proposalReviewQueueLoader');
 const { profileProposalPaths } = require('utils/profileProposalStoragePaths');
@@ -201,6 +204,72 @@ describe('ProposalReviewQueue', () => {
     render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
     await waitFor(() => expect(readIds()).toHaveLength(10));
     clock.mockRestore();
+  });
+
+  describe('returning from the form before its background writes land', () => {
+    const TWO_PHONES = { ...LAYER, fields: { phone: { added: ['380501112233', '380509998877'] } } };
+    const decide = (action, value) => rememberOverlayDecision(ADMIN_UID, {
+      cardUserId: 'CARD1', fieldName: 'phone', editorUserId: 'editorA', action, value, expectedCurrent: TWO_PHONES,
+      ...(action === 'accept' && { acceptedValue: value }),
+      signature: getOverlayEntrySignature({ value, editorUserId: 'editorA', isDeleted: false }),
+    });
+    const setLayer = layer => setOverlays([{ ...QUEUE_ENTRY, overlaysByEditor: { editorA: layer }, recordsByEditor: { editorA: layer } }]);
+    const settle = ({ key, at }) => act(async () => { forgetOverlayDecision(ADMIN_UID, key, at); });
+
+    beforeEach(() => { config.auth.currentUser = { uid: ADMIN_UID }; setLayer(TWO_PHONES); });
+    afterEach(() => { config.auth.currentUser = null; localStorage.clear(); });
+
+    it('hides a rejected value at once and rereads the card when the rejection is stored', async () => {
+      const item = decide('discard', '380501112233');
+      render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+      const card = await screen.findByTestId('user-card');
+      expect(card).not.toHaveTextContent('380501112233');
+      expect(card).toHaveTextContent('380509998877');
+      expect(screen.getByRole('button', { name: 'Прийняти все' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Відкрити' })).toBeEnabled();
+
+      readPendingOverlayCard.mockClear();
+      setLayer({ ...LAYER, fields: { phone: { added: ['380509998877'] } } });
+      await settle(item);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Прийняти все' })).toBeEnabled());
+      expect(readIds()).toEqual(['CARD1']);
+      expect(listOverlayDecisions(ADMIN_UID)).toEqual([]);
+      expect(screen.getByTestId('user-card')).not.toHaveTextContent('380501112233');
+    });
+
+    it('drops a fully decided card, and brings the value back when the base refuses', async () => {
+      const items = ['380501112233', '380509998877'].map(value => decide('discard', value));
+      render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+      expect(await screen.findByText('Пропозицій на розгляд немає.')).toBeInTheDocument();
+      await settle(items[0]);
+      await settle(items[1]);
+      expect(await screen.findByTestId('user-card')).toHaveTextContent('380501112233');
+    });
+
+    it('rereads a card whose write lands while another screen is open', async () => {
+      const item = decide('discard', '380501112233');
+      const view = render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+      await screen.findByTestId('user-card');
+      view.unmount();
+      await settle(item);
+      readPendingOverlayCard.mockClear();
+      render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+      await screen.findByTestId('user-card');
+      expect(readIds()).toEqual(['CARD1']);
+    });
+
+    it('shows profile fields as the admin left them until the save lands, then rereads', async () => {
+      const at = rememberPendingCardSave(ADMIN_UID, {
+        syncedState: { userId: 'CARD1', name: 'Нове', surname: '' }, removeKeys: ['surname'],
+      });
+      render(<ProposalReviewQueue onOpenCard={jest.fn()} />);
+      const card = await screen.findByTestId('user-card');
+      expect(card).toHaveTextContent('Нове');
+      expect(card).not.toHaveTextContent('Коваленко');
+      fetchUsersByIds.mockResolvedValue({ CARD1: { userId: 'CARD1', name: 'Збережене' } });
+      await act(async () => { settlePendingCardSave(ADMIN_UID, 'CARD1', at); });
+      expect(await screen.findByText(/Збережене/)).toBeInTheDocument();
+    });
   });
 
   it('after a decision drops that card and tops the page up without rereading the rest', async () => {
