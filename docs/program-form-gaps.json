@@ -4,30 +4,35 @@
     "transfer-tiers": {
       "title": "Ступінчасті виплати за перенос (перший / другий / третій)",
       "status": "open",
-      "count": 2,
+      "count": 5,
       "cards": [
         "AA6136",
-        "-OtdLFcjG8PqWW_gO61t"
+        "-OtdLFcjG8PqWW_gO61t",
+        "AA9389",
+        "hlY9vTUFP2bRmvKvryUq4tns3ZH3"
       ],
       "examples": [
         "перший 300 $, другий 400 $, третій 500 $"
       ],
       "firstSeen": "2026-12-10",
-      "lastSeen": "2026-12-12"
+      "lastSeen": "2026-12-27"
     },
     "attempts-limit": {
       "title": "Кількість спроб переносу числом",
       "status": "open",
-      "count": 2,
+      "count": 5,
       "cards": [
         "AA6136",
-        "-OtdLFcjG8PqWW_gO61t"
+        "-OtdLFcjG8PqWW_gO61t",
+        "AA9389",
+        "hlY9vTUFP2bRmvKvryUq4tns3ZH3"
       ],
       "examples": [
-        "всього 3 спроби"
+        "всього 3 спроби",
+        "по договору 3 спроби"
       ],
       "firstSeen": "2026-12-10",
-      "lastSeen": "2026-12-12"
+      "lastSeen": "2026-12-27"
     },
     "spouse-consent": {
       "title": "Згода чоловіка (тепер вимога «Згода чоловіка»: spouseConsent; анкета СМ — spouseConsent yes/no)",
@@ -248,30 +253,34 @@
     "monthly-twins": {
       "title": "Інша щомісячна виплата при двійні",
       "status": "open",
-      "count": 1,
+      "count": 2,
       "cards": [
-        "-OONM9BftkVFlEHH27yA"
+        "-OONM9BftkVFlEHH27yA",
+        "IUcY1VTDJzS87v79j4dCO2PZeDr2"
       ],
       "examples": [
-        "600 щомісячно, 700 щомісячно при двійні"
+        "600 щомісячно, 700 щомісячно при двійні",
+        "600 щомісячно, 700 при двійні"
       ],
       "firstSeen": "2026-12-16",
-      "lastSeen": "2026-12-16"
+      "lastSeen": "2026-12-27"
     },
     "appearance-required": {
       "title": "Колір очей чи волосся як обовʼязкова вимога (не побажання)",
       "status": "open",
-      "count": 2,
+      "count": 3,
       "cards": [
         "-P8xsZIrU37jVpiM5Y-V",
-        "hlY9vTUFP2bRmvKvryUq4tns3ZH3"
+        "hlY9vTUFP2bRmvKvryUq4tns3ZH3",
+        "AA8198"
       ],
       "examples": [
         "1(+), зелені очі",
-        "світле волосся, очі блакитні або зелені"
+        "світле волосся, очі блакитні або зелені",
+        "світле волосся, світлі очі"
       ],
       "firstSeen": "2026-12-16",
-      "lastSeen": "2026-12-18"
+      "lastSeen": "2026-12-27"
     }
   }
 }
