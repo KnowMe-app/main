@@ -163,6 +163,7 @@ import {
 } from '../utils/ownerMarksTransfer';
 import { inspectorNotePath, inspectorNoteText, planInspectorNoteTransfer } from '../utils/inspectorNotes';
 import { planPregnancyHistoryTransfer, pregnancyHistoryPath } from '../utils/pregnancyHistory';
+import { planQueueMarkTransfer, pregnancyHistoryQueuePath } from '../utils/pregnancyHistoryQueue';
 import { cardKeyedAdminNodes } from '../utils/cardKeyedNodes';
 import {
   configureWriteOutbox,
@@ -2660,6 +2661,11 @@ export const transferInspectorNoteBetweenCards = async ({ sourceCardId, targetCa
   )));
   const { patch, moved } = planInspectorNoteTransfer({ sourceCardId, targetCardId, source, target });
   if (!Object.keys(patch).length) return { moved: false, cleared: false };
+  // Мітка «перескласти історію» стосується фактів нотатки, тож іде разом з нею.
+  const [sourceMark, targetMark] = await Promise.all([sourceCardId, targetCardId].map(cardId => (
+    get(ref2(database, pregnancyHistoryQueuePath(cardId))).then(snap => (snap.exists() ? snap.val() : null))
+  )));
+  Object.assign(patch, planQueueMarkTransfer({ sourceCardId, targetCardId, source: sourceMark, target: targetMark }));
   // Одним записом від кореня: перенос і зняття з дубля — атомарно.
   await update(ref2(database), patch);
   forgetInspectorNote(sourceCardId);

@@ -52,7 +52,7 @@ jobs:
           }
           # Спершу кандидати, потім те, що доводить їхню потрібність: картка,
           # створена посеред прогону, інакше здалась би сиротою.
-          for node in inspectorNotes pregnancyHistory utilities ownerMarksAt likedAudienceAt; do
+          for node in inspectorNotes pregnancyHistory pregnancyHistoryQueue utilities ownerMarksAt likedAudienceAt; do
             get "multiData/$node" "$node" --shallow
           done
           get latencyProbes latencyProbes --shallow

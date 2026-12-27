@@ -347,6 +347,17 @@
           "$other": { ".validate": false }
         }
       },
+      "pregnancyHistoryQueue": {
+        ".read": "auth != null && (auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
+        "$cardId": {
+          ".write": "auth != null && (auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
+          ".validate": "!newData.exists() || (newData.hasChildren(['updatedAt']) && $cardId.length <= 64)",
+          "updatedAt": { ".validate": "newData.isNumber()" },
+          "keys": { ".validate": "newData.isString() && newData.val().length <= 500" },
+          "source": { ".validate": "newData.isString() && newData.val().length <= 500" },
+          "$other": { ".validate": false }
+        }
+      },
       "pregnancyHistory": {
         ".read": "auth != null && (auth.uid == 'vtDxkDMjCwYuTDqTUnZsO29bpQr1' || auth.uid == '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2' || auth.uid == '0ghb1LphfASV0Y3b6J010v4CDyD2')",
         "$cardId": {

@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CANONICAL_NODES = ['matchingCards', 'profileDetails', 'profileContacts', 'profileWorkflow', 'profileTechnical'];
-export const CARD_NODES = ['inspectorNotes', 'pregnancyHistory'];
+export const CARD_NODES = ['inspectorNotes', 'pregnancyHistory', 'pregnancyHistoryQueue'];
 export const OWNER_NODES = ['utilities', 'ownerMarksAt', 'likedAudienceAt', 'latencyProbes'];
 
 const keysOf = value => Object.keys(value ?? {});
@@ -71,6 +71,7 @@ const LABELS = {
   'live/cards': 'картки чернеток',
   inspectorNotes: 'нотатки інспектора',
   pregnancyHistory: 'історії вагітностей',
+  pregnancyHistoryQueue: 'мітки оновлення історії вагітностей',
   utilities: 'комуналка',
   ownerMarksAt: 'версії позначок',
   likedAudienceAt: 'версії «лише для вподобаних»',

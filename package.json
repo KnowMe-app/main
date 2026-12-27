@@ -40,6 +40,7 @@
     "prebuild": "npm run seo:generate",
     "start": "react-scripts start",
     "intake:proposals": "node scripts/proposalIntake.cjs",
+    "history:queue": "node scripts/pregnancyHistoryQueue.cjs",
     "intake:prep": "node scripts/telegramBatchPrep.cjs",
     "migrate:inspector-notes": "node scripts/inspectorNotesMigration.cjs",
     "programs:import": "node scripts/programImport.cjs",
