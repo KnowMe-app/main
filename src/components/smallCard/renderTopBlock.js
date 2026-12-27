@@ -28,6 +28,7 @@ import { getUserStateShape, updateUserInState } from './userStateUpdate';
 import { fieldRole } from './fieldRole';
 import { FieldLastCycle } from './fieldLastCycle';
 import { FieldComment } from './FieldComment';
+import { ValueSource } from './ValueSource';
 import Photos from '../Photos';
 import { compactDateButtonStyle } from './compactDateRowStyles';
 import { utilCalculateAge } from './utilCalculateAge';
@@ -65,6 +66,7 @@ import { convertDriveLinkToImage } from 'utils/convertDriveLinkToImage';
 import { reencodePdfImageDataUrl } from 'utils/pdfImageEncoding';
 import { getEffectiveCycleStatus } from 'utils/cycleStatus';
 import { isAdminUid } from 'utils/accessLevel';
+import { INSPECTOR_NOTE_AUTHOR_UID } from 'utils/inspectorNotes';
 import { resolveMatchingMultiDataOwnerIds } from 'utils/multiDataAccess';
 import { buildUserRtdbLink } from 'utils/firebaseUserConsoleLink';
 import { auth } from '../config';
@@ -787,7 +789,7 @@ const buildName = data => {
 // стирання теж (`formatValueVersions`); ІМТ рахується з поточних.
 // `plain` — для чернетки: плашки сімейного стану й групи крові мають власні
 // кольори й перебили б колір пропозиції.
-const renderIdentityMeta = (data, { plain = false } = {}) => {
+const renderIdentityMeta = (data, { plain = false, wrap = (fieldName, node) => node } = {}) => {
   const parts = [];
   const height = formatValueVersions(data.height);
   const weight = formatValueVersions(data.weight);
@@ -795,11 +797,11 @@ const renderIdentityMeta = (data, { plain = false } = {}) => {
     ? formatValueVersions(data.maritalStatus, value => formatMaritalStatus(value) || String(value))
     : fieldMaritalStatus(data.maritalStatus);
   const blood = plain ? formatValueVersions(data.blood, value => `РК ${value}`) : fieldBlood(data.blood);
-  if (maritalStatus) parts.push(maritalStatus);
-  if (blood) parts.push(blood);
-  if (height) parts.push(height);
+  if (maritalStatus) parts.push(wrap('maritalStatus', maritalStatus));
+  if (blood) parts.push(wrap('blood', blood));
+  if (height) parts.push(wrap('height', height));
   if (height && weight) parts.push('/');
-  if (weight) parts.push(`${weight}-`);
+  if (weight) parts.push(wrap('weight', `${weight}-`));
   if (weight && height) parts.push(fieldIMT(data.weight, data.height));
   return parts.map((part, index) => <React.Fragment key={index}>{part}</React.Fragment>);
 };
@@ -1758,6 +1760,19 @@ export const TopBlock = ({
   };
 
   const overlayViewerUid = auth.currentUser?.uid || '';
+  // Джерела значень бота лежать у нотатці інспектора: без неї (не адмін, ще не
+  // прочитана, немає) значення лишається звичайним текстом.
+  const botNoteText = isAdmin ? inspectorNote?.text || '' : '';
+  const isBotDraft = isDraftProfileRecord(cardData) && getDraftRecordCreator(cardData) === INSPECTOR_NOTE_AUTHOR_UID;
+  const withDraftSource = (fieldNames, node) => {
+    if (!node || !botNoteText || !isBotDraft) return node;
+    const values = [].concat(fieldNames)
+      // Поле з кількома версіями показує їх усі, тож і джерела потрібні всіх.
+      .flatMap(fieldName => (Array.isArray(cardData[fieldName]) ? cardData[fieldName] : [getCurrentValue(cardData[fieldName])])
+        .map(value => ({ fieldName, value })))
+      .filter(item => item.value !== null && item.value !== undefined && item.value !== '');
+    return values.length ? <ValueSource noteText={botNoteText} values={values}>{node}</ValueSource> : node;
+  };
   // Факти-доповнення для рядків блоку: той самий `factChipStyle`, що й у
   // значень картки, інший лише колір (`getOverlayEntryStyle`).
   const getOverlayFacts = fieldNames => {
@@ -1768,8 +1783,15 @@ export const TopBlock = ({
         const content = formatOverlayEntryValue(entry);
         if (!content) return null;
         const isForeign = isForeignOverlayEntry(entry, overlayViewerUid);
+        // Контакт сам є посиланням (дзвінок, чат), тож першоджерело він не відкриває.
+        const hasSource = Boolean(botNoteText) && !entry.isDeleted
+          && entry.editorUserId === INSPECTOR_NOTE_AUTHOR_UID && !OVERLAY_CONTACT_FIELDS.includes(entry.fieldName);
+        const Chip = hasSource ? ValueSource : 'span';
+        const proposalTitle = isForeign
+          ? `${entry.fieldName}: пропозиція іншого користувача — прийміть або відхиліть у формі картки`
+          : `${entry.fieldName}: ваша пропозиція`;
         return (
-          <span
+          <Chip
             key={`overlay-${entry.fieldName}-${entry.editorUserId || 'unknown'}-${String(entry.value)}-${idx}`}
             style={{
               ...factChipStyle,
@@ -1779,15 +1801,14 @@ export const TopBlock = ({
             }}
             data-overlay-entry={isForeign ? 'foreign' : 'own'}
             data-overlay-field={entry.fieldName}
-            title={isForeign
-              ? `${entry.fieldName}: пропозиція іншого користувача — прийміть або відхиліть у формі картки`
-              : `${entry.fieldName}: ваша пропозиція`}
+            title={hasSource ? `${proposalTitle}. Натисніть, щоб відкрити першоджерело` : proposalTitle}
+            {...(hasSource && { noteText: botNoteText, values: [{ fieldName: entry.fieldName, value: entry.value }] })}
           >
             {typeof describeOtherOverlayField === 'function' && entry.previousValue && (
               <><s>{entry.previousValue}</s> →{' '}</>
             )}
             {content}
-          </span>
+          </Chip>
         );
       })
       .filter(Boolean);
@@ -2051,7 +2072,7 @@ export const TopBlock = ({
   const draftValueStyle = isDraft
     ? { color: getOverlayEntryStyle({ editorUserId: getDraftRecordCreator(cardData) }, overlayViewerUid).color }
     : null;
-  const identityMeta = renderIdentityMeta(cardData, { plain: isDraft });
+  const identityMeta = renderIdentityMeta(cardData, { plain: isDraft, wrap: withDraftSource });
   const overlayIdentityFacts = getOverlayFacts(OVERLAY_IDENTITY_FIELDS);
   const overlayDeliveryFacts = getOverlayFacts(OVERLAY_DELIVERY_FIELDS);
   const otherOverlayFieldNames = typeof describeOtherOverlayField === 'function'
@@ -2400,7 +2421,7 @@ export const TopBlock = ({
         <div style={topBlockHeaderContentStyle}>
           <div style={cardHeaderStyle}>
             <div style={cardNameRowStyle}>
-              <div style={{ ...cardNameStyle, ...draftValueStyle }}>{buildName(cardData)}</div>
+              <div style={{ ...cardNameStyle, ...draftValueStyle }}>{withDraftSource(['surname', 'name', 'fathersname'], buildName(cardData))}</div>
               <button
                 type="button"
                 style={roleBadgeStyle(cardRole)}
@@ -2520,7 +2541,7 @@ export const TopBlock = ({
                     лишалась нечитаною, а вік узагалі не рахувався. Адмін
                     бачить усі версії дати (`formatValueVersions`), вік —
                     з поточної. */}
-                {formatValueVersions(cardData.birth, formatDateToDisplay)} {fieldBirth(cardData.birth)}
+                {withDraftSource('birth', <>{formatValueVersions(cardData.birth, formatDateToDisplay)} {fieldBirth(cardData.birth)}</>)}
               </span>
             ),
             identityMeta.length > 0 && (
@@ -2532,8 +2553,8 @@ export const TopBlock = ({
         {(deliveryInfo || region || overlayDeliveryFacts.length > 0) && (
           <div style={bioRowStyle}>
             {joinBioFacts([
-              deliveryInfo && <div key="delivery" style={factChipStyle}>{deliveryInfo}</div>,
-              region && <div key="region" style={factChipStyle}>{region}</div>,
+              deliveryInfo && <div key="delivery" style={factChipStyle}>{withDraftSource(['lastDelivery', 'ownKids', 'csection'], deliveryInfo)}</div>,
+              region && <div key="region" style={factChipStyle}>{withDraftSource('region', region)}</div>,
               ...overlayDeliveryFacts,
             ])}
           </div>
