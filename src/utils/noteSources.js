@@ -9,6 +9,9 @@
  */
 const SOURCE_LINE_RE = /^(\d{2}\.\d{2}\.\d{4}) \| (\S+) \| ([^|]+?) \| (.*)$/;
 const URL_RE = /https?:\/\/[^\s)»,;]+/i;
+// Колонка джерела йде в `href` цілком, тож і перевіряється ціла: інакше пройшло б
+// `javascript:…//https://…`.
+const WHOLE_URL_RE = /^https?:\/\/\S+$/i;
 const TELEGRAM_RE = /^https?:\/\/(t\.me|telegram\.me)\//i;
 
 export const isTelegramUrl = value => TELEGRAM_RE.test(String(value ?? ''));
@@ -79,7 +82,7 @@ export const parseNoteSources = text => String(text ?? '').split('\n').map((raw,
     const quote = attrsAt === -1 ? rest : rest.slice(0, attrsAt + 1);
     const what = attrsAt === -1 ? '' : (rest.slice(attrsAt).match(/(?:^|[|;]\s*)what=([^;]+)/) || [])[1]?.trim() || '';
     return {
-      index, date, keys, text: rest, quote, what, url: URL_RE.test(source) ? source : '',
+      index, date, keys, text: rest, quote, what, url: WHOLE_URL_RE.test(source) ? source : '',
       label: FIELD_LABELS[keys[0]] || '',
       eventAt: (rest.match(/(?:^|[|;]\s*)at=~?(\d{4}(?:-\d{2}){0,2})/) || [])[1] || '',
     };

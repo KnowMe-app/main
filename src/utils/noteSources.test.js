@@ -45,6 +45,10 @@ describe('findValueSources', () => {
     expect(ids('surname', 'Тестова')).toEqual(['https://t.me/c/1/14']);
     expect(ids('city', 'Біла Церква')).toEqual(['«Біла Це']);
   });
+  it('посиланням стає лише цілий http(s)-адрес', () => {
+    const note = '01.02.2026 | javascript:alert(1)//https://t.me/c/1/9 | city | «Київ»';
+    expect(findValueSources(note, 'city', 'Київ')).toMatchObject([{ url: '', quote: '«Київ»' }]);
+  });
   it('немає рядка чи нотатки — порожньо', () => {
     expect(ids('blood', '4+')).toEqual([]);
     expect(findValueSources('', 'city', 'Київ')).toEqual([]);
