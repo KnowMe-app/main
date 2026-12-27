@@ -253,14 +253,16 @@
     "monthly-twins": {
       "title": "Інша щомісячна виплата при двійні",
       "status": "open",
-      "count": 2,
+      "count": 3,
       "cards": [
         "-OONM9BftkVFlEHH27yA",
-        "IUcY1VTDJzS87v79j4dCO2PZeDr2"
+        "IUcY1VTDJzS87v79j4dCO2PZeDr2",
+        "cVllHNNrDxecuk94QKaEOnN7ZoQ2"
       ],
       "examples": [
         "600 щомісячно, 700 щомісячно при двійні",
-        "600 щомісячно, 700 при двійні"
+        "600 щомісячно, 700 при двійні",
+        "600 $ щомісяця, при двійні 700 $"
       ],
       "firstSeen": "2026-12-16",
       "lastSeen": "2026-12-27"
