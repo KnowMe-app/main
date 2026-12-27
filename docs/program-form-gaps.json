@@ -4,15 +4,17 @@
     "transfer-tiers": {
       "title": "Ступінчасті виплати за перенос (перший / другий / третій)",
       "status": "open",
-      "count": 5,
+      "count": 6,
       "cards": [
         "AA6136",
         "-OtdLFcjG8PqWW_gO61t",
         "AA9389",
-        "hlY9vTUFP2bRmvKvryUq4tns3ZH3"
+        "hlY9vTUFP2bRmvKvryUq4tns3ZH3",
+        "AA3502"
       ],
       "examples": [
-        "перший 300 $, другий 400 $, третій 500 $"
+        "перший 300 $, другий 400 $, третій 500 $",
+        "перенос 500/500/500 $"
       ],
       "firstSeen": "2026-12-10",
       "lastSeen": "2026-12-27"
