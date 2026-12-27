@@ -1817,11 +1817,8 @@ export const ProgramPreview = ({ program, rates, language, displayCurrency, defa
 // «оновлено сьогодні / вчора / 3 дні тому / 02.10» — коли власниця востаннє
 // зберегла програми (`programsAt` картки). Свіжість — довіра: програма з
 // весни могла вже не діяти.
-// Дата оновлення в шапці програм поки вимкнена (11.12, на прохання власниці
-// продукту): програм мало, «оновлено вчора» лише додавало шуму. Увімкнути —
-// цей прапорець і рядок агенції у `ProgramsFeed`.
-export const SHOW_PROGRAMS_UPDATED_AT = false;
-
+// З 11.12 до 27.12 дату не показували (програм було мало), 27.12 повернуто на
+// прохання власниці продукту — тут і в рядку агенції у `ProgramsFeed`.
 export const describeProgramsUpdatedAt = (at, language, now = Date.now()) => {
   const time = Number(at);
   if (!Number.isFinite(time) || time <= 0) return '';
@@ -1936,7 +1933,7 @@ export const AgencyProgramsPanel = ({
       ? uiText(' · ще {count} підійде пізніше', language, { count: summary.later })
       : '')
     : '';
-  const updated = SHOW_PROGRAMS_UPDATED_AT ? describeProgramsUpdatedAt(readCardProgramsAt(card), language) : '';
+  const updated = describeProgramsUpdatedAt(readCardProgramsAt(card), language);
   const toggle = id => {
     if (openId === id) {
       setOpenId('');

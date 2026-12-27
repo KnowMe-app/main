@@ -205,13 +205,15 @@ describe('програми в рядку стрічки', () => {
     expect(screen.getAllByTestId('program-list-item')).toHaveLength(3);
   });
 
-  it('дата оновлення програм поки не показується, формат лишається', () => {
+  it('дата оновлення програм стоїть у шапці; без дати рядка немає', () => {
     const now = new Date(2026, 10, 15, 12).getTime();
     expect(describeProgramsUpdatedAt(now - 3600 * 1000, 'uk', now)).toBe('оновлено сьогодні');
     expect(describeProgramsUpdatedAt(now - 24 * 3600 * 1000, 'uk', now)).toBe('оновлено вчора');
     expect(describeProgramsUpdatedAt(now - 3 * 24 * 3600 * 1000, 'uk', now)).toBe('оновлено 3 дн. тому');
     expect(describeProgramsUpdatedAt(new Date(2026, 9, 2).getTime(), 'uk', now)).toBe('оновлено 02.10.2026');
-    render(<ProgramsSummary card={{ programs, programsAt: Date.now() }} rates={rates} displayCurrency="USD" language="uk" />);
+    const { rerender } = render(<ProgramsSummary card={{ programs, programsAt: Date.now() }} rates={rates} displayCurrency="USD" language="uk" />);
+    expect(screen.getByTestId('programs-updated')).toHaveTextContent('оновлено сьогодні');
+    rerender(<ProgramsSummary card={{ programs }} rates={rates} displayCurrency="USD" language="uk" />);
     expect(screen.queryByTestId('programs-updated')).not.toBeInTheDocument();
   });
 });

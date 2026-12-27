@@ -139,6 +139,15 @@ const OwnerLink = styled.a`
   &:hover b, &:focus-visible b { text-decoration: underline; }
 `;
 
+const OwnerLine = styled.span`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  small { font-size: 12px; font-weight: 400; color: ${MUTED}; white-space: nowrap; }
+`;
+
 const GroupToggle = styled.button`
   display: flex;
   align-items: center;
@@ -214,9 +223,9 @@ const ownerName = card => String(
   || '',
 ).trim();
 
-// «оновлено 04.10» замість «оновлено 04.10.2026». З 11.12 рядок агенції
-// дати не показує (програм мало, на прохання власниці продукту); функцію
-// лишено, щоб повернути дату без повторного узгодження формату.
+// «оновлено 04.10» замість «оновлено 04.10.2026»: у рядку стрічки тісно.
+// Дата — коли агенція востаннє змінила свої програми (`programsAt`), а не
+// коли додано саме цю: дати на кожну програму база не тримає.
 export const compactUpdatedAt = (at, language, now = Date.now()) => {
   const text = describeProgramsUpdatedAt(at, language, now);
   const year = new Date(now).getFullYear();
@@ -274,6 +283,7 @@ export const ProgramsFeed = ({
   const renderItem = item => {
     const name = ownerName(item.card);
     const href = ownerHref?.(item.ownerId) || '';
+    const updated = compactUpdatedAt(item.updatedAt, language);
     return (
       <ProgramListItem
         key={item.key}
@@ -291,15 +301,17 @@ export const ProgramsFeed = ({
         contact={item.card ? contactFor?.(item.card) || null : null}
         feedCard
         onHide={onHideProgram ? () => onHideProgram(item.key) : null}
-        subtitle={name ? (
-          <span data-testid="program-feed-owner">
-            {href ? (
+        subtitle={name || updated ? (
+          <OwnerLine data-testid="program-feed-owner">
+            {name && href ? (
               <OwnerLink href={href} data-testid="program-feed-owner-link">
                 <b>{name}</b>
                 <span>· {uiText('усі програми', language)} ›</span>
               </OwnerLink>
-            ) : <span>{name}</span>}
-          </span>
+            ) : null}
+            {name && !href ? <span>{name}</span> : null}
+            {updated ? <small data-testid="program-feed-updated">{updated}</small> : null}
+          </OwnerLine>
         ) : null}
       />
     );
