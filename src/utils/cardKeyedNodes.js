@@ -1,5 +1,6 @@
 import { inspectorNotePath } from './inspectorNotes';
 import { pregnancyHistoryPath } from './pregnancyHistory';
+import { pregnancyHistoryQueuePath } from './pregnancyHistoryQueue';
 import { proposalDecisionsPath } from './proposalDecisions';
 
 /**
@@ -11,5 +12,6 @@ import { proposalDecisionsPath } from './proposalDecisions';
 export const cardKeyedAdminNodes = cardId => [
   { path: inspectorNotePath(cardId), label: 'нотатка інспектора' },
   { path: pregnancyHistoryPath(cardId), label: 'історія вагітностей' },
+  { path: pregnancyHistoryQueuePath(cardId), label: 'мітка оновлення історії' },
   { path: proposalDecisionsPath(cardId), label: 'журнал рішень' },
 ];

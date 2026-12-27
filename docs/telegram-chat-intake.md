@@ -587,6 +587,11 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
 3. `intake:proposals --plan <dir>/plan-K.json --log <dir>/log.json --dry`,
    then the same without `--dry`; then the next part. One log for the whole
    batch.
+   A card that got new data also gets a mark in
+   `multiData/pregnancyHistoryQueue`: later update pregnancy histories only for
+   `npm run history:queue -- list`, then `… done <id>`. `history mark failed`
+   in the output → `npm run history:queue -- seed --log <dir>/log.json --source
+   <batch>` (no log left: `seed --since YYYY-MM-DD`).
 4. After the last part: `verify` (only-joined contacts without a target are
    counted apart, not as missing), `report --brief`, `stats`; the chat report
    is these numbers only. Data lives in the backend; the batch folder is

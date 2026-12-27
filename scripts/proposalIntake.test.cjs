@@ -180,3 +180,28 @@ test('appendNote знімає нотатку інспектора, коли пр
   assert.equal(result, 'removed');
   assert.deepEqual(calls, [['remove', 'multiData/inspectorNotes/AA1']]);
 });
+
+test('мітка історії: репродуктивні ключі нотатки й поля, інше — без ключів', () => {
+  const { queueKeysOfItem, needsQueueMark } = require('./proposalIntake.cjs');
+  const note = [
+    '24.12.2026 | https://t.me/c/1/2 | transfer#2 | «перенос» | at=2026-12-24',
+    '24.12.2026 | https://t.me/c/1/3 | city | «Рівне»',
+    '- рядок аналізу',
+  ].join('\n');
+  assert.deepEqual(queueKeysOfItem({ note, changes: { lastDelivery: ['2027-01-07'], city: ['Рівне'] } }), ['transfer', 'lastDelivery']);
+  assert.equal(needsQueueMark({ note: 'appended' }), true);
+  assert.equal(needsQueueMark({ note: 'present', added: { telegram: 1 } }), false);
+  assert.equal(needsQueueMark({ note: 'none', added: { lastDelivery: 1 } }), true);
+  assert.equal(needsQueueMark({ note: 'none', action: 'card-has-all' }), false);
+});
+
+test('мітки за журналом партії — лише картки, де щось додалося', () => {
+  const { marksFromLog, marksFromNotes } = require('./pregnancyHistoryQueue.cjs');
+  assert.deepEqual(marksFromLog({
+    id1: { cardId: 'A', note: 'appended', at: 10, historyKeys: 'loss' },
+    id2: { cardId: 'B', note: 'present', added: { telegram: 1 }, at: 10 },
+    id3: { cardId: 'C', note: 'present', added: { ownKids: 1 }, at: 10 },
+    id4: { cardId: 'D' },
+  }, { since: 5 }), [{ cardId: 'A', keys: 'loss', updatedAt: 10 }, { cardId: 'C', keys: '', updatedAt: 10 }]);
+  assert.deepEqual(marksFromNotes({ A: { text: '- x', updatedAt: 9 }, B: { text: '- y', updatedAt: 3 } }, 5), [{ cardId: 'A', keys: '', updatedAt: 9 }]);
+});

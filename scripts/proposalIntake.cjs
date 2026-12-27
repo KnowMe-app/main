@@ -239,6 +239,7 @@ const bootstrap = ({ uid = INSPECTOR_UID, appName = 'proposal-intake' } = {}) =>
     reserveProfileCardId: src('utils/profileMutations').reserveProfileCardId,
     updateHistoryPath: src('utils/profileProposalStoragePaths').profileProposalPaths.updateHistory,
     schema: src('utils/profileNodeSchema'),
+    historyQueue: src('utils/pregnancyHistoryQueue'),
   };
 };
 
@@ -305,6 +306,25 @@ const appendNote = async ({ db, adminDbModule }, cardId, note, edits) => {
   await adminDbModule.set(noteRef, { text, updatedAt: Date.now() });
   if (previous !== stored) return fresh ? 'edited+appended' : 'edited';
   return previous ? 'appended' : 'created';
+};
+
+// Мітка «перескласти історію вагітностей» (`multiData/pregnancyHistoryQueue`):
+// репродуктивні ключі рядків-джерел і поля анкети, від яких історія залежить.
+const HISTORY_KEYS = new Set(['transfer', 'pregnancy', 'loss', 'delivery', 'complication', 'stimulation', 'opu', 'program']);
+const HISTORY_FIELDS = new Set(['lastDelivery', 'lastCycle', 'ownKids', 'csection', 'experience']);
+const queueKeysOfItem = item => [...new Set([
+  ...String(item?.note ?? '').split('\n').map(line => noteSourceKey(line).split('|')[1]?.replace(/#\d+$/, '')).filter(key => HISTORY_KEYS.has(key)),
+  ...Object.keys(item?.changes || {}).filter(field => HISTORY_FIELDS.has(field)),
+])];
+const NOTE_CHANGED = new Set(['created', 'appended', 'edited', 'edited+appended']);
+// Нове — це змінена нотатка або додане поле; самі лише контакти історії не стосуються.
+const needsQueueMark = result => NOTE_CHANGED.has(result.note) || [
+  ...(Array.isArray(result.fields) ? result.fields : []), ...Object.keys(result.added || {}),
+].some(field => field !== 'telegram');
+const writeQueueMark = async ({ db, adminDbModule, historyQueue }, cardId, mark) => {
+  const markRef = adminDbModule.ref(db, historyQueue.pregnancyHistoryQueuePath(cardId));
+  const current = (await adminDbModule.get(markRef)).val();
+  await adminDbModule.set(markRef, historyQueue.mergeQueueMark(current, { updatedAt: Date.now(), ...mark }));
 };
 
 // Ключі плану: лише поля анкети зі схеми (profileNodeSchema). Службові й
@@ -446,6 +466,18 @@ const main = async () => {
         result.noteError = `${error.code || ''} ${error.message}`.trim();
         console.log(item.key, 'note failed:', result.noteError);
       }
+      if (needsQueueMark(result)) {
+        result.historyKeys = queueKeysOfItem(item).join(',');
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await writeQueueMark(ctx, result.cardId, { keys: result.historyKeys, source: path.basename(path.dirname(path.resolve(values.log))) });
+          result.historyMark = 'set';
+        } catch (error) {
+          // Дані вже записано: мітку доставить `history:queue -- seed --log`.
+          result.historyMark = 'failed';
+          console.log(item.key, 'history mark failed:', `${error.code || ''} ${error.message}`.trim());
+        }
+      }
     }
     summary[result.action] = (summary[result.action] || 0) + 1;
     if (!values.dry) {
@@ -472,4 +504,4 @@ if (require.main === module) {
   main().then(() => process.exit(0), error => { console.error('FATAL', error.message); process.exit(1); });
 }
 
-module.exports = { bootstrap, INSPECTOR_UID, inspectorNotePath, appendNote, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };
+module.exports = { bootstrap, INSPECTOR_UID, inspectorNotePath, appendNote, queueKeysOfItem, needsQueueMark, writeQueueMark, planFieldProblems, freshNoteText, applyNoteEdits, TELEGRAM_LINK_LIMIT, capTelegramLinks, mergeFreshChanges, orderTelegram, missingValues, extendOverlayChanges, mergeProposed, proposedFromHistory, editsFor, isTelegramMessageLink, telegramIdLabel };

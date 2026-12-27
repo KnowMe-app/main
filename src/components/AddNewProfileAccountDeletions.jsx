@@ -324,6 +324,7 @@ export const COLLECTION_LABELS = Object.freeze({
   'multiData/profileProposals': 'чернетки й доповнення',
   'multiData/inspectorNotes': 'нотатка інспектора',
   'multiData/pregnancyHistory': 'історія вагітностей',
+  'multiData/pregnancyHistoryQueue': 'мітка оновлення історії вагітностей',
   'multiData/programDislikes': 'сховані програми',
   'multiData/utilities': 'комуналка',
   'multiData/ownerMarksAt': 'версії позначок',

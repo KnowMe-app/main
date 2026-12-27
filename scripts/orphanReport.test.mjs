@@ -5,7 +5,7 @@ import { countPendingWork, fetchAuthIds, findOrphans, formatReport } from './orp
 const base = () => ({
   authIds: ['acc'], matchingCards: { card: true }, profileDetails: null, profileContacts: null, profileWorkflow: { hidden: true },
   profileTechnical: null, live: null, accountDeletions: null,
-  inspectorNotes: null, pregnancyHistory: null, utilities: null, ownerMarksAt: null, likedAudienceAt: null, latencyProbes: null,
+  inspectorNotes: null, pregnancyHistory: null, pregnancyHistoryQueue: null, utilities: null, ownerMarksAt: null, likedAudienceAt: null, latencyProbes: null,
 });
 const orphansOf = (data, node) => findOrphans({ ...base(), ...data })[node].orphans;
 
@@ -22,10 +22,12 @@ test('нотатка й історія живі, доки є анкета, ак�
   const data = {
     inspectorNotes: notes,
     pregnancyHistory: notes,
+    pregnancyHistoryQueue: notes,
     live: { heads: { create: { acc: { d1: {} } }, update: { upd: { acc: {} } } } },
   };
   assert.deepEqual(orphansOf(data, 'inspectorNotes'), ['gone']);
   assert.deepEqual(orphansOf(data, 'pregnancyHistory'), ['gone']);
+  assert.deepEqual(orphansOf(data, 'pregnancyHistoryQueue'), ['gone']);
 });
 
 test('власні вузли — сироти без акаунта й без анкети; черга рахується окремо', () => {

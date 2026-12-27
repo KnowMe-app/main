@@ -824,6 +824,28 @@ await it('власниця картки й чужі НЕ читають і НЕ 
   await assertFails(set(ref(db(MATCHING_VIEWER), `multiData/pregnancyHistory/${CARD}`), PREGNANCY_HISTORY));
 });
 
+// Мітка «перескласти історію вагітностей» — та сама видимість, що в історії.
+const HISTORY_MARK = { updatedAt: 1797600000000, keys: 'delivery,loss', source: 'tg27' };
+await it('адмін та інспектор ставлять, читають і знімають мітку оновлення історії', async () => {
+  const path = `multiData/pregnancyHistoryQueue/${CARD}`;
+  await assertSucceeds(set(ref(db(INSPECTOR_NOTE_AUTHOR), path), HISTORY_MARK));
+  await assertSucceeds(get(ref(db(INSPECTOR_NOTE_AUTHOR), 'multiData/pregnancyHistoryQueue')));
+  await assertSucceeds(set(ref(db(SUPERADMIN), path), { updatedAt: 1 }));
+  await assertSucceeds(set(ref(db(SUPERADMIN), path), null));
+});
+
+await it('мітка оновлення історії — лише відомі поля, чужі її не бачать', async () => {
+  const path = `multiData/pregnancyHistoryQueue/${CARD}`;
+  await assertFails(set(ref(db(SUPERADMIN), path), true));
+  await assertFails(set(ref(db(SUPERADMIN), path), { keys: 'loss' }));
+  await assertFails(set(ref(db(SUPERADMIN), path), { ...HISTORY_MARK, ownerId: 'a' }));
+  await assertFails(set(ref(db(SUPERADMIN), path), { ...HISTORY_MARK, keys: 'x'.repeat(501) }));
+  await assertFails(get(ref(db(PROFILE_OWNER), `multiData/pregnancyHistoryQueue/${HIDDEN_CARD}`)));
+  await assertFails(get(ref(db(MATCHING_VIEWER), 'multiData/pregnancyHistoryQueue')));
+  await assertFails(get(ref(db(DELEGATED_READER), `multiData/pregnancyHistoryQueue/${HIDDEN_CARD}`)));
+  await assertFails(set(ref(db(OUTSIDER), path), HISTORY_MARK));
+});
+
 // Сховані програми (вкладка «Програми» на /matching): окремо від дизлайку
 // картки — `programDislikes/{власниця}/{картка}/{програма}` = коли сховано.
 await it('власниця ховає програму', () =>
