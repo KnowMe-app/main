@@ -2,6 +2,7 @@ import {
   CATEGORY_TYPES,
   buildNewApartment,
   evalUtilityExpr,
+  hasNightZone,
   isMonthKey,
   isNumber,
   listApartments,
@@ -101,6 +102,9 @@ const buildMonthFromSimple = (raw, cats, warnings, label) => {
       put('night.prev', source.nightPrev, '«було» ніч');
       put('tDay', source.tariffDay, 'тариф день');
       put('tNight', source.tariffNight, 'тариф ніч');
+      if (vals.night?.cur && !hasNightZone(cat, String(raw.month || '').trim())) {
+        warnings.push(`${label}: ${cat.name} — ніч у цьому місяці вимкнено в налаштуваннях, нічний показник не рахується`);
+      }
     } else {
       if (isPlainObject(source)) {
         put('cur', source.reading ?? source.cur, 'показник');

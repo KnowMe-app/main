@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import { signOut } from 'firebase/auth';
-import { FiCornerUpLeft, FiCornerUpRight, FiSettings } from 'react-icons/fi';
+import { FiArrowDown, FiArrowUp, FiCornerUpLeft, FiCornerUpRight, FiSettings } from 'react-icons/fi';
 import { auth } from './config';
 import { InfoModal } from './InfoModal';
 import { ProfileDotsMenu } from './ProfileDotsMenu';
@@ -40,6 +40,8 @@ import {
   Calc,
   CalcBlock,
   CalcLine,
+  CatRow,
+  CatRowLine,
   CarryAll,
   CarryBtn,
   DateLine,
@@ -59,6 +61,7 @@ import {
   MonthCard,
   MonthHead,
   MonthResult,
+  NightToggle,
   NumInput,
   PasteBlock,
   PasteHead,
@@ -93,7 +96,10 @@ import {
   CATEGORY_TYPES,
   MONTHS,
   MONTHS_GEN,
+  buildMoveCategoryPatch,
   buildNewApartment,
+  buildNightPatch,
+  buildRenameCategoryPatch,
   buildTenantText,
   buildPaymentValues,
   renderPaymentText,
@@ -114,6 +120,7 @@ import {
   formatNumber,
   formatSigned,
   getPath,
+  hasNightZone,
   hasValue,
   isFormula,
   isNumber,
@@ -320,7 +327,7 @@ const MonthEditor = ({
     return (
       <FieldRow key={zone.cur}>
         <FieldLabel>
-          {block.cat.type === CATEGORY_TYPES.METER2 ? zone.label : 'Показник'}
+          {zone.label}
           <WasLine
             editable={editable}
             isManual={isManual}
@@ -411,7 +418,7 @@ const MonthEditor = ({
             : (
               <>
                 {block.zones.map(row => zoneRow(block, row))}
-                {zonesOf(block.cat).map(zone => fieldRow(carryFields.find(field => field.path === zone.tariff), zone.tariffLabel, `₴ за ${block.cat.unit || 'одиницю'}`))}
+                {zonesOf(block.cat, month.mk).map(zone => fieldRow(carryFields.find(field => field.path === zone.tariff), zone.tariffLabel, `₴ за ${block.cat.unit || 'одиницю'}`))}
               </>
             )}
         </Block>
@@ -758,6 +765,26 @@ const SettingsSheet = ({ data, apartment, currentMk, canWrite, onWriteApartment,
     onWriteApartment(relPatch, label);
   };
 
+  const renameCategory = cat => {
+    const key = `cat:${cat.key}`;
+    const patch = buildRenameCategoryPatch(apartment, cat.key, fieldValue(key, cat.name));
+    if (patch && !patch.error) {
+      commit(key, patch, `Назва блоку «${patch[`cats.${cat.key}.name`]}»`);
+      return;
+    }
+    if (patch?.error) toast.error(patch.error);
+    setDrafts(prev => { const next = { ...prev }; delete next[key]; return next; });
+  };
+  const moveCategory = (cat, step) => {
+    const patch = buildMoveCategoryPatch(apartment, cat.key, currentMk, step);
+    if (patch) onWriteApartment(patch, `Порядок блоків: «${cat.name}»`);
+  };
+  const catKind = cat => {
+    if (cat.type === CATEGORY_TYPES.SUM) return 'сума за місяць';
+    if (hasNightZone(cat, currentMk)) return 'два показники × два тарифи';
+    return `показник × тариф, ${cat.unit || 'од.'}`;
+  };
+
   return (
     <Backdrop onClick={onClose}>
       <Sheet role="dialog" aria-label="Налаштування комуналки" onClick={e => e.stopPropagation()} data-testid="utilities-settings">
@@ -806,21 +833,52 @@ const SettingsSheet = ({ data, apartment, currentMk, canWrite, onWriteApartment,
 
             <SheetSection>
               <span>Блоки місяця</span>
-              {cats.map(cat => (
-                <SettingRow key={cat.key}>
-                  <Dot $tone={cat.tone} />
-                  <div>
-                    <b>{cat.name}</b>
-                    <small>{cat.type === CATEGORY_TYPES.METER2 ? 'два показники (день і ніч) × два тарифи' : cat.type === CATEGORY_TYPES.METER ? `показник × тариф, ${cat.unit || 'од.'}` : 'сума за місяць'}</small>
-                  </div>
-                  {canWrite && cats.length > 1 && (
-                    // Прибирається з місяця, який зараз заповнюють: закриті
-                    // місяці лишаються зі своїм нарахуванням.
-                    <GhostBtn type="button" style={{ minHeight: 34 }} onClick={() => onWriteApartment({ [`cats.${cat.key}.retiredFrom`]: currentMk }, `Прибрано блок «${cat.name}»`)}>
-                      Прибрати
-                    </GhostBtn>
-                  )}
-                </SettingRow>
+              {cats.map((cat, index) => (
+                <CatRow key={cat.key} data-testid={`utilities-cat-${cat.key}`}>
+                  <CatRowLine>
+                    <Dot $tone={cat.tone} />
+                    {canWrite ? (
+                      <>
+                        <TextInput
+                          value={fieldValue(`cat:${cat.key}`, cat.name)}
+                          aria-label={`Назва блоку «${cat.name}»`}
+                          onChange={e => setDrafts(prev => ({ ...prev, [`cat:${cat.key}`]: e.target.value }))}
+                          onBlur={() => renameCategory(cat)}
+                          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                        />
+                        <IconBtn type="button" disabled={index === 0} aria-label={`Вище: ${cat.name}`} title="Вище" onClick={() => moveCategory(cat, -1)}><FiArrowUp /></IconBtn>
+                        <IconBtn type="button" disabled={index === cats.length - 1} aria-label={`Нижче: ${cat.name}`} title="Нижче" onClick={() => moveCategory(cat, 1)}><FiArrowDown /></IconBtn>
+                      </>
+                    ) : <b>{cat.name}</b>}
+                  </CatRowLine>
+                  <CatRowLine>
+                    <div>
+                      <small>{catKind(cat)}</small>
+                      {cat.type === CATEGORY_TYPES.METER2 && (
+                        <NightToggle>
+                          <input
+                            type="checkbox"
+                            checked={hasNightZone(cat, currentMk)}
+                            disabled={!canWrite}
+                            data-testid={`utilities-night-${cat.key}`}
+                            onChange={e => {
+                              const patch = buildNightPatch(data, apartment, cat.key, currentMk, e.target.checked);
+                              if (patch) onWriteApartment(patch, e.target.checked ? `${cat.name}: день і ніч` : `${cat.name}: лише день`);
+                            }}
+                          />
+                          Є нічний тариф
+                        </NightToggle>
+                      )}
+                    </div>
+                    {canWrite && cats.length > 1 && (
+                      // Прибирається з місяця, який зараз заповнюють: закриті
+                      // місяці лишаються зі своїм нарахуванням.
+                      <GhostBtn type="button" style={{ minHeight: 34 }} onClick={() => onWriteApartment({ [`cats.${cat.key}.retiredFrom`]: currentMk }, `Прибрано блок «${cat.name}»`)}>
+                        Прибрати
+                      </GhostBtn>
+                    )}
+                  </CatRowLine>
+                </CatRow>
               ))}
               {canWrite && (
                 <>
@@ -886,12 +944,12 @@ const SettingsSheet = ({ data, apartment, currentMk, canWrite, onWriteApartment,
                 />
               </SettingRow>
               <InitGrid>
-                {cats.flatMap(cat => zonesOf(cat).map(zone => {
+                {cats.flatMap(cat => zonesOf(cat, currentMk).map((zone, index, zones) => {
                   const key = `init:${zone.cur}`;
                   const stored = getPath(apartment.init, zone.cur);
                   return (
                     <label key={zone.cur}>
-                      {cat.name}{cat.type === CATEGORY_TYPES.METER2 ? ` · ${zone.label.toLowerCase()}` : ''}
+                      {cat.name}{zones.length > 1 ? ` · ${zone.label.toLowerCase()}` : ''}
                       <TextInput
                         inputMode="decimal"
                         data-formula="1"

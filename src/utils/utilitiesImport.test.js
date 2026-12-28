@@ -94,3 +94,13 @@ describe('planUtilitiesImport', () => {
     expect(plan.warnings).toEqual([]);
   });
 });
+
+it('нічний показник для місяця «лише день» — з попередженням, а не мовчки', () => {
+  const data = apply({}, planUtilitiesImport(JSON.stringify(SIMPLE)));
+  const [apt] = listApartments(data);
+  expect(planUtilitiesImport(JSON.stringify(SIMPLE), data).warnings).toEqual([]);
+  data.apartments[apt.id].cats.light.night = { '2026-10': false };
+  const { warnings } = planUtilitiesImport(JSON.stringify(SIMPLE), data);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toMatch(/жовтень 2026.*ніч/);
+});

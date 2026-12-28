@@ -166,9 +166,23 @@ export const listCategories = (apartment, mk) => Object.entries(apartment?.cats 
   .filter(cat => isCategoryActive(cat, mk))
   .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || a.key.localeCompare(b.key));
 
-export const zonesOf = cat => {
+// Чи є в місяці `mk` ніч у двозонного лічильника (28.12, на прохання власниці
+// продукту). `cat.night` = `{ РРРР-ММ: чи є ніч з цього місяця }`: діє
+// найпізніша позначка не пізніша за місяць, без позначок ніч є. Прапорець на
+// весь блок переписав би закриті місяці — нічне нарахування з них зникло б.
+export const hasNightZone = (cat, mk) => {
+  if (cat?.type !== CATEGORY_TYPES.METER2) return false;
+  const marks = Object.keys(cat.night || {}).filter(key => !mk || key <= mk).sort();
+  return !marks.length || cat.night[marks[marks.length - 1]] !== false;
+};
+
+// Зони блоку в місяці `mk`; без місяця — ті, що діють зараз (остання позначка).
+export const zonesOf = (cat, mk) => {
   if (!cat) return [];
   if (cat.type === CATEGORY_TYPES.METER2) {
+    if (!hasNightZone(cat, mk)) {
+      return [{ zone: 'day', label: 'Показник', cur: `vals.${cat.key}.day.cur`, prev: `vals.${cat.key}.day.prev`, tariff: `vals.${cat.key}.tDay`, tariffLabel: 'Тариф' }];
+    }
     return [
       { zone: 'day', label: 'День', cur: `vals.${cat.key}.day.cur`, prev: `vals.${cat.key}.day.prev`, tariff: `vals.${cat.key}.tDay`, tariffLabel: 'Тариф · день' },
       { zone: 'night', label: 'Ніч', cur: `vals.${cat.key}.night.cur`, prev: `vals.${cat.key}.night.prev`, tariff: `vals.${cat.key}.tNight`, tariffLabel: 'Тариф · ніч' },
@@ -188,7 +202,7 @@ export const listCarryFields = (apartment, mk) => {
     if (cat.type === CATEGORY_TYPES.SUM) {
       fields.push({ path: `vals.${cat.key}.e`, label: cat.name, cat });
     } else {
-      zonesOf(cat).forEach(zone => fields.push({
+      zonesOf(cat, mk).forEach(zone => fields.push({
         path: zone.tariff,
         label: `${cat.name} · ${zone.tariffLabel.toLowerCase()}`,
         cat,
@@ -278,10 +292,14 @@ export const readField = (month, path) => getPath(month, path);
 export const prevReading = (data, month, zone) => {
   const manual = getPath(month, zone.prev);
   if (hasValue(manual)) return { value: evalUtilityExpr(manual), source: 'manual' };
-  const prev = findPrevMonth(data, month.aptId, month.mk);
+  const apt = data?.apartments?.[month.aptId];
+  // Ніч, яку вимикали й увімкнули знову, бере «було» з останнього місяця, де
+  // вона ще була: у місяцях «лише день» її не знімали.
+  const prev = zone.zone === 'night'
+    ? listMonths(data, month.aptId).filter(item => item.mk < month.mk && hasNightZone(apt?.cats?.[zone.cur.split('.')[1]], item.mk)).pop()
+    : findPrevMonth(data, month.aptId, month.mk);
   const prevValue = prev && getPath(prev, zone.cur);
   if (hasValue(prevValue)) return { value: evalUtilityExpr(prevValue), source: 'prev', mk: prev.mk };
-  const apt = data?.apartments?.[month.aptId];
   const init = getPath(apt?.init, zone.cur);
   return { value: hasValue(init) ? evalUtilityExpr(init) : null, source: 'init', date: apt?.init?.date || '' };
 };
@@ -313,7 +331,7 @@ export const computeMonth = (data, month, memo = new Map()) => {
       if (isNumber(value)) block.sum = value;
       else block.complete = false;
     } else {
-      zonesOf(cat).forEach(zone => {
+      zonesOf(cat, month.mk).forEach(zone => {
         const prev = prevReading(data, month, zone);
         const cur = evalUtilityExpr(getPath(month, zone.cur));
         const tariff = evalUtilityExpr(getPath(month, zone.tariff));
@@ -490,6 +508,65 @@ export const listTenantTemplateTokens = (apartment, mk) => [
   { token: 'платіж', label: 'платіж наступного місяця' },
   { token: 'дата_платежу', label: 'день платежу, дд.мм' },
 ];
+
+// ---------- правки блоків квартири (⚙) ----------
+/*
+ * Кожна повертає латку відносно квартири (`{ 'cats.light.name': … }`) або
+ * `null`, коли змінювати нічого.
+ */
+
+// Ніч вмикається й вимикається з місяця, який зараз заповнюють. Поки
+// раніших місяців немає, історії теж немає, і вибір діє «від початку» —
+// інакше він злетів би, щойно дату початкових показників посунуть назад.
+const NIGHT_FROM_START = '0000-00';
+
+export const buildNightPatch = (data, apartment, catKey, mk, enabled) => {
+  const cat = apartment?.cats?.[catKey];
+  if (!cat || hasNightZone(cat, mk) === enabled) return null;
+  const hasEarlier = listMonths(data, apartment.id).some(month => month.mk < mk);
+  const kept = hasEarlier ? Object.entries(cat.night || {}).filter(([key]) => key < mk) : [];
+  if (enabled && !kept.length) return { [`cats.${catKey}.night`]: null };
+  return { [`cats.${catKey}.night`]: { ...Object.fromEntries(kept), [hasEarlier ? mk : NIGHT_FROM_START]: enabled } };
+};
+
+// Порядок спільний для всіх місяців. Сусід — серед видимих зараз блоків, а
+// прибрані лишаються на своїх місцях; пишуться лише номери, що змінились.
+export const buildMoveCategoryPatch = (apartment, catKey, mk, step) => {
+  const visible = listCategories(apartment, mk);
+  const neighbour = visible[visible.findIndex(cat => cat.key === catKey) + step];
+  const all = listCategories(apartment);
+  const from = all.findIndex(cat => cat.key === catKey);
+  if (!neighbour || from < 0) return null;
+  const to = all.findIndex(cat => cat.key === neighbour.key);
+  const [moved] = all.splice(from, 1);
+  all.splice(to, 0, moved);
+  const patch = {};
+  all.forEach((cat, index) => {
+    if (Number(cat.order) !== index + 1) patch[`cats.${cat.key}.order`] = index + 1;
+  });
+  return patch;
+};
+
+// Назва блоку — водночас тег суми в тексті для орендаря ({{світло}}), тож
+// перейменування міняє тег і в шаблоні квартири. Назва, яку вже має інший
+// блок чи службовий тег, не приймається: тег показав би чуже число.
+export const buildRenameCategoryPatch = (apartment, catKey, rawName) => {
+  const cat = apartment?.cats?.[catKey];
+  const name = String(rawName || '').replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+  if (!cat || !name || name === cat.name) return null;
+  const others = listCategories(apartment).filter(item => item.key !== catKey);
+  const taken = new Set(listTenantTemplateTokens({ cats: Object.fromEntries(others.map(item => [item.key, item])) }).map(item => item.token));
+  const nextToken = tokenKey(name);
+  const prevToken = tokenKey(cat.name);
+  if (nextToken !== prevToken && taken.has(nextToken)) return { error: `Назва «${name}» вже зайнята` };
+  const patch = { [`cats.${catKey}.name`]: name };
+  const template = apartment.tenantTemplate;
+  if (hasValue(template) && nextToken !== prevToken && !taken.has(prevToken)) {
+    const next = String(template).replace(TOKEN_RE, (whole, token) => (tokenKey(token) === prevToken ? `{{${nextToken}}}` : whole));
+    if (next !== template) patch.tenantTemplate = next;
+  }
+  return patch;
+};
 
 const blockLine = block => {
   if (block.cat.type === CATEGORY_TYPES.SUM) {
