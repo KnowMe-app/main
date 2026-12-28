@@ -36,7 +36,7 @@
   },
   "scripts": {
     "seo:generate": "node scripts/generate-public-seo.mjs",
-    "test:seo": "node --test scripts/generate-public-seo.test.mjs",
+    "test:seo": "node --test scripts/generate-public-seo.test.mjs scripts/publish-matching-shell.test.mjs",
     "prebuild": "npm run seo:generate",
     "start": "react-scripts start",
     "intake:proposals": "node scripts/proposalIntake.cjs",
@@ -45,6 +45,7 @@
     "migrate:inspector-notes": "node scripts/inspectorNotesMigration.cjs",
     "programs:import": "node scripts/programImport.cjs",
     "build": "react-scripts build",
+    "postbuild": "node scripts/publish-matching-shell.mjs",
     "test": "react-scripts test",
     "test:rules": "npx --yes firebase-tools@13 emulators:exec --only database --project demo-knowme-rules \"node scripts/rulesEmulatorTests.mjs\"",
     "test:storage-rules": "npx --yes firebase-tools@13 emulators:exec --only storage --project demo-knowme-storage \"node scripts/storageRulesEmulatorTests.mjs\"",

@@ -169,6 +169,15 @@
         }
       })(window.location);
     </script>
+    <!-- GitHub Pages routes a directory request through /matching/. Keep the
+         existing app URL and returnTo/card query unchanged, without a reload. -->
+    <script id="matching-canonical-path">
+      (function (l) {
+        if (l.pathname === '/matching/') {
+          window.history.replaceState(null, null, '/matching' + l.search + l.hash);
+        }
+      })(window.location);
+    </script>
     <!-- End Single Page Apps for GitHub Pages -->
   </head>
   <body>
