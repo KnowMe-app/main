@@ -316,4 +316,27 @@ describe('UtilitiesPage', () => {
     await waitFor(() => expect(screen.queryByLabelText('Було, вручну')).toBeNull());
     await waitFor(() => expect(screen.queryByTestId('utilities-formula-keys')).toBeNull());
   });
+
+  it('блоки в ⚙: назва, стрілки порядку й галочка ночі', async () => {
+    renderPage();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('utilities-settings-open'));
+    const base = 'multiData/utilities/owner-1/apartments/a1';
+    const name = screen.getByLabelText('Назва блоку «ЖЕК»');
+    fireEvent.change(name, { target: { value: 'ОСББ' } });
+    fireEvent.blur(name);
+    expect(mockEnqueue).toHaveBeenLastCalledWith('owner-1', { [`${base}/cats/zhek/name`]: 'ОСББ' });
+    fireEvent.click(screen.getByLabelText('Вище: ОСББ'));
+    expect(mockEnqueue).toHaveBeenLastCalledWith('owner-1', { [`${base}/cats/zhek/order`]: 2, [`${base}/cats/water/order`]: 3 });
+    expect(screen.getByLabelText('Вище: Світло').disabled).toBe(true);
+    expect(screen.getByLabelText('Нижче: Вода').disabled).toBe(true);
+    const open = screen.getByTestId('utilities-open-month');
+    expect(within(open).getByTestId('utilities-field-vals.light.night.cur')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('utilities-night-light'));
+    expect(mockEnqueue).toHaveBeenLastCalledWith('owner-1', { [`${base}/cats/light/night`]: { '2026-11': false } });
+    expect(within(open).queryByTestId('utilities-field-vals.light.night.cur')).toBeNull();
+    expect(within(open).queryByTestId('utilities-field-vals.light.tNight')).toBeNull();
+    fireEvent.click(screen.getByTestId('utilities-undo'));
+    expect(within(open).getByTestId('utilities-field-vals.light.night.cur')).toBeTruthy();
+  });
 });

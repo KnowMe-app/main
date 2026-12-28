@@ -475,6 +475,37 @@ export const SettingRow = styled.div`
   }
 `;
 
+// Блок місяця в ⚙: назва й стрілки порядку — верхній рядок, вид блоку, ніч і
+// «Прибрати» — нижній; в один рядок на 390 px вони не влазять.
+export const CatRow = styled(SettingRow)`
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+`;
+
+export const CatRowLine = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  > input { flex: 1; min-width: 0; font-weight: 600; }
+  > div { flex: 1; min-width: 0; }
+`;
+
+export const NightToggle = styled.label`
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 14px;
+  cursor: pointer;
+  input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--km-accent, #c9600f);
+  }
+`;
+
 export const InitGrid = styled.div`
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));

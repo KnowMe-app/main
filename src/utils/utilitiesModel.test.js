@@ -280,3 +280,93 @@ describe('payment for the next month', () => {
     expect(buildPaymentValues(apt, { mk: '2026-10' }, { budgetSet: true, budget: 3500, result: 0 })).toBeNull();
   });
 });
+
+describe('правки блоків квартири: ніч, порядок, назва', () => {
+  const {
+    buildMoveCategoryPatch, buildNewApartment, buildNightPatch, buildRenameCategoryPatch,
+    hasNightZone, listApartments, listCategories, prevReading, zonesOf,
+  } = require('./utilitiesModel');
+  const ROOT = 'multiData/utilities/o';
+  const patchApt = (data, patch) => applyUtilitiesPatch(data, Object.fromEntries(
+    Object.entries(patch).map(([rel, value]) => [`${ROOT}/apartments/a645/${rel.split('.').join('/')}`, value]),
+  ), 'o');
+  const aptOf = data => listApartments(data).find(apt => apt.id === 'a645');
+  const month = (data, mk) => ({ ...data.months.a645[mk], aptId: 'a645', mk });
+
+  it('вимкнена ніч зникає з цього місяця, а закриті рахуються як були', () => {
+    const data = buildData();
+    const before = computeMonth(data, month(data, '2026-10')).cost;
+    const off = patchApt(data, buildNightPatch(data, aptOf(data), 'light', '2026-11', false));
+    expect(computeMonth(off, month(off, '2026-10')).cost).toBe(before);
+    const open = { aptId: 'a645', mk: '2026-11', virtual: true, vals: { light: { day: { cur: '2500' }, tDay: '4' } } };
+    const computed = computeMonth(off, open);
+    expect(computed.blocks[0].zones).toHaveLength(1);
+    expect(computed.blocks[0].complete).toBe(true);
+    expect(listMissing(open, computed).join()).not.toMatch(/ніч/);
+    expect(listCarryFields(aptOf(off), '2026-11').map(field => field.path)).not.toContain('vals.light.tNight');
+    expect(buildTenantText(aptOf(off), open, computed)).not.toMatch(/ніч|день /);
+  });
+
+  it('увімкнена знову ніч бере «було» з останнього місяця, де її знімали', () => {
+    let data = buildData();
+    data = patchApt(data, buildNightPatch(data, aptOf(data), 'light', '2026-11', false));
+    data.months.a645['2026-11'] = { closed: true, vals: { light: { day: { cur: '2500' }, tDay: '4' } } };
+    data = patchApt(data, buildNightPatch(data, aptOf(data), 'light', '2026-12', true));
+    const { cats } = aptOf(data);
+    expect(['2026-10', '2026-11', '2026-12'].map(mk => hasNightZone(cats.light, mk))).toEqual([true, false, true]);
+    const night = zonesOf({ ...cats.light, key: 'light' }, '2026-12')[1];
+    expect(prevReading(data, { aptId: 'a645', mk: '2026-12', vals: {} }, night)).toMatchObject({ source: 'prev', mk: '2026-10' });
+  });
+
+  it('у новій квартирі вибір діє від початку, а передумати — без сліду', () => {
+    const apt = { ...buildNewApartment({ date: '2026-12-28' }), id: 'n' };
+    const off = buildNightPatch({}, apt, 'light', '2026-12', false);
+    apt.cats.light.night = off['cats.light.night'];
+    expect(hasNightZone(apt.cats.light, '2026-05')).toBe(false);
+    expect(buildNightPatch({}, apt, 'light', '2026-12', false)).toBeNull();
+    expect(buildNightPatch({}, apt, 'light', '2026-12', true)).toEqual({ 'cats.light.night': null });
+  });
+
+  it('стрілка міняє з видимим сусідом, прибрані лишаються; за край — нічого', () => {
+    const apt = { cats: {
+      a: { name: 'A', type: 'sum', order: 1 },
+      x: { name: 'X', type: 'sum', order: 2, retiredFrom: '2026-10' },
+      b: { name: 'B', type: 'sum', order: 2 },
+      c: { name: 'C', type: 'sum' },
+    } };
+    // «C» без номера стоїть першою: сортування рахує його нулем.
+    expect(listCategories(apt, '2026-11').map(cat => cat.key)).toEqual(['c', 'a', 'b']);
+    const patch = buildMoveCategoryPatch(apt, 'b', '2026-11', -1);
+    Object.entries(patch).forEach(([path, value]) => { apt.cats[path.split('.')[1]].order = value; });
+    expect(listCategories(apt, '2026-11').map(cat => cat.key)).toEqual(['c', 'b', 'a']);
+    expect(buildMoveCategoryPatch(apt, 'c', '2026-11', -1)).toBeNull();
+    expect(buildMoveCategoryPatch(apt, 'a', '2026-11', 1)).toBeNull();
+  });
+
+  it('перейменування міняє й тег у шаблоні, а зайнятої назви не приймає', () => {
+    const apt = { ...aptOf(buildData()), tenantTemplate: 'Струм {{Світло}}, вода {{вода}}' };
+    expect(buildRenameCategoryPatch(apt, 'light', ' Електрика {1} ')).toEqual({
+      'cats.light.name': 'Електрика 1',
+      tenantTemplate: 'Струм {{електрика 1}}, вода {{вода}}',
+    });
+    expect(buildRenameCategoryPatch(apt, 'light', 'вода').error).toMatch(/зайнята/);
+    expect(buildRenameCategoryPatch(apt, 'light', 'Оренда').error).toMatch(/зайнята/);
+    expect(buildRenameCategoryPatch(apt, 'light', 'світло')).toEqual({ 'cats.light.name': 'світло' });
+    expect(buildRenameCategoryPatch(apt, 'light', '  ')).toBeNull();
+  });
+
+  it('Excel: нічні колонки лишаються порожніми, а без ночі взагалі їх немає', () => {
+    let data = buildData();
+    data = patchApt(data, buildNightPatch(data, aptOf(data), 'light', '2026-11', false));
+    data.months.a645['2026-11'] = { closed: true, vals: { light: { day: { cur: '2500' }, tDay: '4' } } };
+    const { months } = buildApartmentSheets(data, 'a645');
+    const column = months[0].indexOf('Світло ніч: зараз');
+    expect(months.every(row => row.length === months[0].length)).toBe(true);
+    expect(months[months.length - 1][column]).toBe('');
+    expect(months[1][column]).not.toBe('');
+    data.apartments.a645.cats.light.night = { '0000-00': false };
+    const day = buildApartmentSheets(data, 'a645');
+    expect(day.months[0].join()).not.toMatch(/ніч/);
+    expect(day.settings.flat().join()).not.toMatch(/ніч/);
+  });
+});

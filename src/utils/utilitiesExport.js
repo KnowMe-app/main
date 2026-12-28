@@ -11,6 +11,7 @@ import {
   listMonths,
   monthName,
   todayIso,
+  hasNightZone,
   zonesOf,
 } from './utilitiesModel';
 
@@ -34,14 +35,19 @@ const exprCell = expr => {
 export const buildApartmentSheets = (data, aptId) => {
   const apt = data?.apartments?.[aptId] || {};
   const cats = listCategories(apt);
+  // Нічні колонки — лише коли ніч була хоч в одному місяці або є зараз.
+  const exportZones = cat => {
+    const nightMonth = listMonths(data, aptId).find(month => hasNightZone(cat, month.mk));
+    return zonesOf(cat, nightMonth?.mk);
+  };
   const header = ['Місяць', 'Показники зняли', 'Стан'];
   cats.forEach(cat => {
     if (cat.type === CATEGORY_TYPES.SUM) {
       header.push(`${cat.name}, ₴`, `${cat.name} — як записано`);
       return;
     }
-    zonesOf(cat).forEach(zone => {
-      const name = cat.type === CATEGORY_TYPES.METER2 ? `${cat.name} ${zone.label.toLowerCase()}` : cat.name;
+    exportZones(cat).forEach((zone, index, zones) => {
+      const name = zones.length > 1 ? `${cat.name} ${zone.label.toLowerCase()}` : cat.name;
       header.push(`${name}: було`, `${name}: зараз`, `${name}: спожито, ${cat.unit || ''}`.trim(), `${name}: тариф`, `${name}: сума, ₴`);
     });
   });
@@ -56,7 +62,7 @@ export const buildApartmentSheets = (data, aptId) => {
     cats.forEach(cat => {
       const block = computed.blocks.find(item => item.cat.key === cat.key);
       if (!block) {
-        const width = cat.type === CATEGORY_TYPES.SUM ? 2 : zonesOf(cat).length * 5;
+        const width = cat.type === CATEGORY_TYPES.SUM ? 2 : exportZones(cat).length * 5;
         for (let i = 0; i < width; i += 1) row.push('');
         return;
       }
@@ -64,7 +70,12 @@ export const buildApartmentSheets = (data, aptId) => {
         row.push(round2(block.value), block.expr ?? '');
         return;
       }
-      block.zones.forEach(zoneRow => {
+      exportZones(cat).forEach(zone => {
+        const zoneRow = block.zones.find(item => item.zone.zone === zone.zone);
+        if (!zoneRow) {
+          row.push('', '', '', '', '');
+          return;
+        }
         row.push(
           isNumber(zoneRow.prev.value) ? zoneRow.prev.value : '',
           isNumber(zoneRow.cur) ? zoneRow.cur : '',
@@ -95,14 +106,14 @@ export const buildApartmentSheets = (data, aptId) => {
     ['Блок', 'Вид', 'Одиниця', 'Початковий показник'],
   ];
   cats.forEach(cat => {
-    const base = cat.type === CATEGORY_TYPES.METER2 ? 'лічильник, день і ніч' : cat.type === CATEGORY_TYPES.METER ? 'лічильник' : 'сума за місяць';
+    const base = exportZones(cat).length > 1 ? 'лічильник, день і ніч' : cat.type === CATEGORY_TYPES.SUM ? 'сума за місяць' : 'лічильник';
     const kind = [base, cat.since ? `з ${monthName(cat.since)}` : '', cat.retiredFrom ? `прибрано з ${monthName(cat.retiredFrom)}` : ''].filter(Boolean).join(', ');
     if (cat.type === CATEGORY_TYPES.SUM) {
       settings.push([cat.name, kind, '', '']);
       return;
     }
-    zonesOf(cat).forEach(zone => {
-      const name = cat.type === CATEGORY_TYPES.METER2 ? `${cat.name} · ${zone.label.toLowerCase()}` : cat.name;
+    exportZones(cat).forEach((zone, index, zones) => {
+      const name = zones.length > 1 ? `${cat.name} · ${zone.label.toLowerCase()}` : cat.name;
       settings.push([name, kind, cat.unit || '', exprCell(getPath(apt.init, zone.cur))]);
     });
   });
