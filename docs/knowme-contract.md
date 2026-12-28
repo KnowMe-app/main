@@ -390,17 +390,14 @@ PWA і precache кореневого index.html не змінюються.
    порівняти з кореневим HTML, noindex, sitemap та реальним 404 невідомого URL.
    Не закривати задачу до перевірки прод-відповіді.
 
-**Передача 28.12.2026:** GitHub підтвердив, що в gh-pages є 404.html і
-кореневий index.html, але немає matching/index.html (404). Фокусний тест
-нормалізації на вихідному HTML падає; з правкою 4/4 Node-тести SEO та shell
-проходять. Копія фактичного deployed index.html у локальній тестовій теці
-збігається побайтово (це не повний build). Локальний clone заблокований
-`SSL certificate problem: self-signed certificate in certificate chain`.
-Live QA має відсутні REACT_APP_API_KEY, REACT_APP_AUTH_DOMAIN,
-REACT_APP_DATABASE_URL, REACT_APP_PROJECT_ID, REACT_APP_STORAGE_BUCKET,
-REACT_APP_MESSAGING_SENDER_ID, REACT_APP_APP_ID і MIGRATION_PASSWORD.
-Дані QA не змінювали. Наступна дія — повна збірка й кроки 2–3 у
-налаштованому середовищі, CI, потім дозволене злиття/деплой і крок 4.
+**Перевірено 28.12.2026:** повна збірка (`build/matching/index.html` побайтово
+дорівнює `build/index.html`), 4/4 Node-тести. Збірку віддав локальний сервер з
+поведінкою GitHub Pages (каталог → 301 зі слешем, невідомий шлях → 404):
+`/matching` і `/matching?card=…` — 301 → 200, `/about/` — 200, невідомий URL і
+`/matching/create-profile` — 404, як раніше. Гість на 390 і 1280 px потрапляє на
+/login, returnTo зберігає /matching, query і hash; ag та ip після входу бачать
+стрічку, адреса лишається `/matching`. Дані QA не змінювали. Крок 4 (прод)
+виконується після деплою, результат — у PR #3599.
 
 **CORS бакета Storage викочує CI** (`storage.cors.json`, крок у
 `deploy-storage-rules.yml`, з 09.11): перед записом у Summary лягає різниця
