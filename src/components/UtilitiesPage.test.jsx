@@ -339,4 +339,45 @@ describe('UtilitiesPage', () => {
     fireEvent.click(screen.getByTestId('utilities-undo'));
     expect(within(open).getByTestId('utilities-field-vals.light.night.cur')).toBeTruthy();
   });
+
+  it('нова квартира на основі наявної бере її блоки й порядок, без показників', async () => {
+    renderPage();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('utilities-settings-open'));
+    fireEvent.click(screen.getByLabelText('Вище: ЖЕК'));
+    mockEnqueue.mockClear();
+    fireEvent.click(screen.getByTestId('utilities-add-apartment'));
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(screen.getByTestId('utilities-add-from-a1').textContent).toContain('Світло · ЖЕК · Вода');
+    fireEvent.click(screen.getByTestId('utilities-add-from-a1'));
+    expect(screen.queryByTestId('utilities-add-dialog')).toBeNull();
+    const [[, patch]] = mockEnqueue.mock.calls;
+    const [created] = Object.values(patch);
+    expect(created).toMatchObject({ name: 'Квартира 2', order: 2 });
+    expect(Object.entries(created.cats).map(([key, cat]) => [key, cat.order])).toEqual([['light', 1], ['zhek', 2], ['water', 3]]);
+    expect(created.init.vals).toEqual({ light: { day: { cur: 0 }, night: { cur: 0 } }, water: { cur: 0 } });
+    expect(screen.getByLabelText('Назва квартири').value).toBe('Квартира 2');
+    fireEvent.click(screen.getByTestId('utilities-undo'));
+    expect(screen.getByLabelText('Назва квартири').value).toBe('кв. 645');
+  });
+
+  it('нова квартира зі звичайним набором; «Скасувати» нічого не пише', async () => {
+    renderPage();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('utilities-add-apartment'));
+    fireEvent.click(screen.getByText('Скасувати'));
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('utilities-add-apartment'));
+    fireEvent.click(screen.getByTestId('utilities-add-default'));
+    expect(Object.keys(Object.values(mockEnqueue.mock.calls[0][1])[0].cats)).toEqual(['light', 'water', 'zhek', 'inet']);
+  });
+
+  it('перша квартира створюється одразу, без вікна', async () => {
+    mockFetch.mockResolvedValue({});
+    writeUtilitiesCache('owner-1', {});
+    renderPage();
+    fireEvent.click(await screen.findByTestId('utilities-add-first'));
+    expect(screen.queryByTestId('utilities-add-dialog')).toBeNull();
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
+  });
 });

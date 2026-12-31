@@ -27,6 +27,28 @@ export const AptChips = styled.div`
   &::-webkit-scrollbar { display: none; }
 `;
 
+// Вибір зразка для нової квартири: назва й перелік її блоків під нею.
+export const SourceOption = styled.button`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--km-border, #ece7df);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  b { font-size: 14px; font-weight: 600; }
+  small { font-size: 12px; line-height: 1.4; color: var(--km-muted, #6b6359); }
+  &:hover { border-color: var(--km-accent, #c9600f); }
+`;
+
 export const AptChip = styled.button`
   flex: 0 0 auto;
   display: inline-flex;

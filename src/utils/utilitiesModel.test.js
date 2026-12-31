@@ -1,4 +1,5 @@
 import {
+  buildApartmentFromSource,
   buildTenantText,
   computeMonth,
   evalUtilityExpr,
@@ -368,5 +369,34 @@ describe('правки блоків квартири: ніч, порядок, н
     const day = buildApartmentSheets(data, 'a645');
     expect(day.months[0].join()).not.toMatch(/ніч/);
     expect(day.settings.flat().join()).not.toMatch(/ніч/);
+  });
+});
+
+describe('квартира на основі іншої', () => {
+  it('бере блоки поточного місяця: без прибраних, `since`, показників і текстів; ніч — як зараз', () => {
+    const source = {
+      name: 'кв. 645',
+      tenantTemplate: 'Олено, {{світло}}',
+      init: { date: '2026-01-01', vals: { light: { day: { cur: 5 }, night: { cur: 6 } } } },
+      cats: {
+        light: { name: 'Струм', type: 'meter2', unit: 'кВт·год', order: 4, tone: 'light', night: { '2026-10': false } },
+        old: { name: 'Газ', type: 'meter', unit: 'м³', order: 1, retiredFrom: '2026-10' },
+        c1: { name: 'Опалення', type: 'meter', unit: 'Гкал', order: 2, since: '2026-09' },
+        zhek: { name: 'ОСББ', type: 'sum', order: 3 },
+      },
+    };
+    const before = JSON.stringify(source);
+    expect(buildApartmentFromSource(source, '2026-11', { name: 'Нова', order: 2, date: '2026-11-05' })).toEqual({
+      name: 'Нова',
+      payDay: 19,
+      order: 2,
+      cats: {
+        c1: { name: 'Опалення', type: 'meter', unit: 'Гкал', order: 1 },
+        zhek: { name: 'ОСББ', type: 'sum', order: 2 },
+        light: { name: 'Струм', type: 'meter2', unit: 'кВт·год', order: 3, tone: 'light', night: { '0000-00': false } },
+      },
+      init: { date: '2026-11-05', vals: { c1: { cur: 0 }, light: { day: { cur: 0 } } } },
+    });
+    expect(JSON.stringify(source)).toBe(before);
   });
 });
