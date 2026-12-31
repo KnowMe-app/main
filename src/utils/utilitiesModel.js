@@ -166,6 +166,9 @@ export const listCategories = (apartment, mk) => Object.entries(apartment?.cats 
   .filter(cat => isCategoryActive(cat, mk))
   .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || a.key.localeCompare(b.key));
 
+// Позначка ночі «від початку» — раніша за будь-який місяць.
+const NIGHT_FROM_START = '0000-00';
+
 // Чи є в місяці `mk` ніч у двозонного лічильника (28.12, на прохання власниці
 // продукту). `cat.night` = `{ РРРР-ММ: чи є ніч з цього місяця }`: діє
 // найпізніша позначка не пізніша за місяць, без позначок ніч є. Прапорець на
@@ -224,6 +227,29 @@ export const buildNewApartment = ({ name = 'Нова квартира', order = 
   cats: Object.fromEntries(Object.entries(DEFAULT_CATEGORIES).map(([key, cat]) => [key, { ...cat }])),
   init: { date, vals: { light: { day: { cur: 0 }, night: { cur: 0 } }, water: { cur: 0 } } },
 });
+
+// Нова квартира з блоками наявної (31.12, на прохання власниці продукту):
+// назви, порядок, одиниці й «лише день» — такі, як у місяці `mk`, який там зараз
+// заповнюють. Ключі блоків ті самі: за ними тариф однієї квартири
+// пропонується в іншій (`listSuggestions`). `since`, прибрані блоки й історія
+// ночі належать місяцям зразка, а показники, суми й тексти — його орендарю,
+// тож не переносяться.
+export const buildApartmentFromSource = (source, mk, { name, order, date } = {}) => {
+  const base = buildNewApartment({ name, order, date });
+  const sourceCats = listCategories(source, mk);
+  if (!sourceCats.length) return base;
+  const cats = {};
+  const init = { date: base.init.date, vals: {} };
+  sourceCats.forEach((cat, index) => {
+    const next = { name: cat.name, type: cat.type, order: index + 1 };
+    if (cat.unit) next.unit = cat.unit;
+    if (cat.tone) next.tone = cat.tone;
+    if (cat.type === CATEGORY_TYPES.METER2 && !hasNightZone(cat, mk)) next.night = { [NIGHT_FROM_START]: false };
+    cats[cat.key] = next;
+    zonesOf({ ...next, key: cat.key }).forEach(zone => setPath(init, zone.cur, 0));
+  });
+  return { ...base, cats, init };
+};
 
 // ---------- місяці ----------
 export const listApartments = data => Object.entries(data?.apartments || {})
@@ -516,9 +542,9 @@ export const listTenantTemplateTokens = (apartment, mk) => [
  */
 
 // Ніч вмикається й вимикається з місяця, який зараз заповнюють. Поки
-// раніших місяців немає, історії теж немає, і вибір діє «від початку» —
-// інакше він злетів би, щойно дату початкових показників посунуть назад.
-const NIGHT_FROM_START = '0000-00';
+// раніших місяців немає, історії теж немає, і вибір діє «від початку»
+// (`NIGHT_FROM_START`) — інакше він злетів би, щойно дату початкових
+// показників посунуть назад.
 
 export const buildNightPatch = (data, apartment, catKey, mk, enabled) => {
   const cat = apartment?.cats?.[catKey];

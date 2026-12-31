@@ -71,6 +71,7 @@ import {
   TokenChip,
   SettingRow,
   SignBtn,
+  SourceOption,
   Status,
   SummaryBig,
   SummaryKicker,
@@ -94,8 +95,10 @@ import {
 } from 'utils/utilitiesOfflineWrites';
 import {
   CATEGORY_TYPES,
+  DEFAULT_CATEGORIES,
   MONTHS,
   MONTHS_GEN,
+  buildApartmentFromSource,
   buildMoveCategoryPatch,
   buildNewApartment,
   buildNightPatch,
@@ -1044,6 +1047,8 @@ export const UtilitiesManager = ({ ownerId, viewerId }) => {
   const [confirmDeleteMk, setConfirmDeleteMk] = useState('');
   const [localEdits, setLocalEdits] = useState({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Вікно «на основі якої квартири» перед створенням нової.
+  const [addOpen, setAddOpen] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [exporting, setExporting] = useState(false);
   // План імпорту JSON, що чекає підтвердження (`planUtilitiesImport`).
@@ -1240,12 +1245,27 @@ export const UtilitiesManager = ({ ownerId, viewerId }) => {
 
   // ---------- дії ----------
 
-  const addApartment = () => {
+  // `source` — квартира-зразок, з якої беруться блоки й порядок; без неї —
+  // звичайний набір.
+  const createApartment = source => {
     const id = newId('a');
     const order = apartments.reduce((max, apt) => Math.max(max, Number(apt.order) || 0), 0) + 1;
-    sendPatch({ [`${root}/apartments/${id}`]: buildNewApartment({ name: `Квартира ${apartments.length + 1}`, order }) }, 'Додано квартиру');
+    const base = { name: `Квартира ${apartments.length + 1}`, order };
+    const next = source
+      ? buildApartmentFromSource(source, resolveOpenMonth(dataRef.current, source.id).mk, base)
+      : buildNewApartment(base);
+    sendPatch({ [`${root}/apartments/${id}`]: next }, source ? `Додано квартиру на основі «${source.name}»` : 'Додано квартиру');
+    setAddOpen(false);
+    setOpenHistoryMk('');
+    setEditingMk('');
     setSelectedAptId(id);
     setSettingsOpen(true);
+  };
+
+  // Першій квартирі брати блоки нема звідки — вона створюється одразу.
+  const addApartment = () => {
+    if (apartments.length) setAddOpen(true);
+    else createApartment();
   };
 
   const deleteApartment = () => {
@@ -1523,6 +1543,7 @@ export const UtilitiesManager = ({ ownerId, viewerId }) => {
 
       {settingsOpen && (
         <SettingsSheet
+          key={aptId || 'none'}
           data={data}
           apartment={apartment}
           currentMk={resolvedOpen?.mk}
@@ -1537,6 +1558,27 @@ export const UtilitiesManager = ({ ownerId, viewerId }) => {
           onTextScale={changeTextScale}
           onClose={() => setSettingsOpen(false)}
         />
+      )}
+      {addOpen && (
+        <Backdrop $center style={{ zIndex: 1300 }} onClick={() => setAddOpen(false)}>
+          <Dialog role="dialog" aria-label="Нова квартира" onClick={e => e.stopPropagation()} data-testid="utilities-add-dialog">
+            <h2>Нова квартира</h2>
+            <DialogText>Візьміть блоки з наявної квартири — з тими самими назвами й порядком. Показники, суми й тексти не копіюються.</DialogText>
+            {apartments.map(apt => (
+              <SourceOption key={apt.id} type="button" onClick={() => createApartment(apt)} data-testid={`utilities-add-from-${apt.id}`}>
+                <b>Як у «{apt.name}»</b>
+                <small>{listCategories(apt, resolveOpenMonth(data, apt.id).mk).map(cat => cat.name).join(' · ')}</small>
+              </SourceOption>
+            ))}
+            <SourceOption type="button" onClick={() => createApartment()} data-testid="utilities-add-default">
+              <b>Звичайний набір</b>
+              <small>{Object.values(DEFAULT_CATEGORIES).map(cat => cat.name).join(' · ')}</small>
+            </SourceOption>
+            <DialogActions>
+              <GhostBtn type="button" onClick={() => setAddOpen(false)}>Скасувати</GhostBtn>
+            </DialogActions>
+          </Dialog>
+        </Backdrop>
       )}
       {importPlan && (
         <Backdrop $center style={{ zIndex: 1300 }} onClick={() => setImportPlan(null)}>
