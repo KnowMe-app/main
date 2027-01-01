@@ -155,7 +155,6 @@ import {
   getFavorites,
   syncFavorites,
 } from 'utils/favoritesStorage';
-import { cacheDplUsers, getDplCards } from 'utils/dplStorage';
 import {
   getDislikes,
   syncDislikes,
@@ -1666,7 +1665,12 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   // `location.key` списку): «назад» телефона на нього вертає список.
   const cardListReturnRef = useRef(null);
   const backToPreviousListRef = useRef(null);
+  const [isDuplicateView, setIsDuplicateView] = useState(false);
   const isDuplicateViewRef = useRef(false);
+  isDuplicateViewRef.current = isDuplicateView;
+  const [duplicateGroups, setDuplicateGroups] = useState([]);
+  const [isLoadingDuplicates, setIsLoadingDuplicates] = useState(false);
+  const duplicatesRequestRef = useRef(0);
   const comparisonScrollRef = useRef(0);
   const access = resolveAccess({
     uid: auth.currentUser?.uid,
@@ -2674,7 +2678,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       search,
     });
 
-    previousListStateRef.current = snapshot;
+    // Дублікати лежать лише в памʼяті: кеш карток знає тільки показані сторінки,
+    // а чернеток не тримає зовсім, тож без них «назад» губив би решту груп.
+    previousListStateRef.current = isDuplicateViewRef.current ? { ...snapshot, duplicateUsers: users } : snapshot;
     localStorage.setItem(PREVIOUS_LIST_STATE_KEY, JSON.stringify(snapshot));
   }, [
     state.userId,
@@ -2842,6 +2848,10 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       setLastSearchBarQuery('');
       return;
     }
+    duplicatesRequestRef.current += 1;
+    setIsLoadingDuplicates(false);
+    // Видача пошуку — інший список, і рамок груп у ньому немає.
+    setIsDuplicateView(false);
     searchListIsolationRef.current = true;
     setSearchLoading(true);
     setHasSearched(true);
@@ -3670,10 +3680,19 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         lastSearchBarQuery,
         searchBarQueryActive,
       });
-      setCurrentPage(1);
+      // Відкрита з дублікатів картка теж приходить сюди, а сторінка має лишитись.
+      if (!isDuplicateViewRef.current) setCurrentPage(1);
       setHasMore(false);
       setSearchLoading(false);
       setHasSearched(Boolean((search || lastSearchBarQuery || '').trim()));
+      return;
+    }
+
+    // Дублікати вантажить кнопка, а не цей ефект. Картка ставить свій id у рядок
+    // пошуку, «назад» його знімає — і тут стирався щойно повернутий список.
+    if (!currentFilter && isDuplicateViewRef.current) {
+      setHasMore(false);
+      setSearchLoading(false);
       return;
     }
 
@@ -4445,8 +4464,6 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   ]);
 
   const [, setDuplicates] = useState('');
-  const [isDuplicateView, setIsDuplicateView] = useState(false);
-  isDuplicateViewRef.current = isDuplicateView;
   /**
    * «Хто що шукав» — картки читачів разом з їхніми запитами.
    *
@@ -4470,6 +4487,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const handleShowSearchers = async () => {
     const requestId = searchersRequestRef.current + 1;
     searchersRequestRef.current = requestId;
+    cancelDuplicatesRequest();
     setIsLoadingSearchers(true);
     const toastId = 'searchers-load';
     toast.loading('Читаємо, хто що шукав…', { id: toastId });
@@ -4606,31 +4624,6 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   };
 
   useEffect(() => {
-    let backendDupData;
-    const verifyDuplicate = async id => {
-      if (!backendDupData) {
-        backendDupData = await loadDuplicateUsers();
-      }
-      return backendDupData?.mergedUsers?.[id] || null;
-    };
-
-    (async () => {
-      const { cards: cached } = await getDplCards(verifyDuplicate);
-      if (cached.length > 0) {
-        const merged = cached.reduce((acc, user) => {
-          acc[user.userId] = user;
-          return acc;
-        }, {});
-        setUsers(prev => ({ ...prev, ...merged }));
-        setDuplicates(
-          backendDupData?.totalDuplicates || Math.floor(cached.length / 2),
-        );
-        setIsDuplicateView(true);
-      }
-    })();
-  }, []);
-
-  useEffect(() => {
     if (isDuplicateView && state.userId) {
       if (comparisonReturnRef.current) return undefined;
       const currentId = state.userId;
@@ -4651,23 +4644,46 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     }
   }, [isDuplicateView, setState, state.userId]);
 
+  /*
+   * Завжди свіжа відповідь з бази. Доти кнопка спершу віддавала список із
+   * шестигодинного кешу, тож щойно заведена картка в ньому не зʼявлялась, а
+   * сам екран відкривався одразу на старих дублікатах.
+   */
   const searchDuplicates = async () => {
-    const { cards: cached } = await getDplCards();
-    if (cached.length > 0) {
-      const merged = cached.reduce((acc, user) => {
-        acc[user.userId] = user;
-        return acc;
-      }, {});
-      setUsers(prev => ({ ...prev, ...merged }));
-      setDuplicates(Math.floor(cached.length / 2));
+    openCardCollection('');
+    const requestId = duplicatesRequestRef.current + 1;
+    duplicatesRequestRef.current = requestId;
+    setIsLoadingDuplicates(true);
+    const toastId = 'duplicates-load';
+    toast.loading('Шукаємо дублікати…', { id: toastId });
+    try {
+      const { groups, users: duplicateUsers } = await loadDuplicateUsers();
+      if (duplicatesRequestRef.current !== requestId) {
+        toast.dismiss(toastId);
+        return;
+      }
+      setDuplicateGroups(groups);
+      setUsers(duplicateUsers);
       setIsDuplicateView(true);
-      return;
+      setUserNotFound(false);
+      setHasMore(false);
+      setCurrentPage(1);
+      if (groups.length) toast.success(`Груп дублікатів: ${groups.length}`, { id: toastId });
+      else toast('Дублікатів не знайдено', { id: toastId });
+    } catch (error) {
+      console.error('[duplicates] не вдалося знайти дублікати', error);
+      if (duplicatesRequestRef.current === requestId) {
+        toast.error(`Не вдалося знайти дублікати: ${error?.code || error?.message || 'помилка'}`, { id: toastId });
+      } else toast.dismiss(toastId);
+    } finally {
+      if (duplicatesRequestRef.current === requestId) setIsLoadingDuplicates(false);
     }
-    const { mergedUsers, totalDuplicates } = await loadDuplicateUsers();
-    cacheDplUsers(mergedUsers);
-    setUsers(prevUsers => ({ ...prevUsers, ...mergedUsers }));
-    setDuplicates(totalDuplicates);
-    setIsDuplicateView(true);
+  };
+
+  // Інший список на екрані — запізніла відповідь його не замінить.
+  const cancelDuplicatesRequest = () => {
+    duplicatesRequestRef.current += 1;
+    setIsLoadingDuplicates(false);
   };
 
   const handleInfo = () => {
@@ -4691,6 +4707,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   };
 
   const handleClearCache = () => {
+    cancelDuplicatesRequest();
     clearAllCardsCache();
     localStorage.removeItem(SEARCH_KEY);
     setSearch('');
@@ -5721,6 +5738,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     + Object.values(selectedSearchKeyIndexes || {}).filter(Boolean).length;
 
   const openCardCollection = nextFilter => {
+    cancelDuplicatesRequest();
     searchListIsolationRef.current = false;
     setSearch('');
     setSearchBarQueryActive(false);
@@ -5757,6 +5775,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       && buildCardListQueryKey(normalized) === buildCardListQueryKey(cardListQueryRef.current)
     );
 
+    cancelDuplicatesRequest();
     searchListIsolationRef.current = false;
     setSearch('');
     if (location.search) {
@@ -5900,7 +5919,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     const missingCachedUserIds = [];
     const restoredUsers = (snapshot.userIds || []).reduce((acc, userId) => {
       if (!userId) return acc;
-      const cachedUser = getCard(userId);
+      const cachedUser = getCard(userId) || snapshot.duplicateUsers?.[userId];
       if (cachedUser) {
         acc[userId] = cachedUser;
       } else {
@@ -6409,14 +6428,15 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                   <ToolGroup>
                     <ToolGroupTitle>
                       Дублікати
-                      <ToolGroupNote>пошук і злиття у завантаженому списку</ToolGroupNote>
+                      <ToolGroupNote>пошук у всій базі, злиття — лише за контактом</ToolGroupNote>
                     </ToolGroupTitle>
                     <ToolRow>
                       <ToolButton
                         type="button"
                         $active={isDuplicateView}
                         onClick={searchDuplicates}
-                        {...createLongPressHandlers('Шукає дублікати карток')}
+                        disabled={isLoadingDuplicates}
+                        {...createLongPressHandlers('Шукає схожі картки серед анкет, чернеток і доповнень')}
                       >
                         Знайти дублікати
                       </ToolButton>
@@ -6425,7 +6445,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                         onClick={() => {
                           btnMerge(users, setUsers, setDuplicates);
                         }}
-                        {...createLongPressHandlers('Об’єднує знайдені дублікати в локальному списку')}
+                        {...createLongPressHandlers('Зливає в базі картки з однаковим контактом; збіги за імʼям і датою народження не чіпає')}
                       >
                         Об’єднати
                       </ToolButton>
@@ -6713,6 +6733,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 currentFilter={currentFilter}
                 isDateInRange={isDateInRange}
                 renderCardFooter={renderSearcherFooter}
+                duplicateGroups={isDuplicateView ? duplicateGroups : undefined}
               />
                 {/* Пагінація без жодної картки («1 / 2» над порожнім місцем)
                     обіцяла другу сторінку того, чого ще не відкрили. Але

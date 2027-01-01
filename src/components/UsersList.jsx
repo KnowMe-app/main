@@ -236,8 +236,10 @@ const JsonStateCard = ({ userData, foundCards = [], compareButton }) => {
 
 // Сусідні елементи з тим самим `_jsonGroup` — анкета з файлу й усе, що за
 // нею знайшлось, — стоять в одній рамці.
-const groupEntries = entries => entries.reduce((groups, entry, index) => {
-  const group = entry[1]?._jsonGroup;
+// Групи дублікатів приходять окремою мапою, а не полем картки: картку з
+// цього списку відкривають і зберігають.
+const groupEntries = (entries, duplicateGroupById) => entries.reduce((groups, entry, index) => {
+  const group = entry[1]?._jsonGroup ?? duplicateGroupById.get(entry[0]);
   const last = groups[groups.length - 1];
   if (group !== undefined && last && last.group === group) {
     last.items.push([...entry, index]);
@@ -268,10 +270,18 @@ const UsersList = ({
   // Додаток під карткою: список того, що ця людина шукала. Список належить
   // екрану, який його й читав, а не картці — картка про запити нічого не знає.
   renderCardFooter,
+  // «Знайти дублікати»: `[{ ids, reasons }]` у порядку показу.
+  duplicateGroups,
 }) => {
   const usersRef = React.useRef(users);
   usersRef.current = users;
   const entries = Object.entries(users);
+  const duplicateGroupById = React.useMemo(() => new Map(
+    (duplicateGroups || []).flatMap((duplicates, index) => {
+      const group = { number: index + 1, reasons: duplicates.reasons };
+      return duplicates.ids.map(id => [id, group]);
+    }),
+  ), [duplicateGroups]);
 
   const handleCreate = async item => {
     const value = item?.searchVal || '';
@@ -302,7 +312,7 @@ const UsersList = ({
 
   return (
     <div style={styles.container}>
-      {groupEntries(entries).map(({ group, items }) => {
+      {groupEntries(entries, duplicateGroupById).map(({ group, items }) => {
         const rendered = items.map(([userId, userData, index]) => {
         return (
         <FadeContainer
@@ -395,6 +405,20 @@ const UsersList = ({
         );
         });
         if (group === undefined) return <React.Fragment key={items[0][0]}>{rendered}</React.Fragment>;
+        if (group?.reasons) {
+          return (
+            <div
+              key={`duplicate-group-${group.number}`}
+              data-testid="duplicate-group"
+              style={{ width: '100%', border: '1px solid var(--km-border)', borderRadius: '14px', padding: '8px', marginBottom: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}
+            >
+              <div style={{ fontSize: '12px', fontWeight: 'bold', color: 'var(--km-muted)' }}>
+                #{group.number} · збіг: {group.reasons.join('; ')}
+              </div>
+              {rendered}
+            </div>
+          );
+        }
         const foundCount = items.filter(([, item]) => !isJsonStateCard(item) && !item?._notFound).length;
         return (
           <div
