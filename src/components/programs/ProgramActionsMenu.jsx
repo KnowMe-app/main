@@ -28,14 +28,16 @@ const Trigger = styled.button`
   display: grid;
   flex: 0 0 auto;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
+  margin: -4px -12px 0 0;
   padding: 0;
-  border: 1px solid ${BORDER};
+  border: 0;
   border-radius: 10px;
-  background: ${CARD};
+  background: transparent;
   color: ${TEXT};
   font: inherit;
+  font-size: 20px;
   font-weight: 700;
   cursor: pointer;
 

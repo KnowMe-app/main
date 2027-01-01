@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
+import { FiChevronDown, FiPlus } from 'react-icons/fi';
 import {
   MAX_PROGRAMS,
   MAX_CUSTOM_REQUIREMENTS,
@@ -34,8 +35,10 @@ import {
   listExcludedOblasts,
   PROGRAM_TOTAL_FIELD,
   PROGRAM_TYPES,
+  PARENT_SEEKING_OPTIONS,
   MAIN_PAYMENT_LABEL,
   createEmptyProgram,
+  describeProgramRequirements,
   isGuaranteedPayment,
   isPaymentTermForProgramType,
   formatProgramPlace,
@@ -49,7 +52,6 @@ import {
   programsToRecord,
 } from '../../utils/donorPrograms';
 import { DEFAULT_PROGRAM_CURRENCY, formatProgramMoney } from '../../utils/programCurrency';
-import { getExtraLocale } from '../../utils/locales';
 import { uiText } from '../../utils/uiTranslations';
 import { PARENT_DONOR_WISH_FIELDS, isWishSelected, listWishChoices, toggleWish } from '../../utils/parentWishes';
 import { getOptionLabel } from '../formFields';
@@ -93,7 +95,12 @@ import ProgramActionsMenu from './ProgramActionsMenu';
  * заголовком — прибрано на прохання власниці продукту. Кожна виплата понад
  * основну має одну позначку — «Гарантована» (`isGuaranteedPayment`):
  * гарантовані йдуть у суму програми, решта стоять у картці перемикачами.
- * Сума програми — основна плюс гарантовані, формулою під виплатами.
+ * Сума програми — основна плюс гарантовані, у заголовку групи «Входить у
+ * суму»; додаткові — групою «Може додатися», тими самими словами, що в картці.
+ *
+ * Один рівень контурів (01.01.2027, погоджено з власницею продукту за макетом):
+ * програма, розділи й рядки розділені лініями, відкритий один розділ і один
+ * рядок у ньому, заповнене стоїть рядком «назва — значення».
  *
  * Поруч із формою — та сама картка, яку побачить донорка: на широкому
  * екрані колонкою праворуч, на телефоні — вкладкою «Перегляд». Позиція
@@ -116,14 +123,16 @@ const BORDER = 'var(--km-border, #E8E8E2)';
 const MUTED = 'var(--km-muted, #62665F)';
 const TEXT = 'var(--km-text, #1A1A1A)';
 const CARD = 'var(--km-card, #fff)';
-const FIELD_BG = 'var(--km-bg, #FAFAF8)';
+const FILL = 'var(--km-fill, #F0EDE8)';
+const WARN = 'var(--km-fact-caesarean, #946B00)';
 const DANGER = '#C8483E';
 const FOCUS_RING = `0 0 0 3px var(--km-accent-ring, color-mix(in srgb, ${ACCENT} 22%, transparent))`;
 // Висоту липкої панелі прогресу «Мого профілю» сторінка кладе в цю змінну:
 // липкий перегляд і прокрутка до розділу стають під неї, а не за неї.
 const STICKY_OFFSET = 'var(--km-sticky-offset, 0px)';
 
-// Спільний вигляд полів: та сама висота, рамка, фокус і вимкнений стан на
+// Спільний вигляд полів: та сама висота, заливка без рамки (як решта полів
+// «Мого профілю»), фокус і вимкнений стан на
 // текстовому полі, списку й числі.
 const controlCss = `
   box-sizing: border-box;
@@ -131,9 +140,9 @@ const controlCss = `
   min-width: 0;
   min-height: 42px;
   padding: 0 12px;
-  border: 1px solid ${BORDER};
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: ${FIELD_BG};
+  background: ${FILL};
   color: ${TEXT};
   font: inherit;
   font-size: 15px;
@@ -146,14 +155,13 @@ const controlCss = `
 // Сума й список на широкому екрані не тягнуться на всю колонку: число
 // праворуч у полі завширшки 800 px губилось від свого підпису.
 const narrowCss = `
-  .narrow { max-width: 320px; }
+  @media (min-width: 480px) { .narrow { max-width: 320px; } }
 `;
 
 const Wrap = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 0;
+  padding: 0;
 `;
 
 const SaveState = styled.span`
@@ -163,12 +171,14 @@ const SaveState = styled.span`
   color: ${({ $state }) => ($state === 'failed' ? DANGER : $state === 'saved' ? 'var(--km-success, #2E9B55)' : MUTED)};
 `;
 
+// Програма — без власної рамки: вона вже стоїть у картці розділу, а рамка
+// програми, розділу й виплати разом давали чотири контури один в одному й
+// забирали в полів ширину. Сусідні програми ділить лінія.
 const ProgramBox = styled.div`
-  border: 1px ${({ $hidden }) => ($hidden ? 'dashed' : 'solid')} ${BORDER};
-  border-radius: var(--km-radius, 14px);
-  background: ${CARD};
   /* Прокрутка до програми (нова, згорнута) не ховає її шапку під липку панель. */
-  scroll-margin-top: calc(${STICKY_OFFSET} + 12px);
+  scroll-margin-top: calc(${STICKY_OFFSET} + 4px);
+
+  & + & { border-top: 1px solid ${BORDER}; }
 `;
 
 // Підтвердження видалення — окремим рядком під шапкою, з питанням словами.
@@ -180,14 +190,14 @@ const ConfirmRow = styled.div`
   align-items: center;
   gap: 8px 10px;
   padding: 10px 14px;
-  border-top: 1px solid ${BORDER};
+  margin-bottom: 14px;
+  border-radius: 10px;
   background: color-mix(in srgb, ${DANGER} 6%, transparent);
   font-size: 13.5px;
   font-weight: 600;
   color: ${TEXT};
 
   > span { flex: 1 1 100%; }
-  &:last-child { border-radius: 0 0 var(--km-radius, 14px) var(--km-radius, 14px); }
 `;
 
 // Внизу відкритої програми: форма довга, і згорнути її інакше можна було
@@ -197,17 +207,16 @@ const ConfirmRow = styled.div`
 const ProgramFooter = styled.div`
   display: flex;
   justify-content: center;
-  padding: 0 12px 14px;
+  padding: 4px 0 16px;
 `;
 
 const CollapseButton = styled.button`
-  min-height: 42px;
+  min-height: 44px;
   width: 100%;
-  max-width: 360px;
   padding: 0 18px;
-  border: 1px solid ${BORDER};
+  border: 0;
   border-radius: 10px;
-  background: ${CARD};
+  background: ${FILL};
   color: ${TEXT};
   font: inherit;
   font-size: 14px;
@@ -219,10 +228,9 @@ const CollapseButton = styled.button`
 
 const ProgramHead = styled.div`
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  padding: 10px 10px 10px 14px;
-  border-bottom: ${({ $open }) => ($open ? `1px solid ${BORDER}` : '0')};
+  padding: 12px 0;
 `;
 
 const HeadText = styled.button`
@@ -240,45 +248,41 @@ const HeadText = styled.button`
   text-align: left;
   cursor: pointer;
 
-  > span:first-child { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; }
-  b { min-width: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  em { font-style: normal; font-size: 13px; color: ${MUTED}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  > span:last-child { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 13px; }
-  strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+  b { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  em { font-style: normal; color: ${MUTED}; overflow-wrap: anywhere; }
+  > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font-size: 13.5px; line-height: 1.35; }
+  strong { color: ${TEXT}; font-weight: 600; font-variant-numeric: tabular-nums; }
   &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; border-radius: 6px; }
 `;
 
 const STATUS_TONES = Object.freeze({
-  ready: 'var(--km-success, #2E9B55)',
-  warn: '#B7791F',
+  ready: 'var(--km-success-text, #247645)',
+  warn: WARN,
   hidden: MUTED,
 });
 
-// Стан — дрібним рядком у правому верхньому куті, поруч із назвою, а не
-// плашкою під нею: це підпис, а не ще одна кнопка.
+// Стан — словами в рядку під назвою, поруч із місцем і сумою. Праворуч від
+// назви він різав її на телефоні до «Шукаємо сурогат…», і дві програми агенції
+// не різнились.
 const Status = styled.span`
-  flex: 0 0 auto;
-  margin-left: auto;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-weight: 600;
   white-space: nowrap;
   color: ${({ $tone }) => STATUS_TONES[$tone]};
 `;
 
 const Problem = styled.span`
-  font-size: 12px;
-  font-weight: 700;
-  color: #B7791F;
+  font-weight: 600;
+  color: ${WARN};
 `;
 
 // Стрілка заголовка розділу (`CollapsibleSection`) — там вона частина кнопки.
-const Chevron = styled.span`
+const Chevron = styled(FiChevronDown).attrs({ size: 18, 'aria-hidden': true })`
   flex: 0 0 auto;
-  font-size: 11px;
   color: ${MUTED};
   transition: transform 0.15s ease;
   transform: rotate(${({ $open }) => ($open ? '180deg' : '0deg')});
+
+  @media (prefers-reduced-motion: reduce) { transition: none; }
 `;
 
 const SmallButton = styled.button`
@@ -303,14 +307,14 @@ const SmallButton = styled.button`
 const Body = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  padding: 12px;
+  gap: 12px;
+  padding: 0 0 12px;
   ${revealCss}
 
   @media (min-width: 1000px) {
-    grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+    grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.9fr);
+    column-gap: 28px;
     align-items: start;
-    padding: 14px;
   }
 `;
 
@@ -335,8 +339,10 @@ const Toolbar = styled.div`
 const FormColumn = styled.div`
   display: ${({ $hiddenOnMobile }) => ($hiddenOnMobile ? 'none' : 'flex')};
   flex-direction: column;
-  gap: 10px;
   min-width: 0;
+  /* Позицію натиснутого заголовка тримає сам редактор (toggleSection) —
+     власне підлаштування браузера зсувало б сторінку вдруге. */
+  overflow-anchor: none;
 
   @media (min-width: 1000px) { display: flex; }
 `;
@@ -357,10 +363,9 @@ const PreviewColumn = styled.aside`
 const ModeTabs = styled.div`
   display: flex;
   flex: 1 1 240px;
-  max-width: 360px;
   padding: 3px;
   border-radius: 12px;
-  background: color-mix(in srgb, ${MUTED} 12%, transparent);
+  background: ${FILL};
 
   button {
     flex: 1 1 0;
@@ -382,62 +387,77 @@ const ModeTabs = styled.div`
 
 // --- розділи -----------------------------------------------------------------
 
+// Розділи програми ділять лінії, а не рамки. Відкритий один: розгорнуті всі
+// разом займали чотири екрани телефона.
 const SectionBox = styled.section`
-  border: 1px solid ${BORDER};
-  border-radius: 12px;
-  background: ${CARD};
+  border-top: 1px solid ${BORDER};
   scroll-margin-top: calc(${STICKY_OFFSET} + 12px);
 `;
 
 const SectionHeader = styled.button`
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 52px;
-  padding: 8px 12px;
+  min-height: 58px;
+  padding: 9px 0;
   border: 0;
-  border-radius: 12px;
   background: transparent;
   color: ${TEXT};
   font: inherit;
   text-align: left;
   cursor: pointer;
 
-  > i {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: color-mix(in srgb, ${ACCENT} 14%, transparent);
-    color: ${ACCENT};
-    font-size: 12.5px;
-    font-style: normal;
-    font-weight: 700;
+  > span { flex: 1 1 auto; min-width: 0; }
+  h4 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
+  small {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 13.5px;
+    line-height: 1.35;
+    color: ${MUTED};
+    overflow-wrap: anywhere;
   }
-  > span { min-width: 0; }
-  h4 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; }
-  small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.35; color: ${MUTED}; overflow-wrap: anywhere; }
-  &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
+  &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; border-radius: 6px; }
 `;
 
 const SectionContent = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 4px 12px 14px;
+  gap: 18px;
+  padding: 2px 0 20px;
   ${narrowCss}
   ${revealCss}
 `;
 
-const SubHead = styled.div`
-  padding-top: 12px;
-  border-top: 1px solid ${BORDER};
+// Рядки одного переліку (виплати, вимоги, кроки) — через лінію. Відкритий
+// рядок стоїть тут само: правиться на своєму місці.
+const RowList = styled.div`
+  display: flex;
+  flex-direction: column;
 
-  h5 { margin: 0; font-size: 14px; font-weight: 700; color: ${TEXT}; }
-  p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; color: ${MUTED}; }
+  /* Подвоєний клас: рядок-кнопка скидає рамку сам (border: 0). */
+  && > * + * { border-top: 1px solid ${BORDER}; }
+  &:empty { display: none; }
+`;
+
+// Заголовок групи виплат несе її суму: «Входить у суму — 25 100 $».
+const GroupHead = styled.div`
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid ${BORDER};
+
+  h5 { margin: 0; font-size: 14px; font-weight: 600; color: ${TEXT}; }
+  b { margin-left: auto; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  > span { margin-left: auto; font-size: 14px; font-weight: 500; color: ${MUTED}; font-variant-numeric: tabular-nums; }
+  + p { margin: 6px 0; font-size: 12.5px; line-height: 1.45; color: ${MUTED}; }
 `;
 
 // --- поля ----------------------------------------------------------------------
@@ -450,7 +470,7 @@ const FieldBox = styled.div`
   gap: 5px;
   min-width: 0;
 
-  > label, > .label { font-size: 13px; font-weight: 600; color: ${TEXT}; line-height: 1.3; }
+  > label, > .label { font-size: 13px; font-weight: 500; color: ${MUTED}; line-height: 1.3; }
   > label small, > .label small { font-weight: 500; color: ${MUTED}; }
   > p { margin: 0; font-size: 12px; line-height: 1.4; color: ${MUTED}; }
 `;
@@ -621,20 +641,19 @@ const Segments = styled.div`
   gap: 6px;
 `;
 
-// Вибір — та сама пігулка скрізь: тип програми, покриття, ознаки картки.
-// Вигляд той самий, що в «Моєму профілі»: невибране — заливкою без рамки,
-// вибране — суцільний акцент із галочкою. Контур без галочки тут був третім
-// варіантом «вибраного» на одному екрані.
+// Вибір — та сама пігулка скрізь: покриття, група крові, «точна сума / до …».
+// Вибране — світлою заливкою акценту з галочкою: шість суцільно помаранчевих
+// «Проїзд», «Житло»… поспіль були гучніші за суму програми.
 const Pill = styled.button`
   min-height: 36px;
   padding: 0 13px;
   border-radius: 999px;
   border: 1px solid transparent;
-  background: ${({ $on }) => ($on ? ACCENT : 'var(--km-fill)')};
-  color: ${({ $on }) => ($on ? 'var(--km-on-accent, #fff)' : TEXT)};
+  background: ${({ $on }) => ($on ? 'var(--km-accent-light, #FCEBDC)' : FILL)};
+  color: ${({ $on }) => ($on ? 'var(--km-accent-text, #9A470A)' : TEXT)};
   font: inherit;
-  font-size: 13.5px;
-  font-weight: ${({ $on }) => ($on ? 700 : 500)};
+  font-size: 14px;
+  font-weight: ${({ $on }) => ($on ? 600 : 400)};
   cursor: pointer;
 
   // Галочку відміченого чіпа малює лише CSS: текстова «✓ » поруч давала «✓ ✓».
@@ -644,17 +663,43 @@ const Pill = styled.button`
   &:disabled { opacity: 0.4; cursor: not-allowed; }
 `;
 
-// Що ще можна додати — пунктирні кнопки: це пропозиція, а не вибране.
+// «Кого шукаєте» — одне з двох, тож перемикачем, а не двома пігулками.
+const TypeSwitch = styled.div`
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: ${FILL};
+
+  button {
+    flex: 1 1 0;
+    min-height: 38px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: ${MUTED};
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button[aria-pressed='true'] { background: ${CARD}; color: ${TEXT}; font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+  button:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
+`;
+
+// Що ще можна додати — спокійні чіпи «+», як «Додайте…» у «Соцмережах»: це
+// пропозиція, а десяток помаранчевих контурів перекрикував заповнене.
 const AddChip = styled.button`
   min-height: 36px;
-  padding: 0 12px;
+  padding: 0 13px;
   border-radius: 999px;
-  border: 1px dashed color-mix(in srgb, ${ACCENT} 55%, ${BORDER});
-  background: transparent;
-  color: ${ACCENT};
+  border: 0;
+  background: ${FILL};
+  color: ${TEXT};
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
   cursor: pointer;
 
   &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
@@ -668,9 +713,9 @@ const LinkButton = styled.button`
   padding: 0;
   border: 0;
   background: transparent;
-  color: ${ACCENT};
+  color: var(--km-accent-text, #9A470A);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
 
@@ -682,18 +727,19 @@ const LinkButton = styled.button`
 // «очистити суму», і як «прибрати всю програму».
 const RemoveButton = styled.button`
   flex: 0 0 auto;
-  min-height: 32px;
+  min-height: 36px;
+  margin-right: -10px;
   padding: 0 10px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 8px;
   background: transparent;
   color: ${MUTED};
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 500;
   cursor: pointer;
 
-  &:hover { color: ${DANGER}; border-color: color-mix(in srgb, ${DANGER} 35%, transparent); }
+  &:hover { color: ${DANGER}; }
   &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
 `;
 
@@ -712,17 +758,15 @@ const CheckRow = styled.label`
 
 // --- виплати ---------------------------------------------------------------------
 
-// Виплата — один блок: назва, сума, як рахується, а коли й за якої умови —
-// всередині нього ж. Межа блока — це й межа «Прибрати виплату».
+// Відкритий рядок переліку: назва, поля, «OK». Межі — лінії переліку
+// (`RowList`), власної рамки й смужки кольору в нього немає: гарантовану й
+// додаткову виплату називає заголовок групи, а не колір, якого ніхто не
+// пояснював.
 const Block = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px 12px;
-  border: 1px solid ${BORDER};
-  border-left: 3px solid ${({ $tone }) => ($tone === 'bonus' ? '#B7791F' : $tone === 'separate' ? MUTED : ACCENT)};
-  border-radius: 10px;
-  background: ${FIELD_BG};
+  gap: 12px;
+  padding: 8px 0 14px;
   ${revealCss}
 `;
 
@@ -731,10 +775,7 @@ const BlockHead = styled.div`
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 32px;
-
-  b { min-width: 0; font-size: 14px; font-weight: 700; color: ${TEXT}; overflow-wrap: anywhere; }
-  b small { display: block; font-size: 12px; font-weight: 500; color: ${MUTED}; }
+  min-height: 36px;
 `;
 
 const Readout = styled.div`
@@ -745,37 +786,34 @@ const Readout = styled.div`
   b { color: ${TEXT}; font-weight: 700; }
 `;
 
-// Згорнута виплата — рядком, яким вона стоїть серед виплат картки: назва,
-// коли платять, сума праворуч. Відкрита лише одна: розгорнуті всі разом
-// займали кілька екранів, і щойно додана губилась серед них.
-//
-// Квадратика перемикача перед назвою додаткової виплати тут більше немає:
-// у темній темі він був майже невидимий і читався як відступ абзацу — одні
-// рядки починались з краю, інші ні. Рід виплати каже колір смуги ліворуч
-// (додаткова — сіра) і позначка у відкритій виплаті. Стрілки праворуч від
-// суми теж немає: рядок і так кнопка, а стрілка відволікала від суми.
-const PaymentSummary = styled.button`
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+// Згорнутий рядок переліку — виплата, вимога, крок: назва, подробиці дрібно
+// під нею, значення праворуч. Відкритий лише один: розгорнуті всі разом
+// займали кілька екранів, і щойно доданий губився серед них. Стрілки немає:
+// рядок і так кнопка.
+const SummaryRow = styled.button`
+  display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 2px 16px;
   width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
-  border: 1px solid ${BORDER};
-  border-left: 3px solid ${({ $tone }) => ($tone === 'additional' ? MUTED : $tone === 'bonus' ? '#B7791F' : ACCENT)};
-  border-radius: 10px;
-  background: ${FIELD_BG};
+  min-height: 46px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
   color: ${TEXT};
   font: inherit;
+  font-size: 15px;
   text-align: left;
   cursor: pointer;
 
-  > span { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-  > span small { display: block; margin-top: 1px; font-size: 12px; font-weight: 500; color: ${MUTED}; }
-  > b { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  > b.empty { font-weight: 500; color: ${MUTED}; }
-  &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
+  > span { flex: 0 1 auto; min-width: 0; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+  > span small { display: block; margin-top: 1px; font-size: 12.5px; font-weight: 400; color: ${MUTED}; }
+  > b { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  > em { flex: 0 1 auto; min-width: 40%; font-style: normal; font-weight: 500; line-height: 1.3; text-align: right; overflow-wrap: anywhere; }
+  > .empty { font-weight: 400; color: ${MUTED}; }
+  > .error { color: ${DANGER}; }
+  &:hover > span { text-decoration: underline; text-decoration-color: ${BORDER}; text-underline-offset: 4px; }
+  &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; border-radius: 6px; }
 `;
 
 const BlockTitle = styled.button`
@@ -783,7 +821,7 @@ const BlockTitle = styled.button`
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 32px;
+  min-height: 36px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -792,7 +830,7 @@ const BlockTitle = styled.button`
   text-align: left;
   cursor: pointer;
 
-  b { min-width: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+  b { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
   &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; border-radius: 6px; }
 `;
 
@@ -804,38 +842,20 @@ const BlockFooter = styled.div`
 `;
 
 const OkButton = styled.button`
-  min-width: 96px;
+  flex: 0 0 auto;
+  min-width: 84px;
   min-height: 40px;
   padding: 0 18px;
   border: 0;
   border-radius: 10px;
-  background: ${ACCENT};
-  color: #fff;
+  background: ${FILL};
+  color: ${TEXT};
   font: inherit;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 
   &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
-`;
-
-// Підсумок рахується з тих самих виплат і тим самим кодом, що й у картці
-// програми (`programBreakdown`), і показується формулою: агенція бачить, що
-// саме додалось, що вже всередині, а що лишилось окремо.
-const TotalBox = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, ${ACCENT} 9%, transparent);
-  color: ${TEXT};
-
-  > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  > div span { font-size: 13px; font-weight: 600; }
-  > div b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  > p { margin: 0; font-size: 12.5px; line-height: 1.45; color: ${MUTED}; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  > p.error { color: ${DANGER}; font-weight: 600; }
 `;
 
 // --- вимоги ----------------------------------------------------------------------
@@ -844,10 +864,8 @@ const ReqRow = styled.div`
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid ${BORDER};
-
-  &:last-of-type { border-bottom: 0; padding-bottom: 0; }
+  padding: 8px 0 14px;
+  ${revealCss}
 `;
 
 const ReqHead = styled.div`
@@ -859,13 +877,14 @@ const ReqHead = styled.div`
   > div { display: flex; align-items: center; gap: 4px; }
   button { white-space: nowrap; }
 
-  label, .label { font-size: 13px; font-weight: 600; color: ${TEXT}; }
+  label, .label { font-size: 15px; font-weight: 600; color: ${TEXT}; }
 `;
 
 const ReqControls = styled.div`
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
+  justify-content: flex-end;
   gap: 8px;
 
   > .value { flex: 1 1 128px; min-width: 0; display: flex; align-items: center; gap: 6px; }
@@ -886,22 +905,57 @@ const PreviewHead = styled.div`
 `;
 
 const AddProgram = styled.button`
-  min-height: 48px;
-  border-radius: var(--km-radius, 14px);
-  border: 1px dashed color-mix(in srgb, ${ACCENT} 50%, transparent);
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  border-top: 1px solid ${BORDER};
   background: transparent;
-  color: ${ACCENT};
+  color: var(--km-accent-text, #9A470A);
   font: inherit;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   cursor: pointer;
 
+  &:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: -2px; border-radius: 6px; }
+`;
+
+// Перша програма: кого шукають, обирають одразу кнопкою.
+const StartBox = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 0 18px;
+
+  h4 { margin: 0; font-size: 16px; font-weight: 600; color: ${TEXT}; }
+  p { margin: -4px 0 6px; font-size: 14px; line-height: 1.45; color: ${MUTED}; }
+`;
+
+const StartButton = styled.button`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: ${FILL};
+  color: ${TEXT};
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  svg { flex: 0 0 auto; color: var(--km-accent-text, #9A470A); }
   &:focus-visible { outline: none; box-shadow: ${FOCUS_RING}; }
 `;
 
 const EmptyState = styled.div`
   padding: 18px 16px;
-  border: 1px dashed ${BORDER};
   border-radius: var(--km-radius, 14px);
+  background: ${FILL};
   text-align: center;
   color: ${MUTED};
   font-size: 13.5px;
@@ -1121,6 +1175,14 @@ const REQUIREMENT_DEFS = Object.freeze([
   { key: 'education', kind: 'higher', field: 'education', label: 'Вища освіта · бажано', types: ['ed'] },
 ]);
 
+// Що пропонувати першим серед «+»: за чим агенції відсіюють найчастіше.
+// Решта — під «Ще N».
+const REQUIREMENT_OFFER_ORDER = Object.freeze({
+  ed: ['bmi', 'height', 'bloodGroups', 'rh'],
+  sm: ['bmi', 'csection', 'ownKids', 'marital', 'spouseConsent', 'bloodGroups'],
+});
+const OFFERED_CHIPS = 4;
+
 const requirementDefsFor = type => REQUIREMENT_DEFS.filter(def => !def.types || def.types.includes(type === 'sm' ? 'sm' : 'ed'));
 
 const requirementFilled = (program, def) => {
@@ -1130,40 +1192,16 @@ const requirementFilled = (program, def) => {
   return value !== undefined && value !== null && String(value).trim() !== '';
 };
 
-const pluralUk = (count, one, few, many) => {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-  return many;
-};
-
-const countText = (count, forms, language) => {
-  if (language === 'en') return `${count} ${count === 1 ? forms.en[0] : forms.en[1]}`;
-  const units = getExtraLocale(language)?.units;
-  if (units && forms.key) return units.counter(count, units.nouns[forms.key]);
-  return `${count} ${pluralUk(count, ...forms.uk)}`;
-};
-
-const WORDS = Object.freeze({
-  payment: { key: 'payment', uk: ['виплата', 'виплати', 'виплат'], en: ['payment', 'payments'] },
-  bonus: { key: 'bonus', uk: ['доплата', 'доплати', 'доплат'], en: ['supplement', 'supplements'] },
-  requirement: { key: 'requirement', uk: ['вимога', 'вимоги', 'вимог'], en: ['requirement', 'requirements'] },
-  expense: { key: 'expense', uk: ['витрата', 'витрати', 'витрат'], en: ['expense', 'expenses'] },
-});
-
-
-const CollapsibleSection = ({ index, sectionKey, title, summary, open, onToggle, language, children, idPrefix }) => {
+const CollapsibleSection = ({ sectionKey, title, summary, open, onToggle, language, children, idPrefix }) => {
   const contentId = `${idPrefix}-section-${sectionKey}`;
   return (
     <SectionBox data-section={sectionKey}>
       <SectionHeader type="button" aria-expanded={open} aria-controls={contentId} onClick={onToggle}>
-        <i aria-hidden="true">{index}</i>
         <span>
           <h4>{uiText(title, language)}</h4>
           {!open && summary ? <small>{summary}</small> : null}
         </span>
-        <Chevron $open={open} aria-hidden="true">▼</Chevron>
+        <Chevron $open={open} />
       </SectionHeader>
       {/* Згорнутий розділ лише ховається: набране в ньому живе в програмі, а
           не в полях, тож згортання нічого не губить. */}
@@ -1242,8 +1280,16 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   });
   const [openPayment, setOpenPayment] = useState(() => (hasMoney(program.payments?.final) ? '' : 'final'));
   const focusPaymentRef = useRef('');
+  const openGroupRef = useRef({ id: '', guaranteed: false });
   const [mode, setMode] = useState('edit');
-  const [openSections, setOpenSections] = useState(() => new Set(['basic', 'payments']));
+  // Відкритий один розділ. Нова програма починається з «Основного» (місце),
+  // заведена — з виплат: по них її й відкривають правити.
+  const [openSection, setOpenSection] = useState(() => (!program.location && isFreshProgram(program) ? 'basic' : 'payments'));
+  // Вимоги й кроки — так само по одному рядку. Вік питаємо в кожної програми,
+  // тож порожній він одразу відкритий.
+  const [openReq, setOpenReq] = useState(() => (program.requirements?.ageFrom || program.requirements?.ageTo ? '' : 'age'));
+  const [openStep, setOpenStep] = useState(-1);
+  const [moreChips, setMoreChips] = useState(() => new Set());
   const [previewCurrency, setPreviewCurrency] = useState('');
   const scrollByMode = useRef({});
   const tabsRef = useRef(null);
@@ -1269,12 +1315,22 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     if (typeof saved === 'number') window.scrollTo(0, saved);
   }, [mode]);
 
-  const toggleSection = key => setOpenSections(current => {
-    const next = new Set(current);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    return next;
-  });
+  // Відкриття розділу згортає попередній, і все під ним підстрибує вгору.
+  // Натиснутий заголовок лишається під пальцем: його місце на екрані
+  // запамʼятовуємо до перемальовування й повертаємо після.
+  const headerTopRef = useRef(null);
+  const toggleSection = (key, event) => {
+    const node = event.currentTarget;
+    headerTopRef.current = { node, top: node.getBoundingClientRect().top };
+    setOpenSection(current => (current === key ? '' : key));
+  };
+  useLayoutEffect(() => {
+    const saved = headerTopRef.current;
+    headerTopRef.current = null;
+    if (!saved) return;
+    const shift = saved.node.getBoundingClientRect().top - saved.top;
+    if (shift) window.scrollBy(0, shift);
+  }, [openSection]);
 
   // `MoneyInput` віддає саму суму й валюту; кількість місяців і подробиці
   // виплати (коли, умова) лежать поруч у тому
@@ -1297,7 +1353,6 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     onChange({ ...program, payments });
   };
   const reveal = key => setRevealed(current => new Set(current).add(key));
-  const hide = key => setRevealed(current => { const next = new Set(current); next.delete(key); return next; });
   const removeLegacyTotal = () => {
     const { [PROGRAM_TOTAL_FIELD]: _removed, ...payments } = program.payments || {};
     onChange({ ...program, payments });
@@ -1333,7 +1388,6 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const coverageDetails = program.coverageDetails || {};
   const coverageOptions = listCoverageOptions(program.type);
   const coverageKeys = (program.coverage || []).filter(key => coverageOptions.some(option => option.key === key));
-  const expenseKeys = coverageKeys.filter(key => !PROGRAM_SUPPORT_COVERAGE.includes(key));
   const setRelocation = patch => set({ relocation: { ...relocation, ...patch } });
   const setCoverageDetail = (key, patch) => set({ coverageDetails: { ...coverageDetails, [key]: { ...(coverageDetails[key] || {}), ...patch } } });
   const showRelocation = revealed.has('relocation') || Boolean(relocation.when || relocation.family || relocation.note);
@@ -1363,24 +1417,26 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   // Основна «до …» (`upTo`): кожна сума з нею — верхня межа.
   const upToText = (text, value) => (value?.upTo === true ? uiText('до {sum}', language, { sum: text }) : text);
 
+  const hasExtraSum = Boolean(breakdown && breakdown.additional.length > 0 && breakdown.max.amount > breakdown.guaranteed.amount);
+
   // --- згорнуті розділи кажуть, що в них уже є ---
   const summaries = {
     basic: [
-      uiText(PROGRAM_OFFER_LABELS[program.type], language),
-      program.location ? formatProgramPlace(program.location) : '',
+      program.location ? formatProgramPlace(program.location) : uiText('Місце не вказано', language),
       program.startNow ? uiText('старт одразу', language) : '',
       program.note ? uiText('є коментар', language) : '',
     ].filter(Boolean).join(' · '),
-    payments: [
-      breakdown?.main ? '' : uiText('Суму ще не вказано', language),
-      breakdown?.bonuses.length ? countText(breakdown.bonuses.length, WORDS.payment, language) : '',
-      breakdown?.guaranteed.amount > 0 ? uiText('сума програми {amount}', language, { amount: upToText(sumText(breakdown.guaranteed), breakdown.guaranteed) }) : '',
-    ].filter(Boolean).join(' · '),
+    payments: (() => {
+      if (!(breakdown?.guaranteed.amount > 0)) return uiText('Суму ще не вказано', language);
+      const sum = upToText(sumText(breakdown.guaranteed), breakdown.guaranteed);
+      const summary = hasExtraSum ? uiText('{amount}, з доплатами до {max}', language, { amount: sum, max: sumText(breakdown.max) }) : sum;
+      return breakdown.main ? summary : `${uiText('Суму ще не вказано', language)} · ${summary}`;
+    })(),
     requirements: (() => {
-      const count = (normalized?.requirements?.ageFrom !== undefined || normalized?.requirements?.ageTo !== undefined ? 1 : 0)
-        + requirementDefs.filter(def => requirementFilled(program, def)).length
-        + (normalized?.customRequirements?.length || 0);
-      return count ? countText(count, WORDS.requirement, language) : uiText('Без вимог', language);
+      const items = normalized ? describeProgramRequirements(normalized).map(item => uiText(item.text, language, item.variables)) : [];
+      const wishes = requirementDefs.filter(def => ['wish', 'higher'].includes(def.kind) && requirementFilled(program, def)).length;
+      const rest = Math.max(0, items.length - 3) + wishes;
+      return [...items.slice(0, 3), rest ? uiText('ще {count}', language, { count: rest }) : ''].filter(Boolean).join(' · ') || uiText('Без вимог', language);
     })(),
     steps: (() => {
       const count = normalized?.steps?.length || 0;
@@ -1390,9 +1446,8 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       ].filter(Boolean).join(' · ') || uiText('Кроки не описано', language);
     })(),
     coverage: [
-      expenseKeys.length ? `${uiText('покриває', language)} ${countText(expenseKeys.length, WORDS.expense, language)}` : '',
-      expenseKeys.length < coverageKeys.length ? uiText('є гарантії', language) : '',
-      customCoverage.filter(item => String(item || '').trim()).length ? uiText('є свої варіанти', language) : '',
+      coverageKeys.map(key => uiText(PROGRAM_COVERAGE_OPTIONS.find(option => option.key === key)?.label || '', language)).filter(Boolean).join(', '),
+      customCoverage.map(item => String(item || '').trim()).filter(Boolean).join(', '),
     ].filter(Boolean).join(' · ') || uiText('Нічого не вказано', language),
   };
 
@@ -1424,7 +1479,8 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   // переліку (група крові — посеред вимог), без фокуса, і людина після дотику
   // шукала очима, що ж додалось, а на телефоні ще й тягнулась до поля вдруге.
   const focusIdRef = useRef('');
-  const focusSoon = id => { focusIdRef.current = id; };
+  const focusScrollRef = useRef(true);
+  const focusSoon = (id, { scroll = true } = {}) => { focusIdRef.current = id; focusScrollRef.current = scroll; };
   useEffect(() => {
     const id = focusIdRef.current;
     if (!id) return;
@@ -1432,7 +1488,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     const node = document.getElementById(id);
     if (!node) return;
     const target = node.matches('input, textarea, select, button') ? node : node.querySelector('input, textarea, select, button');
-    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (focusScrollRef.current && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center', behavior: 'smooth' });
     target?.focus({ preventScroll: true });
   });
   const addKnownPayment = key => {
@@ -1469,16 +1525,14 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   })();
 
   const whenLine = value => [value?.when, value?.condition].filter(Boolean).join(' · ');
-  const collapsedPayment = ({ id, testId, tone, label, amount, details, additional }) => (
-    <PaymentSummary
+  const collapsedPayment = ({ id, testId, label, amount, details }) => (
+    <SummaryRow
       key={id}
       type="button"
       data-payment-row={id}
       data-testid={testId}
-      $tone={additional ? 'additional' : tone}
       aria-expanded="false"
       aria-label={uiText('Змінити виплату: {label}', language, { label })}
-      title={additional ? uiText('Додаткова — кандидатка відмічає сама', language) : undefined}
       onClick={() => togglePayment(id)}
     >
       <span>
@@ -1486,7 +1540,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         {details.filter(Boolean).map(line => <small key={line}>{line}</small>)}
       </span>
       {amount ? <b>{amount}</b> : <b className="empty">{uiText('без суми', language)}</b>}
-    </PaymentSummary>
+    </SummaryRow>
   );
   // «OK» робить те, що робив би blur: поле, у якому стоїть курсор, віддає
   // набране (`MoneyInput` пише суму саме на blur), — і лише тоді виплата
@@ -1515,11 +1569,10 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const collapsedCoverage = ({ key, label, details }) => {
     const lines = details.map(line => String(line || '').trim()).filter(Boolean);
     return (
-      <PaymentSummary
+      <SummaryRow
         key={key}
         type="button"
         data-testid={`coverage-${key}`}
-        $tone="additional"
         aria-expanded="false"
         aria-label={uiText('Змінити: {label}', language, { label })}
         onClick={() => setOpenCoverage(key)}
@@ -1528,7 +1581,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
           {label}
           {lines.length ? lines.map(line => <small key={line}>{line}</small>) : <small>{uiText('не вказано', language)}</small>}
         </span>
-      </PaymentSummary>
+      </SummaryRow>
     );
   };
   const openRelocation = () => {
@@ -1557,7 +1610,8 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       ) : null}
     </BlockHead>
   );
-  const plusMoney = (amount, cur, approximate = false) => `+${approximate ? '≈ ' : ''}${money(amount, cur)}`;
+  // «+» — лише перед додатковою: гарантована вже в сумі над нею.
+  const rowMoney = (guaranteed, amount, cur, approximate = false) => `${guaranteed ? '' : '+'}${approximate ? '≈ ' : ''}${money(amount, cur)}`;
 
   // --- головна сума ---
   const mainBlock = () => {
@@ -1567,7 +1621,6 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       return collapsedPayment({
         id: 'final',
         testId: 'payment-final',
-        tone: 'main',
         label,
         amount: hasMoney(value) ? upToText(money(Number(value.amount), value.currency || currency), value) : '',
         details: [whenLine(value)],
@@ -1578,7 +1631,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     // самої виплати (`upTo`), а не інша форма: сума й «коли платять» лишаються.
     const upTo = value?.upTo === true;
     return (
-      <Block key="final" $tone="main" data-testid="payment-final" data-payment-row="final">
+      <Block key="final" data-testid="payment-final" data-payment-row="final">
         {openHead('final', label)}
         <Segments role="radiogroup" aria-label={uiText('Яка сума', language)} data-testid="payment-final-kind">
           {[{ key: false, text: 'Точна сума' }, { key: true, text: 'До …' }].map(option => (
@@ -1631,10 +1684,8 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       return collapsedPayment({
         id,
         testId: `payment-${key}`,
-        tone: 'bonus',
         label,
-        additional: !isGuaranteedPayment(key, value),
-        amount: amount > 0 ? plusMoney(isMonthly ? amount * (months || DEFAULT_MONTHLY_MONTHS) : amount, cur, isMonthly && !months) : '',
+        amount: amount > 0 ? rowMoney(isGuaranteedPayment(key, value), isMonthly ? amount * (months || DEFAULT_MONTHLY_MONTHS) : amount, cur, isMonthly && !months) : '',
         details: [
           isMonthly && amount > 0 ? `${money(amount, cur)}/${uiText('міс', language)} × ${months || `≈ ${DEFAULT_MONTHLY_MONTHS}`}` : '',
           key === 'cSection' && Number(value?.repeatAmount) > 0 ? `${uiText('повторний', language)} — ${money(Number(value.repeatAmount), cur)}` : '',
@@ -1643,7 +1694,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       });
     }
     return (
-      <Block key={id} $tone="bonus" data-testid={`payment-${key}`} data-payment-row={id}>
+      <Block key={id} data-testid={`payment-${key}`} data-payment-row={id}>
         {openHead(id, label, remove)}
         <FieldRow>
           <Field id={`${idPrefix}-${key}`} label={isMonthly ? 'Сума на місяць' : 'Сума'} narrow language={language}>
@@ -1773,15 +1824,13 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       return collapsedPayment({
         id,
         testId: 'bonus-block',
-        tone: 'bonus',
         label: name,
-        additional: item.guaranteed !== true,
-        amount: hasMoney(item) ? plusMoney(Number(item.amount), item.currency || currency) : '',
+        amount: hasMoney(item) ? rowMoney(item.guaranteed === true, Number(item.amount), item.currency || currency) : '',
         details: [whenLine(item)],
       });
     }
     return (
-      <Block key={id} $tone="bonus" data-testid="bonus-block" data-payment-row={id}>
+      <Block key={id} data-testid="bonus-block" data-payment-row={id}>
         {openHead(id, name, remove)}
         <FieldRow>
           <Field id={`${blockId}-label`} label="За що доплата" language={language}>
@@ -1805,32 +1854,120 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     );
   };
 
-  // --- підсумок формулою ---
-  const totalBox = () => {
-    if (!breakdown || !(breakdown.guaranteed.amount > 0)) return null;
-    const term = line => (line.months
-      ? `${money(Number(line.money.amount), line.money.currency)} × ${line.months}`
-      : money(Number(line.subtotal.amount), line.subtotal.currency));
-    const terms = [...(breakdown.main ? [breakdown.main] : []), ...breakdown.guaranteedBonuses];
-    const grows = breakdown.additional.length > 0 && breakdown.max.amount > breakdown.guaranteed.amount;
-    return (
-      <TotalBox data-testid="program-editor-total">
-        <div>
-          <span>{uiText('Сума програми', language)}</span>
-          <b>{upToText(sumText(breakdown.guaranteed), breakdown.guaranteed)}</b>
-        </div>
-        {terms.length > 1 ? <p>{terms.map(term).join(' + ')}</p> : null}
-        {grows ? <p>{uiText('З додатковими виплатами — до {amount}', language, { amount: sumText(breakdown.max) })}</p> : null}
-        {breakdown.hasMonthlyEstimate ? (
-          <p>{uiText('Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною', language, { months: DEFAULT_MONTHLY_MONTHS })}</p>
+  // --- дві групи виплат ---
+  // Те саме питання, що в картці кандидатки: що входить у суму, а що може
+  // додатися. Доти роди виплат різнив колір смужки ліворуч, і його не
+  // пояснював ніхто. Суми — з `programBreakdown`, як і в картці.
+  const isGuaranteedRow = row => (row.key
+    ? isGuaranteedPayment(row.key, program.payments?.[row.key])
+    : customBonuses[row.customIndex]?.guaranteed === true);
+  // Позначка «Сумується автоматично» переносить виплату в іншу групу — але
+  // після «OK», а не з-під пальця: відкрита стоїть там, де її відкрили.
+  if (openGroupRef.current.id !== openPayment) {
+    const row = paymentRows.find(item => item.id === openPayment);
+    openGroupRef.current = { id: openPayment, guaranteed: row ? isGuaranteedRow(row) : false };
+  }
+  const inSum = row => (row.id === openPayment ? openGroupRef.current.guaranteed : isGuaranteedRow(row));
+  const paymentRow = row => (row.key ? knownBonusBlock(row) : customBonusBlock(row));
+  const additionalRows = paymentRows.filter(row => !inSum(row));
+  const paymentGroups = () => (
+    <>
+      <div>
+        <GroupHead data-testid="program-editor-total">
+          <h5>{uiText('Входить у суму', language)}</h5>
+          {breakdown?.guaranteed.amount > 0 ? <b>{upToText(sumText(breakdown.guaranteed), breakdown.guaranteed)}</b> : null}
+        </GroupHead>
+        {breakdown?.hasMonthlyEstimate ? (
+          <p data-testid="program-months-hint">{uiText('Вкажіть кількість місяців — інакше рахуємо {months}, і сума буде приблизною', language, { months: DEFAULT_MONTHLY_MONTHS })}</p>
         ) : null}
-      </TotalBox>
+        <RowList>
+          {mainBlock()}
+          {paymentRows.filter(inSum).map(paymentRow)}
+        </RowList>
+      </div>
+      {additionalRows.length || hasExtraSum ? (
+        <div>
+          <GroupHead data-testid="program-editor-max">
+            <h5>{uiText('Може додатися', language)}</h5>
+            {hasExtraSum ? <span>{uiText('разом до {amount}', language, { amount: sumText(breakdown.max) })}</span> : null}
+          </GroupHead>
+          <RowList>{additionalRows.map(paymentRow)}</RowList>
+        </div>
+      ) : null}
+    </>
+  );
+
+  // Пропозиції «+»: перші кілька на видноті, решта — під «Ще N». Один
+  // захований чіп кнопки не вартий — тоді видно всі.
+  const offerChips = (group, items, render) => {
+    const hidden = items.length > OFFERED_CHIPS + 1 && !moreChips.has(group) ? items.length - OFFERED_CHIPS : 0;
+    return (
+      <>
+        {(hidden ? items.slice(0, OFFERED_CHIPS) : items).map((item, index) => render(item, `${idPrefix}-offer-${group}-${index}`))}
+        {hidden ? (
+          <AddChip
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={() => {
+              setMoreChips(current => new Set(current).add(group));
+              focusSoon(`${idPrefix}-offer-${group}-${OFFERED_CHIPS}`, { scroll: false });
+            }}
+          >
+            {uiText('Ще {count}', language, { count: hidden })}
+          </AddChip>
+        ) : null}
+      </>
     );
   };
 
   // --- вимога ---
   // Рівня («бажано», «індивідуально») і пояснення біля кожної вимоги більше
   // немає: вимога — саме значення. Своє агенція каже власною вимогою внизу.
+  const blurActive = () => {
+    const active = document.activeElement;
+    if (active && typeof active.blur === 'function' && active !== document.body) active.blur();
+  };
+  const rowOk = (label, onDone) => (
+    <OkButton type="button" onMouseDown={keepFocus} aria-label={uiText('Готово: {label}', language, { label })} onClick={() => { blurActive(); onDone(); }}>OK</OkButton>
+  );
+  const requirementValue = def => {
+    const req = program.requirements || {};
+    const value = req[def.field];
+    if (!requirementFilled(program, def)) return '';
+    if (def.kind === 'select') return uiText(def.options.find(option => option.key === value)?.label || '', language);
+    if (def.kind === 'groups') return PROGRAM_BLOOD_GROUPS.filter(option => String(value).split(',').includes(option.key)).map(option => option.label).join(', ');
+    if (def.kind === 'wish') return listWishChoices(value, def.wish).filter(option => isWishSelected(value, def.wish, option)).map(option => (option.recorded ? option.placeholder : getOptionLabel(option, language))).join(', ');
+    if (def.kind === 'higher') return uiText('бажано', language);
+    if (def.kind === 'text') return String(value);
+    if (def.kind === 'recovery') {
+      // Сама лише «після пологів» уже названа вимогою — повторювати нічого.
+      if (!req.afterCsectionMonths) return `${req.afterBirthMonths}\u00a0${uiText('міс', language)}`;
+      return [
+        req.afterBirthMonths ? `${uiText('Після пологів', language)} —\u00a0${req.afterBirthMonths}\u00a0${uiText('міс', language)}` : '',
+        `${uiText('Після КР', language)} —\u00a0${req.afterCsectionMonths}\u00a0${uiText('міс', language)}`,
+      ].filter(Boolean).join(', ');
+    }
+    const limit = uiText(['bmi', 'births'].includes(def.key) ? 'до {max}' : 'від {value}', language, { max: value, value });
+    return def.unit ? `${limit} ${uiText(def.unit, language)}` : limit;
+  };
+  // Згорнута вимога — рядком «ІМТ · до 28»: повне поле під кожною розсовувало
+  // чотири вимоги на пів екрана. Помилку видно й у згорнутій.
+  const collapsedRequirement = ({ key, testId, label, value, error }) => (
+    <SummaryRow
+      key={key}
+      type="button"
+      data-testid={testId}
+      aria-expanded="false"
+      aria-label={uiText('Змінити вимогу: {label}', language, { label: value ? `${label}, ${value}` : label })}
+      onClick={() => { setOpenReq(key); focusSoon(`${idPrefix}-req-${key}`, { scroll: false }); }}
+    >
+      <span>
+        {label}
+        {error ? <small role="alert" style={{ color: DANGER }}>{uiText(error.text, language, error.vars)}</small> : null}
+      </span>
+      {value !== undefined ? <em className={error ? 'error' : value ? undefined : 'empty'}>{value || uiText('не вказано', language)}</em> : null}
+    </SummaryRow>
+  );
   const requirementRow = def => {
     const label = uiText(def.label, language);
     const metaLabel = uiText(PROGRAM_REQUIREMENT_LABELS[def.key], language);
@@ -1843,8 +1980,9 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         ? uiText('Відсіємо анкети з областей: {list}', language, { list: recognizedOblasts.join(', ') })
         : uiText('Областей не впізнали — покажемо як текст', language))
       : '';
+    if (openReq !== def.key) return collapsedRequirement({ key: def.key, label: metaLabel, value: requirementValue(def), error });
     const clear = () => {
-      hide(`req:${def.key}`);
+      setOpenReq('');
       const cleared = def.fields
         ? Object.fromEntries(def.fields.map(field => [field, '']))
         : { [def.field]: def.kind === 'select' ? 'any' : '' };
@@ -1933,6 +2071,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               </>
             )}
           </div>
+          {rowOk(metaLabel, () => setOpenReq(''))}
         </ReqControls>
         {error ? <FieldError role="alert">{uiText(error.text, language, error.vars)}</FieldError> : null}
         {def.kind === 'groups' && !selectedGroups.length ? <Readout>{uiText('Нічого не відмічено — підходить будь-яка', language)}</Readout> : null}
@@ -1949,12 +2088,15 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const customRequirementRow = (item, index) => {
     const inputId = `${idPrefix}-req-custom-${index}`;
     const label = uiText('Своя вимога {n}', language, { n: index + 1 });
+    const rowKey = `custom-${index}`;
+    const filled = String(item.text || '').trim();
+    if (openReq !== rowKey) return collapsedRequirement({ key: rowKey, testId: 'custom-requirement', label: filled || label, value: filled ? undefined : '' });
     const setItem = patch => setCustomRequirements(customRequirements.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
     return (
       <ReqRow key={inputId} data-testid="custom-requirement">
         <ReqHead>
           <label htmlFor={inputId}>{label}</label>
-          <RemoveButton type="button" aria-label={uiText('Прибрати вимогу: {label}', language, { label: item.text || label })} onClick={() => setCustomRequirements(customRequirements.filter((_, i) => i !== index))}>{uiText('Прибрати', language)}</RemoveButton>
+          <RemoveButton type="button" aria-label={uiText('Прибрати вимогу: {label}', language, { label: item.text || label })} onClick={() => { setOpenReq(''); setCustomRequirements(customRequirements.filter((_, i) => i !== index)); }}>{uiText('Прибрати', language)}</RemoveButton>
         </ReqHead>
         <ReqControls>
           <div className="value">
@@ -1966,10 +2108,31 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               onChange={event => setItem({ text: event.target.value })}
             />
           </div>
+          {rowOk(label, () => {
+            setOpenReq('');
+            if (!filled) setCustomRequirements(customRequirements.filter((_, i) => i !== index));
+          })}
         </ReqControls>
       </ReqRow>
     );
   };
+
+  const { ageFrom, ageTo } = program.requirements || {};
+  const ageText = (() => {
+    if (ageFrom && ageTo) return uiText('{from}–{to} років', language, { from: ageFrom, to: ageTo });
+    if (ageTo) return uiText('до {value} років включно', language, { value: ageTo });
+    return ageFrom ? uiText('від {value} років', language, { value: ageFrom }) : '';
+  })();
+  // Порожня вимога стоїть рядком лише відкритою: закрили, не заповнивши, —
+  // вона повертається в «Додати вимогу».
+  const isRequirementShown = def => requirementFilled(program, def) || openReq === def.key;
+  const shownRequirements = requirementDefs.filter(isRequirementShown);
+  const offerRank = def => { const rank = REQUIREMENT_OFFER_ORDER[typeKey].indexOf(def.key); return rank < 0 ? REQUIREMENT_DEFS.length : rank; };
+  const offeredRequirements = [
+    ...requirementDefs.filter(def => !isRequirementShown(def)).sort((a, b) => offerRank(a) - offerRank(b)),
+    // Порожня своя вимога стоїть одна: наступна додається, коли цю заповнено.
+    ...(customRequirements.length < MAX_CUSTOM_REQUIREMENTS && !customRequirements.some(item => !String(item.text || '').trim()) ? [{ key: 'own', own: true }] : []),
+  ];
 
   // --- як це відбувається ---
   const steps = program.steps || [];
@@ -1977,12 +2140,31 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const stepRow = (item, index) => {
     const inputId = `${idPrefix}-step-${index}`;
     const label = uiText('Крок {n}', language, { n: index + 1 });
+    const filled = String(item.text || '').trim();
+    if (openStep !== index) {
+      return (
+        <SummaryRow
+          key={inputId}
+          type="button"
+          data-testid="program-step"
+          aria-expanded="false"
+          aria-label={uiText('Змінити крок: {label}', language, { label: filled || label })}
+          onClick={() => { setOpenStep(index); focusSoon(inputId, { scroll: false }); }}
+        >
+          <span>
+            {filled ? `${index + 1}. ${filled}` : label}
+            {item.duration ? <small>{item.duration}</small> : null}
+          </span>
+          {filled ? null : <em className="empty">{uiText('не вказано', language)}</em>}
+        </SummaryRow>
+      );
+    }
     const setItem = patch => setSteps(steps.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
     return (
       <ReqRow key={inputId} data-testid="program-step">
         <ReqHead>
           <label htmlFor={inputId}>{label}</label>
-          <RemoveButton type="button" aria-label={uiText('Прибрати крок: {label}', language, { label: item.text || label })} onClick={() => setSteps(steps.filter((_, i) => i !== index))}>{uiText('Прибрати', language)}</RemoveButton>
+          <RemoveButton type="button" aria-label={uiText('Прибрати крок: {label}', language, { label: item.text || label })} onClick={() => { setOpenStep(-1); setSteps(steps.filter((_, i) => i !== index)); }}>{uiText('Прибрати', language)}</RemoveButton>
         </ReqHead>
         <ReqControls>
           <div className="value" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
@@ -2001,6 +2183,10 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               onChange={event => setItem({ duration: event.target.value })}
             />
           </div>
+          {rowOk(label, () => {
+            setOpenStep(-1);
+            if (!filled && !String(item.duration || '').trim()) setSteps(steps.filter((_, i) => i !== index));
+          })}
         </ReqControls>
       </ReqRow>
     );
@@ -2009,11 +2195,11 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   const sectionBody = {
     steps: (
       <>
-        {steps.map(stepRow)}
+        {steps.length ? <RowList>{steps.map(stepRow)}</RowList> : null}
         <Segments>
           {/* Порожній крок стоїть один: наступний додається, коли цей заповнено. */}
           {steps.length < MAX_PROGRAM_STEPS && !steps.some(item => !String(item.text || '').trim()) ? (
-            <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setSteps([...steps, { text: '' }]); focusSoon(`${idPrefix}-step-${steps.length}`); }}>+ {uiText('Крок', language)}</AddChip>
+            <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setSteps([...steps, { text: '' }]); setOpenStep(steps.length); focusSoon(`${idPrefix}-step-${steps.length}`); }}>+ {uiText('Крок', language)}</AddChip>
           ) : null}
           {/* Переїзд — тут, а не в «Додатково покривається»: кандидатка
               бачить його в «Як це відбувається», і агенція заповнює там само. */}
@@ -2027,7 +2213,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
           </Pill>
         </Segments>
         {showRelocation ? (openCoverage === 'relocation' ? (
-          <Block $tone="separate" data-testid="coverage-relocation">
+          <Block data-testid="coverage-relocation">
             <BlockHead>
               <BlockTitle type="button" aria-expanded="true" onClick={() => setOpenCoverage('')}><b>{uiText('Переїзд', language)}</b></BlockTitle>
             </BlockHead>
@@ -2060,13 +2246,13 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     basic: (
       <>
         <Field label="Кого шукаєте" language={language}>
-          <Segments role="group" aria-label={uiText('Кого шукаєте', language)}>
+          <TypeSwitch role="group" aria-label={uiText('Кого шукаєте', language)}>
             {PROGRAM_TYPES.map(key => (
-              <Pill key={key} type="button" $on={program.type === key} aria-pressed={program.type === key} onClick={() => switchType(key)}>
-                {uiText(PROGRAM_OFFER_LABELS[key], language)}
-              </Pill>
+              <button key={key} type="button" aria-pressed={program.type === key} onClick={() => switchType(key)}>
+                {uiText(PARENT_SEEKING_OPTIONS.find(option => option.key === key)?.label || PROGRAM_OFFER_LABELS[key], language)}
+              </button>
             ))}
-          </Segments>
+          </TypeSwitch>
         </Field>
         {/* Підказка під полем («Країна й місто. Якщо етапи…») і «Старт одразу»
             прибрані як шум на прохання власниці продукту. Уже поставлений
@@ -2102,24 +2288,9 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
     ),
     payments: (
       <>
-        {mainBlock()}
-
-        <SubHead>
-          <h5>{uiText('Інші виплати', language)}</h5>
-        </SubHead>
-        {paymentRows.map(row => (row.key ? knownBonusBlock(row) : customBonusBlock(row)))}
-        <Segments>
-          {extraFields.filter(field => !isShown(field.key)).map(field => (
-            <AddChip key={field.key} type="button" aria-label={uiText('Додати доплату: {label}', language, { label: uiText(field.label, language) })} onMouseDown={keepFocus} onClick={() => addKnownPayment(field.key)}>+ {uiText(field.label, language)}</AddChip>
-          ))}
-          {/* Порожній рядок стоїть один: наступний додається, коли цей заповнено. */}
-          {customBonuses.some(blankRow) ? null : (
-            <AddChip type="button" onMouseDown={keepFocus} onClick={addCustomPayment}>
-              + {uiText('Інша доплата', language)}
-            </AddChip>
-          )}
-        </Segments>
-        {unpricedPayments.map((item, index) => {
+        {paymentGroups()}
+        {unpricedPayments.length ? <RowList>
+          {unpricedPayments.map((item, index) => {
           const inputId = `${idPrefix}-unpriced-${index}`;
           const label = uiText('Виплата без суми {n}', language, { n: index + 1 });
           const unclear = String(item || '').trim() !== '' && !isMeaningfulPaymentLabel(item);
@@ -2141,63 +2312,84 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
             </ReqRow>
           );
         })}
-        <Segments>
-          {/* Порожній рядок стоїть один: наступний додається, коли цей заповнено. */}
-          {unpricedPayments.length < MAX_UNPRICED_PAYMENTS && !unpricedPayments.some(item => !String(item || '').trim()) ? (
-            <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setUnpricedPayments([...unpricedPayments, '']); focusSoon(`${idPrefix}-unpriced-${unpricedPayments.length}`); }}>+ {uiText('Виплата без суми', language)}</AddChip>
-          ) : null}
-        </Segments>
+        </RowList> : null}
+        <Field label="Додати виплату" language={language}>
+          <Segments>
+            {offerChips('payments', extraFields.filter(field => !isShown(field.key)), (field, id) => (
+              <AddChip id={id} key={field.key} type="button" aria-label={uiText('Додати доплату: {label}', language, { label: uiText(field.label, language) })} onMouseDown={keepFocus} onClick={() => addKnownPayment(field.key)}>+ {uiText(field.label, language)}</AddChip>
+            ))}
+            {/* Порожній рядок стоїть один: наступний додається, коли цей заповнено. */}
+            {customBonuses.some(blankRow) ? null : (
+              <AddChip type="button" onMouseDown={keepFocus} onClick={addCustomPayment}>
+                + {uiText('Інша доплата', language)}
+              </AddChip>
+            )}
+            {unpricedPayments.length < MAX_UNPRICED_PAYMENTS && !unpricedPayments.some(item => !String(item || '').trim()) ? (
+              <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setUnpricedPayments([...unpricedPayments, '']); focusSoon(`${idPrefix}-unpriced-${unpricedPayments.length}`); }}>+ {uiText('Виплата без суми', language)}</AddChip>
+            ) : null}
+          </Segments>
+        </Field>
         {legacyTotal ? (
           <Readout>
             {uiText('Стара загальна сума {amount} більше не показується', language, { amount: money(legacyTotal.amount, legacyTotal.currency) })}{' '}
             <SmallButton type="button" onClick={removeLegacyTotal}>{uiText('Прибрати', language)}</SmallButton>
           </Readout>
         ) : null}
-        {totalBox()}
       </>
     ),
     requirements: (
       <>
-        <ReqRow>
-          <ReqHead><span className="label">{uiText('Вік, років', language)}</span></ReqHead>
-          <ReqControls>
-            <Range className="value">
-              <Num
-                $w={58}
-                inputMode="numeric"
-                aria-label={uiText('Вік від', language)}
-                placeholder={uiText('від', language)}
-                $invalid={Boolean(errors.ageFrom)}
-                aria-invalid={Boolean(errors.ageFrom)}
-                value={program.requirements?.ageFrom ?? ''}
-                onChange={event => setReq({ ageFrom: event.target.value })}
-              />
-              <span>—</span>
-              <Num
-                $w={58}
-                inputMode="numeric"
-                aria-label={uiText('Вік до', language)}
-                placeholder={uiText('до', language)}
-                $invalid={Boolean(errors.ageTo)}
-                aria-invalid={Boolean(errors.ageTo)}
-                value={program.requirements?.ageTo ?? ''}
-                onChange={event => setReq({ ageTo: event.target.value })}
-              />
-            </Range>
-          </ReqControls>
-          {errors.ageFrom || errors.ageTo ? <FieldError role="alert">{uiText((errors.ageFrom || errors.ageTo).text, language, (errors.ageFrom || errors.ageTo).vars)}</FieldError> : null}
-        </ReqRow>
-        {requirementDefs.filter(def => requirementFilled(program, def) || revealed.has(`req:${def.key}`)).map(requirementRow)}
-        {customRequirements.map(customRequirementRow)}
-        <Segments>
-          {requirementDefs.filter(def => !requirementFilled(program, def) && !revealed.has(`req:${def.key}`)).map(def => (
-            <AddChip key={def.key} type="button" onClick={() => { reveal(`req:${def.key}`); if (def.kind === 'higher') setReq({ education: 'higher' }); focusSoon(`${idPrefix}-req-${def.key}`); }}>+ {uiText(PROGRAM_REQUIREMENT_LABELS[def.key], language)}</AddChip>
-          ))}
-          {/* Порожня своя вимога стоїть одна: наступна додається, коли цю заповнено. */}
-          {customRequirements.length < MAX_CUSTOM_REQUIREMENTS && !customRequirements.some(item => !String(item.text || '').trim()) ? (
-            <AddChip type="button" onMouseDown={keepFocus} onClick={() => { setCustomRequirements([...customRequirements, { text: '' }]); focusSoon(`${idPrefix}-req-custom-${customRequirements.length}`); }}>+ {uiText('Своя вимога', language)}</AddChip>
-          ) : null}
-        </Segments>
+        <RowList>
+          {openReq === 'age' ? (
+            <ReqRow>
+              <ReqHead><span className="label">{uiText('Вік, років', language)}</span></ReqHead>
+              <ReqControls>
+                <Range className="value">
+                  <Num
+                    id={`${idPrefix}-req-age`}
+                    $w={58}
+                    inputMode="numeric"
+                    aria-label={uiText('Вік від', language)}
+                    placeholder={uiText('від', language)}
+                    $invalid={Boolean(errors.ageFrom)}
+                    aria-invalid={Boolean(errors.ageFrom)}
+                    value={program.requirements?.ageFrom ?? ''}
+                    onChange={event => setReq({ ageFrom: event.target.value })}
+                  />
+                  <span>—</span>
+                  <Num
+                    $w={58}
+                    inputMode="numeric"
+                    aria-label={uiText('Вік до', language)}
+                    placeholder={uiText('до', language)}
+                    $invalid={Boolean(errors.ageTo)}
+                    aria-invalid={Boolean(errors.ageTo)}
+                    value={program.requirements?.ageTo ?? ''}
+                    onChange={event => setReq({ ageTo: event.target.value })}
+                  />
+                </Range>
+                {rowOk(uiText('Вік', language), () => setOpenReq(''))}
+              </ReqControls>
+              {errors.ageFrom || errors.ageTo ? <FieldError role="alert">{uiText((errors.ageFrom || errors.ageTo).text, language, (errors.ageFrom || errors.ageTo).vars)}</FieldError> : null}
+            </ReqRow>
+          ) : collapsedRequirement({
+            key: 'age',
+            label: uiText('Вік', language),
+            value: ageText,
+            error: errors.ageFrom || errors.ageTo,
+          })}
+          {shownRequirements.map(requirementRow)}
+          {customRequirements.map(customRequirementRow)}
+        </RowList>
+        <Field label="Додати вимогу" language={language}>
+          <Segments>
+            {offerChips('requirements', offeredRequirements, (def, id) => (def.own ? (
+              <AddChip type="button" key="own" id={id} onMouseDown={keepFocus} onClick={() => { setCustomRequirements([...customRequirements, { text: '' }]); setOpenReq(`custom-${customRequirements.length}`); focusSoon(`${idPrefix}-req-custom-${customRequirements.length}`); }}>+ {uiText('Своя вимога', language)}</AddChip>
+            ) : (
+              <AddChip key={def.key} id={id} type="button" onClick={() => { setOpenReq(def.key); if (def.kind === 'higher') setReq({ education: 'higher' }); focusSoon(`${idPrefix}-req-${def.key}`); }}>+ {uiText(PROGRAM_REQUIREMENT_LABELS[def.key], language)}</AddChip>
+            )))}
+          </Segments>
+        </Field>
       </>
     ),
     coverage: (
@@ -2227,6 +2419,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
             </Segments>
           </Field>
         ))}
+        <RowList>
         {coverageKeys.map(key => {
           const option = PROGRAM_COVERAGE_OPTIONS.find(item => item.key === key);
           if (!option) return null;
@@ -2249,7 +2442,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
             });
           }
           return (
-            <Block key={key} $tone="separate" data-testid={`coverage-${key}`}>
+            <Block key={key} data-testid={`coverage-${key}`}>
               <BlockHead>
                 <BlockTitle type="button" aria-expanded="true" onClick={() => setOpenCoverage('')}><b>{label}</b></BlockTitle>
               </BlockHead>
@@ -2282,6 +2475,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
             </Block>
           );
         })}
+        </RowList>
         {coverageKeys.some(key => !revealed.has(`cov:${key}`) && !Object.keys(coverageDetails[key] || {}).length) ? (
           pickCoverageDetail ? (
             // Без питання над ними чіпи «+ Проїзд», «+ Житло» стояли просто під
@@ -2312,7 +2506,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
           )
         ) : null}
 
-        {customCoverage.map((item, index) => {
+        {customCoverage.length ? <RowList>{customCoverage.map((item, index) => {
           const inputId = `${idPrefix}-cov-custom-${index}`;
           const label = uiText('Свій варіант {n}', language, { n: index + 1 });
           return (
@@ -2330,7 +2524,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
               />
             </ReqRow>
           );
-        })}
+        })}</RowList> : null}
         <Segments>
           {/* Порожній свій пункт стоїть один: наступний додається, коли цей заповнено. */}
           {customCoverage.length < MAX_CUSTOM_COVERAGE && !customCoverage.some(item => !String(item || '').trim()) ? (
@@ -2348,7 +2542,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
           <button type="button" role="tab" aria-selected={mode === 'edit'} onClick={() => switchMode('edit')}>{uiText('Редагування', language)}</button>
           <button type="button" role="tab" aria-selected={mode === 'preview'} onClick={() => switchMode('preview')}>{uiText('Перегляд', language)}</button>
         </ModeTabs>
-        {SAVE_LABELS[saveState] ? <SaveState $state={saveState} role="status">{uiText(SAVE_LABELS[saveState], language)}</SaveState> : <span />}
+        {SAVE_LABELS[saveState] ? <SaveState $state={saveState} role="status">{uiText(SAVE_LABELS[saveState], language)}</SaveState> : null}
       </Toolbar>
 
       <FormColumn $hiddenOnMobile={mode !== 'edit'}>
@@ -2357,16 +2551,15 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
             {issues.map(issue => <li key={issue}>{uiText(issue, language, { max: PROGRAM_NOTE_MAX_LENGTH })}</li>)}
           </Issues>
         ) : null}
-        {SECTIONS.map((section, index) => (
+        {SECTIONS.map(section => (
           <CollapsibleSection
             key={section.key}
-            index={index + 1}
             sectionKey={section.key}
             idPrefix={idPrefix}
             title={section.title}
             summary={summaries[section.key]}
-            open={openSections.has(section.key)}
-            onToggle={() => toggleSection(section.key)}
+            open={openSection === section.key}
+            onToggle={event => toggleSection(section.key, event)}
             language={language}
           >
             {sectionBody[section.key]}
@@ -2407,11 +2600,13 @@ const listEditablePrograms = programs => listPrograms(programs, { includeHidden:
 // після кожного дотику було третьою міткою поруч зі станом програми й нічого
 // не означало: записує кожна правка, а успіх — звичайний випадок. Відмова й
 // частковий запис — інша річ: набране лишилось лише в цьому браузері.
+const PROGRAM_START_LABELS = Object.freeze({ ed: 'Для донорки ооцитів', sm: 'Для сурогатної мами' });
+
 const SAVE_LABELS = Object.freeze({
   failed: 'Поки лише в цьому браузері',
 });
 
-export const ProgramsEditor = ({ programs, onSave, language, rates, defaultType = 'ed', suggestions = null, profilePublished, profileSharedWithLiked = false, onEditingChange }) => {
+export const ProgramsEditor = ({ programs, onSave, language, rates, suggestions = null, profilePublished, profileSharedWithLiked = false, onEditingChange, optional = false }) => {
   const [draft, setDraft] = useState(() => listEditablePrograms(programs));
   const [openId, setOpenId] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
@@ -2542,10 +2737,21 @@ export const ProgramsEditor = ({ programs, onSave, language, rates, defaultType 
         <SaveState $state={saveState} role="status">{uiText(SAVE_LABELS[saveState], language)}</SaveState>
       ) : null}
       {!draft.length ? (
-        <EmptyState>
-          <b>{uiText('Програм ще немає', language)}</b>
-          {uiText('Додайте першу — донорки й сурогатні мами побачать її у вашій картці в стрічці.', language)}
-        </EmptyState>
+        // Тип обирають першим дотиком: одна кнопка «Додати програму» завжди
+        // заводила донорську, навіть батькам, які шукають сурогатну маму.
+        <StartBox>
+          <h4>{uiText('Що ви пропонуєте?', language)}</h4>
+          <p>
+            {uiText('Сума, вимоги й витрати, які ви оплачуєте. Це побачать у вашій картці.', language)}
+            {optional ? ` ${uiText('Можна заповнити пізніше.', language)}` : ''}
+          </p>
+          {PROGRAM_TYPES.map(type => (
+            <StartButton key={type} type="button" onClick={() => add(type)}>
+              {uiText(PROGRAM_START_LABELS[type], language)}
+              <FiPlus size={20} aria-hidden="true" />
+            </StartButton>
+          ))}
+        </StartBox>
       ) : null}
       {draft.map((program, index) => {
         const open = openId === program.id;
@@ -2554,18 +2760,14 @@ export const ProgramsEditor = ({ programs, onSave, language, rates, defaultType 
         const pay = headPay(program, language);
         return (
           <ProgramBox key={program.id} data-testid="program-editor" data-program-box={program.id} $hidden={program.hidden}>
-            <ProgramHead $open={open} style={program.hidden ? { opacity: 0.75 } : undefined}>
+            <ProgramHead style={program.hidden ? { opacity: 0.75 } : undefined}>
               <HeadText type="button" aria-expanded={open} onClick={() => { flush(); if (open) setOpenId(''); else openProgram(program.id); }}>
+                <b>{uiText(PROGRAM_OFFER_LABELS[program.type], language)}</b>
                 <span>
-                  <b>{uiText(PROGRAM_OFFER_LABELS[program.type], language)}</b>
+                  {program.location || pay ? <em>{formatProgramPlace(program.location)}{program.location && pay ? ' · ' : ''}{pay ? <strong>{pay}</strong> : null}</em> : null}
                   <Status $tone={status.tone} data-testid="program-status">{uiText(status.label, language)}</Status>
+                  {problem ? <Problem>{uiText(problem, language)}</Problem> : null}
                 </span>
-                {program.location || pay || problem ? (
-                  <span>
-                    {program.location || pay ? <em>{formatProgramPlace(program.location)}{program.location && pay ? ' · ' : ''}{pay ? <strong>{pay}</strong> : null}</em> : null}
-                    {problem ? <Problem>{uiText(problem, language)}</Problem> : null}
-                  </span>
-                ) : null}
               </HeadText>
               {confirmDeleteId === program.id ? null : (
                 <ProgramActionsMenu label={uiText('Дії програми', language)}>
@@ -2623,11 +2825,11 @@ export const ProgramsEditor = ({ programs, onSave, language, rates, defaultType 
           </ProgramBox>
         );
       })}
-      {draft.length < MAX_PROGRAMS ? (
-        <AddProgram type="button" onClick={() => add(defaultType)}>
-          {/* Під уже заведеною програмою «Додати програму» читалось як
-              «зберегти цю», тобто як кнопка відправки форми. */}
-          + {uiText(draft.length ? 'Додати ще одну програму' : 'Додати програму', language)}
+      {draft.length && draft.length < MAX_PROGRAMS ? (
+        <AddProgram type="button" onClick={() => add(draft[draft.length - 1].type)}>
+          {/* «Ще одну», бо голе «Додати програму» під заведеною читалось як
+              «зберегти цю». Тип — як у попередньої: агенція веде їх серіями. */}
+          + {uiText('Додати ще одну програму', language)}
         </AddProgram>
       ) : null}
     </Wrap>

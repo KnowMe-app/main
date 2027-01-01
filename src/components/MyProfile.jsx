@@ -4731,6 +4731,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
               profilePublished={state.publish === true || isLikedAudience}
               profileSharedWithLiked={isLikedAudience}
               onEditingChange={setEditingProgram}
+              optional={programsRole === 'ip'}
             />
           ) : null}
           {section.custom === 'parents' ? <ParentProfileFields state={state} onCommit={saveRoleField} language={language} showProgramLocation={showParentProgramLocation} /> : null}

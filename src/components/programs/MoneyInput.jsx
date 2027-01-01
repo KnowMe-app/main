@@ -69,13 +69,14 @@ const CurrencyButton = styled.button`
 // поруч із кожною сумою займали більше місця, ніж саме число, і форма з
 // пʼятьма виплатами ставала пʼятьма рядами кнопок.
 const CompactRow = styled.div`
+  box-sizing: border-box;
   display: inline-flex;
   align-items: stretch;
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--km-border, #e7e1d8);
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: var(--km-bg, #faf8f5);
+  background: var(--km-fill, #F0EDE8);
   overflow: hidden;
 
   &:focus-within { outline: 2px solid color-mix(in srgb, var(--km-accent, #C9600F) 40%, transparent); }

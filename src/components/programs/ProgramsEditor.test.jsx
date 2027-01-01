@@ -73,6 +73,7 @@ describe('редактор програм', () => {
     render(<ProgramsEditor programs={program} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Змінити вимогу: Вік/ }));
     fireEvent.change(screen.getByLabelText('Вік до'), { target: { value: '18' } });
     expect(screen.getByRole('alert')).toHaveTextContent('«До» менше за «від»');
     fireEvent.change(screen.getByLabelText('Вік до'), { target: { value: '70' } });
@@ -98,7 +99,7 @@ describe('редактор програм', () => {
     expect(screen.queryByText('Загальна сума за програму')).not.toBeInTheDocument();
     // Без кількості місяців — вісім і «≈», з підказкою, чому сума приблизна.
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('≈ 24 000 $');
-    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('Вкажіть кількість місяців');
+    expect(screen.getByTestId('program-months-hint')).toHaveTextContent('Вкажіть кількість місяців');
     fireEvent.click(screen.getByRole('button', { name: 'Змінити виплату: Щомісячно' }));
     fireEvent.change(screen.getByLabelText('Скільки місяців'), { target: { value: '10' } });
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('25 000 $');
@@ -154,6 +155,7 @@ describe('редактор програм', () => {
     const onSave = jest.fn();
     const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Основне/ }));
     fireEvent.change(screen.getByLabelText(/Коментар організатора/), { target: { value: 'Квартира біля клініки на весь час' } });
     unmount();
     const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p1;
@@ -166,13 +168,17 @@ describe('редактор програм', () => {
     const { unmount } = render(<ProgramsEditor programs={surrogate} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('20 000 $');
-    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('З додатковими виплатами — до 21 500 $');
-    // Додаткова виплата згорнута стоїть із квадратиком перемикача, як у картці.
+    expect(screen.getByTestId('program-editor-max')).toHaveTextContent('разом до 21 500 $');
+    // Додаткова виплата згорнута стоїть у «Може додатися» з «+».
     expect(screen.getByTestId('payment-cSection')).toHaveTextContent('+1 500 $');
     fireEvent.click(screen.getByTestId('payment-cSection'));
     fireEvent.click(within(screen.getByTestId('payment-cSection')).getByLabelText('Сумується автоматично до загальної винагороди'));
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('21 500 $');
-    expect(screen.getByTestId('program-editor-total')).not.toHaveTextContent('З додатковими');
+    // Позначка рахується одразу, а в іншу групу рядок переходить після «OK».
+    expect(screen.getByTestId('program-editor-max')).not.toHaveTextContent('разом');
+    fireEvent.click(screen.getByRole('button', { name: 'Готово: Кесарів розтин' }));
+    expect(screen.queryByTestId('program-editor-max')).not.toBeInTheDocument();
+    expect(screen.getByTestId('payment-cSection')).toHaveTextContent(/^Кесарів розтин1 500 \$$/);
     unmount();
     const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p2;
     expect(saved.payments.cSection).toEqual({ amount: 1500, currency: 'USD', guaranteed: true });
@@ -195,7 +201,7 @@ describe('редактор програм', () => {
     expect(saved.payments.monthly).toEqual({ amount: 950, currency: 'USD', months: 9, when: 'щомісяця до 5 числа' });
   });
 
-  it('відкрита одна виплата; щойно додана стає в кінець і відкривається', () => {
+  it('відкрита одна виплата; щойно додана стає в кінець своєї групи й відкривається', () => {
     const surrogate = { p2: { id: 'p2', type: 'sm', payments: { final: { amount: 20000, currency: 'USD' }, monthly: { amount: 600, currency: 'USD', months: 8 }, twins: { amount: 3000, currency: 'USD' } } } };
     render(<ProgramsEditor programs={surrogate} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
@@ -203,12 +209,12 @@ describe('редактор програм', () => {
     expect(screen.getByTestId('payment-monthly')).toHaveTextContent('600 $/міс × 8');
     fireEvent.click(screen.getByRole('button', { name: 'Змінити виплату: Щомісячно' }));
     expect(screen.getByLabelText('Скільки місяців')).toBeInTheDocument();
-    // «Перенос ембріона» в переліку типу стоїть вище за двійню, але додана
-    // останньою — і стоїть останньою, відкрита, а щомісячна згортається.
+    // Гарантований «Перенос ембріона» стає останнім у своїй групі («Входить у
+    // суму»), відкритий, а щомісячна згортається.
     fireEvent.click(screen.getByRole('button', { name: 'Додати доплату: Перенос ембріона' }));
     expect(screen.queryByLabelText('Скільки місяців')).not.toBeInTheDocument();
     const rows = screen.getAllByTestId(/^payment-/).map(node => node.getAttribute('data-testid'));
-    expect(rows).toEqual(['payment-final', 'payment-monthly', 'payment-twins', 'payment-transfer']);
+    expect(rows).toEqual(['payment-final', 'payment-monthly', 'payment-transfer', 'payment-twins']);
     expect(within(screen.getByTestId('payment-transfer')).getByLabelText('Перенос ембріона')).toBeInTheDocument();
   });
 
@@ -227,6 +233,7 @@ describe('редактор програм', () => {
   it('прибирає «Старт одразу» й підказку під місцем', () => {
     render(<ProgramsEditor programs={program} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Основне/ }));
     expect(screen.queryByText(/Старт одразу/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Якщо етапи проходять/)).not.toBeInTheDocument();
   });
@@ -236,6 +243,7 @@ describe('редактор програм', () => {
     const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     fireEvent.click(screen.getByRole('button', { name: '+ Своя вимога' }));
     expect(screen.queryByRole('button', { name: '+ Своя вимога' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Своя вимога 1'), { target: { value: 'Без татуювань' } });
@@ -250,6 +258,7 @@ describe('редактор програм', () => {
     const { unmount: unmountEd } = render(<ProgramsEditor programs={program} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     expect(screen.queryByRole('button', { name: '+ Перенос ембріонів' })).not.toBeInTheDocument();
     unmountEd();
     const onSave = jest.fn();
@@ -257,6 +266,7 @@ describe('редактор програм', () => {
     const { unmount } = render(<ProgramsEditor programs={surrogate} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     fireEvent.click(screen.getByRole('button', { name: '+ Перенос ембріонів' }));
     fireEvent.change(screen.getByLabelText('Перенос ембріонів'), { target: { value: 'upToTwo' } });
     unmount();
@@ -269,6 +279,7 @@ describe('редактор програм', () => {
     const { unmount } = render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     fireEvent.click(screen.getByRole('button', { name: '+ Перерва після пологів' }));
     fireEvent.change(screen.getByLabelText('Після КР, місяців'), { target: { value: '48' } });
     expect(screen.getByRole('alert')).toHaveTextContent('Від 1 до 36');
@@ -289,6 +300,7 @@ describe('редактор програм', () => {
     expect(screen.queryByLabelText(/Рівень вимоги/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '+ Пояснення' })).not.toBeInTheDocument();
     expect(screen.queryByText(/«Бажано»/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Змінити вимогу: Вік/ }));
     fireEvent.change(screen.getByLabelText('Вік до'), { target: { value: '30' } });
     unmount();
     const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p1;
@@ -383,10 +395,9 @@ describe('редактор програм', () => {
     expect(payments).toHaveAttribute('aria-expanded', 'true');
     // 23 000 + 600 × 8 + 300 — основна й гарантовані; КС і двійня — додаткові.
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('28 100 $');
-    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('23 000 $ + 600 $ × 8 + 300 $');
-    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('З додатковими виплатами — до 32 600 $');
+    expect(screen.getByTestId('program-editor-max')).toHaveTextContent('разом до 32 600 $');
     fireEvent.click(payments);
-    expect(payments).toHaveTextContent('4 виплати · сума програми 28 100 $');
+    expect(payments).toHaveTextContent('28 100 $, з доплатами до 32 600 $');
     expect(screen.queryByTestId('program-editor-total')).not.toBeInTheDocument();
     fireEvent.click(payments);
     fireEvent.click(screen.getByRole('button', { name: 'Змінити виплату: Щомісячно' }));
@@ -405,7 +416,7 @@ describe('редактор програм', () => {
     fireEvent.change(within(block).getByLabelText('Сума'), { target: { value: '500' } });
     fireEvent.blur(within(block).getByLabelText('Сума'));
     expect(screen.getByTestId('program-editor-total')).toHaveTextContent('2 500 $');
-    expect(screen.getByTestId('program-editor-total')).toHaveTextContent('З додатковими виплатами — до 3 000 $');
+    expect(screen.getByTestId('program-editor-max')).toHaveTextContent('разом до 3 000 $');
     expect(screen.getByRole('button', { name: '+ Інша доплата' })).toBeInTheDocument();
     unmount();
     const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p1;
@@ -477,6 +488,7 @@ describe('редактор програм', () => {
     const onSave = jest.fn(() => Promise.resolve(true));
     render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Основне/ }));
     fireEvent.change(screen.getByDisplayValue('Київ'), { target: { value: 'Львів' } });
     await act(async () => { jest.runOnlyPendingTimers(); });
     jest.useRealTimers();
@@ -500,7 +512,10 @@ describe('редактор програм', () => {
     render(<ProgramsEditor programs={{ p3: { id: 'p3', type: 'ed', payments: {} } }} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     expect(screen.queryByTestId('payment-monthly')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Шукаємо сурогатну маму' }));
+    // Порожня програма відкривається на «Основному».
+    expect(screen.getByRole('button', { name: /^Основне/ })).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Сурогатну маму' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Виплати/ }));
     expect(screen.getByTestId('payment-monthly')).toBeInTheDocument();
   });
 
@@ -610,16 +625,73 @@ describe('редактор програм', () => {
     render(<ProgramsEditor programs={programs} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     fireEvent.click(screen.getByRole('button', { name: '+ Своя вимога' }));
     expect(screen.getByPlaceholderText('Наприклад: без татуювань')).toHaveFocus();
   });
 
-  it('під заведеною програмою кнопка каже «Додати ще одну програму»', () => {
-    const { unmount } = render(<ProgramsEditor programs={{}} onSave={jest.fn()} language="uk" />);
-    expect(screen.getByRole('button', { name: '+ Додати програму' })).toBeInTheDocument();
+  it('першу програму заводять кнопкою свого типу, наступну — типом попередньої', () => {
+    const onSave = jest.fn();
+    const { unmount } = render(<ProgramsEditor programs={{}} onSave={onSave} language="uk" optional />);
+    expect(screen.getByText(/Можна заповнити пізніше/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Для донорки ооцитів' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Додати ще одну програму/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Для сурогатної мами' }));
+    expect(screen.getByRole('button', { name: 'Сурогатну маму' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '+ Додати ще одну програму' }));
     unmount();
-    render(<ProgramsEditor programs={{ p6: { id: 'p6', type: 'ed', payments: {} } }} onSave={jest.fn()} language="uk" />);
-    expect(screen.getByRole('button', { name: '+ Додати ще одну програму' })).toBeInTheDocument();
+    const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0];
+    expect(Object.values(saved).map(item => item.type)).toEqual(['sm', 'sm']);
+  });
+
+  it('там, де програма обовʼязкова, «пізніше» не обіцяє', () => {
+    render(<ProgramsEditor programs={{}} onSave={jest.fn()} language="uk" />);
+    expect(screen.queryByText(/Можна заповнити пізніше/)).not.toBeInTheDocument();
+  });
+
+  it('відкритий один розділ, а згорнуті називають значення, а не кількість', () => {
+    const programs = { p1: { ...program.p1, requirements: { ageFrom: 20, ageTo: 36, bmiMax: 28, csectionMax: '1', maxBirths: 3 }, coverage: ['travel', 'notary'], steps: [{ text: 'Обстеження' }] } };
+    render(<ProgramsEditor programs={programs} onSave={jest.fn()} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    const requirements = screen.getByRole('button', { name: /^Вимоги до кандидатки/ });
+    expect(requirements).toHaveTextContent('20–36 років · ІМТ до 28 · до 3 пологів · ще 1');
+    expect(screen.getByRole('button', { name: /^Додатково покривається/ })).toHaveTextContent('Проїзд, Нотаріальний договір');
+    fireEvent.click(requirements);
+    expect(requirements).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /^Виплати/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('заповнена вимога — рядок зі значенням: дотик відкриває, «OK» згортає', () => {
+    const programs = { p1: { ...program.p1, requirements: { ageFrom: 20, ageTo: 36, bmiMax: 28 } } };
+    render(<ProgramsEditor programs={programs} onSave={jest.fn()} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Вимоги до кандидатки/ }));
+    expect(screen.queryByLabelText('ІМТ, не більше')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Змінити вимогу: ІМТ, до 28' }));
+    expect(screen.getByLabelText('ІМТ, не більше')).toHaveFocus();
+    fireEvent.change(screen.getByLabelText('ІМТ, не більше'), { target: { value: '99' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Готово: ІМТ' }));
+    // Помилку видно й у згорнутому рядку.
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Змінити вимогу: ІМТ, до 99' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Прибрати вимогу: ІМТ' }));
+    expect(screen.getByRole('button', { name: '+ ІМТ' })).toBeInTheDocument();
+    // Відкрили й не заповнили — вимога повертається в пропозиції, а не висить порожньою.
+    fireEvent.click(screen.getByRole('button', { name: '+ ІМТ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Готово: ІМТ' }));
+    expect(screen.getByRole('button', { name: '+ ІМТ' })).toBeInTheDocument();
+  });
+
+  it('крок — рядок із тривалістю; порожній «OK» прибирає', () => {
+    const programs = { p1: { ...program.p1, steps: [{ text: 'Обстеження', duration: '2 дні' }] } };
+    render(<ProgramsEditor programs={programs} onSave={jest.fn()} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Як це відбувається/ }));
+    expect(screen.getByTestId('program-step')).toHaveTextContent('1. Обстеження2 дні');
+    fireEvent.click(screen.getByRole('button', { name: '+ Крок' }));
+    expect(screen.getByLabelText('Крок 2')).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Готово: Крок 2' }));
+    expect(screen.getAllByTestId('program-step')).toHaveLength(1);
   });
 
   it('групу крові відмічають чіпами, «звідки не беруть» — текстом із впізнаними областями', () => {
@@ -631,6 +703,7 @@ describe('редактор програм', () => {
     expect(screen.getByText('Нічого не відмічено — підходить будь-яка')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'III' }));
     fireEvent.click(screen.getByRole('button', { name: 'II' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     fireEvent.click(screen.getByRole('button', { name: '+ АМГ' }));
     fireEvent.change(screen.getByLabelText('АМГ, не менше'), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Звідки не беруть' }));
@@ -645,12 +718,14 @@ describe('редактор програм', () => {
     render(<ProgramsEditor programs={{ p5: { id: 'p5', type: 'sm', payments: { final: { amount: 20000, currency: 'USD' } } } }} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     expect(screen.queryByRole('button', { name: '+ АМГ' })).not.toBeInTheDocument();
   });
 
   it('довгий коментар не обрізає мовчки, а каже, що кінець не збережеться', () => {
     render(<ProgramsEditor programs={program} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Основне/ }));
     const note = screen.getByLabelText(/Коментар організатора/);
     expect(note).not.toHaveAttribute('maxLength');
     fireEvent.change(note, { target: { value: 'x'.repeat(1100) } });
@@ -667,6 +742,7 @@ describe('побажання до донорки в програмі', () => {
     render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     fireEvent.click(screen.getByRole('button', { name: '+ Колір очей' }));
     fireEvent.click(screen.getByRole('button', { name: 'Карі' }));
     fireEvent.click(screen.getByRole('button', { name: '+ Вища освіта' }));
@@ -681,6 +757,7 @@ describe('побажання до донорки в програмі', () => {
     render(<ProgramsEditor programs={{ p2: { id: 'p2', type: 'sm', location: 'Київ' } }} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));
     fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ще \d+$/ }));
     expect(screen.queryByRole('button', { name: '+ Колір очей' })).not.toBeInTheDocument();
   });
 });
