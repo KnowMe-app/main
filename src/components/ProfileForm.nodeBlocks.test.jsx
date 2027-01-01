@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 /**
  * Форма анкети малює поля блоками — по вузлу бекенду, у якому вони лежать.
@@ -176,11 +176,10 @@ describe('блоки форми анкети', () => {
     renderForm();
 
     const names = blockNames();
-    expect(names).toContain('▾matchingCards');
+    expect(names).toContain('▾Картка стрічкиmatchingCards');
     // Блок без жодного поля в картці не малюється: усе з нього — чіпи.
     expect(names.some(name => name.includes('profileContacts'))).toBe(false);
     expect(names.some(name => name.includes('AC00042'))).toBe(false);
-    // Назви словами більше немає: підпис у блоку один, і це адреса вузла.
     expect(screen.queryByText('Контакти')).toBeNull();
   });
 
@@ -271,5 +270,35 @@ describe('блоки форми анкети', () => {
 
     expect(screen.getAllByText('Телефон')).toHaveLength(1);
     expect(screen.getByRole('textbox', { name: 'Пропозиція: Телефон' })).toBeTruthy();
+  });
+
+  it('публікація — вибір Так/Ні: «false» видно, повторний дотик нічого не пише', () => {
+    const handleSubmit = jest.fn();
+    renderForm({ state: { userId: 'AC00042', name: 'Анна', publish: false }, handleSubmit });
+    const group = within(screen.getByRole('group', { name: 'Опубліковано' }));
+    const no = group.getByRole('button', { name: 'Ні' });
+    expect(no.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(no);
+    expect(handleSubmit).not.toHaveBeenCalled();
+
+    fireEvent.click(group.getByRole('button', { name: 'Так' }));
+    expect(handleSubmit).toHaveBeenCalledTimes(1);
+    expect(handleSubmit.mock.calls[0][0]).toMatchObject({ userId: 'AC00042', name: 'Анна', publish: true });
+  });
+
+  it('значення читаються без ключів бази: дата програм, назва ролі, порожнє поле', () => {
+    renderForm({ state: { userId: 'AC00042', role: 'ag', programsAt: new Date(2026, 11, 27, 12).getTime(), hiddenRoles: '' } });
+    const programsAt = screen.getByRole('textbox', { name: 'Програми оновлено' });
+    expect(programsAt.value).toBe('27.12.2026');
+    expect(programsAt.readOnly).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Додати значення: Програми оновлено' })).toBeNull();
+    expect(screen.getByText('Агенція')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Сховані анкети' }).placeholder).toBe('Порожньо');
+  });
+
+  it('позначає поточну відповідь серед «Так / Ні / Інше»', () => {
+    renderForm({ state: { userId: 'AC00042', allergy: ['No', 'Yes'] } });
+    const pressed = screen.getAllByRole('button', { pressed: true }).map(button => button.textContent);
+    expect(pressed).toEqual(['Так']);
   });
 });

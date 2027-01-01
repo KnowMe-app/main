@@ -1,16 +1,12 @@
 import styled from 'styled-components';
+import { formPanelCss } from './formPanelStyles';
 
-// Згорнутий журнал над формою адміна: «Історія змін чернетки» й «Рішення».
+// Згорнутий журнал під полями форми адміна: «Історія змін чернетки» й «Рішення».
 export const DraftHistoryBox = styled.details`
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--km-border);
-  border-radius: 10px;
-  background: var(--km-card);
-  color: var(--km-text);
+  ${formPanelCss}
   font-size: 13px;
 
-  summary { cursor: pointer; font-weight: 700; }
+  summary { padding: 10px 0; cursor: pointer; font-size: 15px; font-weight: 700; }
 `;
 
 export const DraftHistoryRow = styled.div`

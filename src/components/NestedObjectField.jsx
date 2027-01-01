@@ -21,9 +21,9 @@ import { FaTimes } from 'react-icons/fa';
 
 const Block = styled.div`
   width: 100%;
-  border: 1px solid ${({ $depth }) => ($depth ? 'rgba(0, 0, 0, 0.08)' : 'rgba(0, 0, 0, 0.14)')};
+  border: 1px solid ${({ $depth }) => ($depth ? 'var(--km-border)' : 'var(--km-border)')};
   border-radius: 10px;
-  background: ${({ $depth }) => ($depth % 2 ? 'rgba(0, 0, 0, 0.02)' : 'transparent')};
+  background: ${({ $depth }) => ($depth % 2 ? 'var(--km-fill)' : 'transparent')};
 `;
 
 const Head = styled.div`
@@ -49,7 +49,7 @@ const Toggle = styled.button`
   cursor: pointer;
 
   b { font-weight: 600; }
-  span { color: #7a7a72; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  span { color: var(--km-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 const Caret = styled.span`
@@ -75,7 +75,7 @@ const Row = styled.div`
 `;
 
 const Key = styled.label`
-  color: #7a7a72;
+  color: var(--km-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -86,9 +86,9 @@ const Input = styled.input`
   width: 100%;
   min-height: 32px;
   padding: 0 8px;
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--km-border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--km-card);
   color: inherit;
   font: inherit;
   font-size: 13px;
@@ -102,8 +102,8 @@ const RemoveButton = styled.button`
   height: 28px;
   border: 0;
   border-radius: 8px;
-  background: rgba(201, 96, 15, 0.12);
-  color: #c75f0b;
+  background: var(--km-accent-light);
+  color: var(--km-accent-text);
   cursor: pointer;
 `;
 
@@ -232,7 +232,7 @@ const NestedBlock = ({ label, value, path, depth, defaultOpen, onEdit, onCommit,
                 onRemove={onRemove}
               />
             )
-          )) : <span style={{ fontSize: 12, color: '#7a7a72' }}>—</span>}
+          )) : <span style={{ fontSize: 12, color: 'var(--km-muted)' }}>—</span>}
         </Body>
       ) : null}
     </Block>

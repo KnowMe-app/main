@@ -98,7 +98,7 @@ it('у формі пропозиція іншого користувача по�
   renderForm({ onOverlayEntriesChange: jest.fn() });
   const foreign = await screen.findAllByTitle('Пропозиція іншого користувача — «ОК» прийме її в картку');
   expect(foreign.length).toBeGreaterThan(0);
-  expect(FOREIGN_OVERLAY_COLORS.text).toBe('#8a4b00');
+  expect(FOREIGN_OVERLAY_COLORS.text).toBe('var(--km-proposal-foreign)');
 });
 
 it('хрестик пропозиції спершу зберігає незакінчену правку поля (blur)', async () => {

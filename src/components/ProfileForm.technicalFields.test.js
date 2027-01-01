@@ -14,13 +14,11 @@ describe('ProfileForm technical settings', () => {
     expect(source).toContain("!PROFILE_FORM_TECHNICAL_FIELDS.has(field.name)");
     expect(source).toContain('...normalizedFieldsToRender.filter(field => PROFILE_FORM_TECHNICAL_FIELDS.has(field.name))');
     expect(source).toContain('<TechnicalFieldsSection key={block.path}>');
-    expect(source).toContain('border-top: 1px solid var(--km-border)');
   });
 
-  it('малює кожен блок згортаним і підписує його вузлом, а не словом', () => {
-    // Блок = вузол бекенду, і підпис у нього один — адреса цього вузла. Двох
-    // підписів на одне й те саме («Технічне» і `profileTechnical`) більше немає.
-    expect(source).not.toContain('TechnicalFieldsTitle');
+  it('малює кожен блок згортаним і підписує його словом і вузлом', () => {
+    // Блок = вузол бекенду: назва словами й дрібна адреса вузла в одному рядку.
+    expect(source).toContain('<BlockTitle>{block.title}</BlockTitle>');
     expect(source).toContain('aria-expanded={block.isOpen}');
     expect(source).toContain('onClick={() => toggleProfileFormBlock(block.id)}');
     // Полем малюється лише те, що в картці є; решта — чіпами «Додати поле».

@@ -344,6 +344,33 @@ const MoreActionsInfo = styled.p`
   color: var(--km-text);
 `;
 
+// Доріжка з білим вибраним сегментом, як решта «одне з кількох» у застосунку.
+const ProfileViewSwitch = styled.div`
+  display: flex;
+  margin: 12px 0 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--km-fill);
+`;
+
+const ProfileViewOption = styled.button`
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: ${({ $active }) => ($active ? 'var(--km-card)' : 'transparent')};
+  color: ${({ $active }) => ($active ? 'var(--km-text)' : 'var(--km-muted)')};
+  box-shadow: ${({ $active }) => ($active ? '0 1px 3px rgba(0, 0, 0, 0.12)' : 'none')};
+  font: inherit;
+  font-size: 14px;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: -2px; }
+`;
+
 const MoreActionsCommandButton = styled.button`
   width: 100%;
   padding: 8px 10px;
@@ -6202,21 +6229,32 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               </PendingSavesNote>
             )}
             {canGrantProfilePrivileges(auth.currentUser?.uid) ? (
-              <MoreActionsCommandButton
-                type="button"
-                onClick={() => {
-                  const plan = planUserProfileViewToggle({
-                    search: location.search,
-                    activeUserId: state.userId,
-                    openedByButton: Boolean(location.state?.[USER_PROFILE_VIEW_STATE]),
-                  });
-                  if (plan.action === 'back') navigate(-1);
-                  else if (plan.action === 'replace') navigate({ pathname: location.pathname, search: plan.search }, { replace: true });
-                  else navigate({ pathname: location.pathname, search: plan.search }, { state: { [USER_PROFILE_VIEW_STATE]: true } });
-                }}
-              >
-                {profileViewUserId === state.userId ? '← Назад до форми' : 'Як бачить користувач («Мій профіль»)'}
-              </MoreActionsCommandButton>
+              <ProfileViewSwitch role="group" aria-label="Вигляд анкети">
+                {[[false, 'Форма'], [true, 'Як бачить користувач']].map(([isUserView, label]) => {
+                  const active = (profileViewUserId === state.userId) === isUserView;
+                  return (
+                    <ProfileViewOption
+                      key={label}
+                      type="button"
+                      $active={active}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (active) return;
+                        const plan = planUserProfileViewToggle({
+                          search: location.search,
+                          activeUserId: state.userId,
+                          openedByButton: Boolean(location.state?.[USER_PROFILE_VIEW_STATE]),
+                        });
+                        if (plan.action === 'back') navigate(-1);
+                        else if (plan.action === 'replace') navigate({ pathname: location.pathname, search: plan.search }, { replace: true });
+                        else navigate({ pathname: location.pathname, search: plan.search }, { state: { [USER_PROFILE_VIEW_STATE]: true } });
+                      }}
+                    >
+                      {label}
+                    </ProfileViewOption>
+                  );
+                })}
+              </ProfileViewSwitch>
             ) : null}
             {profileViewUserId && profileViewUserId === state.userId && canGrantProfilePrivileges(auth.currentUser?.uid) ? (
               <MyProfile
