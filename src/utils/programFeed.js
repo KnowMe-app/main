@@ -174,6 +174,35 @@ export const buildProgramFeed = ({
   };
 };
 
+// --- чого бракує анкеті ------------------------------------------------------
+
+// Вимога програми → поле «Мого профілю», яке на неї відповідає.
+const CHECK_PROFILE_FIELDS = Object.freeze({
+  age: 'birth', height: 'height', rh: 'blood', bloodGroups: 'blood', regions: 'region', marital: 'maritalStatus',
+  ownKids: 'ownKids', births: 'ownKids', csection: 'csection', embryos: 'embryoTransfer', spouseConsent: 'spouseConsent', recovery: 'lastDelivery',
+});
+
+/**
+ * Питання, яких анкета не каже, а програми про них питають: самі перевірки
+ * (по одній на вимогу) і поле першої з них. Порядок — скільком програмам це важить.
+ */
+export const summarizeFeedGaps = (items, facts = null) => {
+  const gaps = new Map();
+  (items || []).filter(item => item.fit !== 'mismatch').forEach(item => (item.result?.checks || []).forEach(check => {
+    if (check.ok !== null) return;
+    const key = `${check.key}:${check.missing || ''}`;
+    gaps.set(key, { check, count: (gaps.get(key)?.count || 0) + 1 });
+  }));
+  const checks = [...gaps.values()].sort((a, b) => b.count - a.count).map(gap => gap.check);
+  const first = checks[0];
+  const field = !first ? '' : first.missing === 'marital' ? 'maritalStatus'
+    : first.missing === 'csection' ? 'csection'
+      // ІМТ рахується з двох полів — веде до того, якого бракує.
+      : first.key === 'bmi' ? (facts?.heightCm ? 'weight' : 'height')
+        : CHECK_PROFILE_FIELDS[first.key] || '';
+  return { checks, field };
+};
+
 // --- памʼять вибору на пристрої -------------------------------------------
 
 /** Вкладки стрічки донорки й СМ: «Програми» (типова) і «Агенції». */
@@ -206,5 +235,9 @@ export const readStoredFeedTab = () => {
 export const writeStoredFeedTab = tab => {
   if (MATCHING_FEED_TABS.includes(tab)) writeLocal(MATCHING_FEED_TAB_STORAGE_KEY, tab);
 };
+const PROFILE_HINT_STORAGE_KEY = 'km.programProfileHint.v1';
+/** Закрита плашка «Доповніть анкету» не повертається: нагадали раз — досить. */
+export const isProfileHintClosed = () => readLocal(PROFILE_HINT_STORAGE_KEY) === 'closed';
+export const closeProfileHint = () => writeLocal(PROFILE_HINT_STORAGE_KEY, 'closed');
 export const readStoredProgramFeedSort = () => normalizeProgramFeedSort(readLocal(PROGRAM_FEED_SORT_STORAGE_KEY));
 export const writeStoredProgramFeedSort = sort => writeLocal(PROGRAM_FEED_SORT_STORAGE_KEY, normalizeProgramFeedSort(sort));

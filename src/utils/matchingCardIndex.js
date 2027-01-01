@@ -16,6 +16,7 @@ import {
   MATCHING_CARD_AUDIENCE_FIELD,
   PUBLISH_AUDIENCE_FIELD,
   isLikedAudienceProfile,
+  isPrivateProfile,
 } from './likedAudience';
 
 /**
@@ -344,6 +345,8 @@ const resolveFeedDate = (data, { existingCard } = {}) => {
   // перехід тут не питається: дати в такої картки не буває ніколи, інакше
   // запит стрічки (`startAt('')`) показав би її всім.
   if (isLikedAudienceProfile(data)) return false;
+  // «Не публікувати» — теж рішення: картки не має бути й у пошуку.
+  if (isPrivateProfile(data)) return false;
   if (isPublishExplicitlyDenied(data)) {
     return existingCard === undefined || hasFeedKey(existingCard) ? false : '';
   }

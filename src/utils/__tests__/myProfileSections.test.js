@@ -1,4 +1,4 @@
-import { buildParentRoleSections, listRequiredSectionFields } from '../myProfileSections';
+import { buildParentRoleSections, listPersonPublishFields, listRequiredSectionFields } from '../myProfileSections';
 
 describe('анкета біологічних батьків у «Моєму профілі»', () => {
   it('публікацію тримає лише «кого шукаєте»; програми, «як шукаєте» й «Про нас» — за бажанням', () => {
@@ -30,5 +30,26 @@ describe('анкета біологічних батьків у «Моєму п�
   it('спільно необовʼязкові поля читача теж не тримають публікацію', () => {
     const personal = { key: 'personal', fields: ['name', 'phone', 'country', 'region', 'city'] };
     expect(listRequiredSectionFields(personal, { optional: new Set(['region']) })).toEqual(['name', 'phone', 'country', 'city']);
+  });
+});
+
+describe('мінімум перед публікацією особистої анкети', () => {
+  it('донорці досить імені й телефону', () => {
+    expect(listPersonPublishFields(['ed'])).toEqual(['name', 'phone']);
+    // Агенція, яка ще й СМ: агентська анкета на поля СМ не чекає.
+    expect(listPersonPublishFields(['ag'])).toEqual(['name', 'phone']);
+  });
+
+  it('СМ — ще прізвище, вік, місце, зріст, вага, кров і пологи', () => {
+    const fields = ['name', 'surname', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood', 'maritalStatus', 'ownKids', 'lastDelivery', 'csection'];
+    expect(listPersonPublishFields(['sm'])).toEqual(fields);
+    expect(listPersonPublishFields(['ed', 'sm'], { ownKids: '2' })).toEqual(fields);
+  });
+
+  it('без пологів дати останніх і кесаревого не питає', () => {
+    const fields = listPersonPublishFields(['sm'], { ownKids: ['1', '0'] });
+    expect(fields).toContain('ownKids');
+    expect(fields).not.toContain('lastDelivery');
+    expect(fields).not.toContain('csection');
   });
 });

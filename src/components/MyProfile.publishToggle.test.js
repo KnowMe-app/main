@@ -18,8 +18,14 @@ describe('my-profile publication toggle', () => {
       source.indexOf('const renderField = (name) => {')
     );
 
-    expect(hideProfileBody).toContain('publish: false, publishAudience: null');
+    expect(hideProfileBody).toContain('publish: false, publishAudience: NOBODY_AUDIENCE');
     expect(hideProfileBody).toContain("await savePublication(nextState, ['publish', 'publishAudience']);");
+    // Успіх доводить перечитана картка, а не збереження анкети.
+    expect(hideProfileBody).toContain('if (!isAdminEditor && !(await readOwnCardHidden(ownerUid))) throw');
+    // Після збою `publish: true` у стан не повертаємо: автозбереження опублікувало б знову.
+    expect(hideProfileBody).toContain('setHideFailed(true);');
+    expect(hideProfileBody).toContain('(wasLikedAudience || hideFailed) && !isAdminEditor');
+    expect(hideProfileBody).not.toContain('previousPublish');
     // Власниця пише через `saveState` з прямими полями, адмін — через `onCommit`.
     expect(source).toContain('? Promise.resolve(adminProfile.onCommit(nextState, directFields))');
     expect(source).toContain(': saveState(nextState, { directFields }));');

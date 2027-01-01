@@ -1000,6 +1000,15 @@ export const readOwnCardLikedAudience = async ownerId => {
   return snapshot.exists() && snapshot.val() === LIKED_AUDIENCE;
 };
 
+/** Чи власна картка в базі справді схована від усіх: `feedDate: false` і без кола вподобаних. */
+export const readOwnCardHidden = async ownerId => {
+  const id = String(ownerId || '').trim();
+  if (!id) return false;
+  const snapshot = await get(ref2(database, `${MATCHING_CARDS_ROOT}/${id}`));
+  const card = snapshot.val() || {};
+  return card[MATCHING_CARD_FEED_FIELD] === false && card[MATCHING_CARD_AUDIENCE_FIELD] !== LIKED_AUDIENCE;
+};
+
 const isOwnCardSharedWithLikedAudience = ownerId => {
   if (!ownLikedAudienceMemo.has(ownerId)) {
     const pending = readOwnCardLikedAudience(ownerId).catch(error => {

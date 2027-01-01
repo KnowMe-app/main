@@ -10,6 +10,7 @@ import {
   fetchUserById,
   ensureOwnAvatarCacheControl,
   normalizeStoredDates,
+  readOwnCardHidden,
   readOwnCardLikedAudience,
   rememberOwnLikedAudience,
   setOwnLikedAudienceEntries,
@@ -22,6 +23,8 @@ import {
   LIKED_AUDIENCE,
   canOfferLikedAudiencePublication,
   isLikedAudienceProfile,
+  isPrivateProfile,
+  NOBODY_AUDIENCE,
   resolveLikedAudienceKind,
 } from '../utils/likedAudience';
 import { pickerFields, getFieldLabel, getFieldPlaceholder, getOptionLabel, getOptionValue } from './formFields';
@@ -37,6 +40,7 @@ import { buildMatchingCardProjection, expandMatchingCard, parseHiddenRoles } fro
 import { formatDateToDisplay, mergePhoneVersions, normalizePhoneFieldValue, splitPhoneNumbers } from './inputValidations';
 import LastDeliveryField from './LastDeliveryField';
 import { readPastDateIssue } from '../utils/profileDate';
+import { writeStoredFeedTab } from '../utils/programFeed';
 import { readDeliveryDate } from '../utils/deliveryDateInput';
 import {
   createUserWithEmailAndPassword,
@@ -88,7 +92,7 @@ import { KnowMeBrand } from './styles/knowme';
 import { resolveMyProfileFieldText, resolveMyProfileSectionTitle } from '../utils/myProfileRoleTexts';
 import { ProgramsEditor } from './programs/ProgramsEditor';
 import { ParentProfileFields } from './programs/RoleProfileFields';
-import { buildParentRoleSections, listRequiredSectionFields } from '../utils/myProfileSections';
+import { buildParentRoleSections, listPersonPublishFields, listRequiredSectionFields } from '../utils/myProfileSections';
 import { useProgramDisplayCurrency, useProgramRates } from '../hooks/useProgramRates';
 import {
   loadOwnPrograms,
@@ -1366,6 +1370,8 @@ const PAST_DATE_FIELDS = new Set(['lastDelivery', 'lastCycle']);
 // пропонувати програму в іншому місті чи країні.
 const NEXT_FIELD_PRIORITY = [
   'programPlace',
+  // За цим програми відсіюють найчастіше, а публікацію донорки воно не тримає.
+  'birth', 'height', 'weight', 'blood', 'city',
   'ownKids', 'lastDelivery', 'csection', 'healthComplications', 'surrogacyExperience',
   'smoking', 'alcohol', 'moreInfo_main', 'reward',
 ];
@@ -1397,22 +1403,12 @@ const OPTIONAL_PROFILE_FIELDS = new Set([
   'telegram', 'facebook', 'instagram', 'tiktok', 'twitter', 'linkedin', 'youtube', 'website', 'vk',
   'reward', 'fathersname', 'lastCycle',
 ]);
-// Мінімум, без якого анкету донорки чи СМ публікувати не можна: те, що стоїть
-// у рядку стрічки (імʼя, вік, місто, зріст, вага, кров) і за чим агенція
-// вирішує, чи писати, плюс телефон — без нього писати нікуди. Обовʼязковими
-// тут були всі 42 поля, від форми носа до хобі, і донорка, яка не мала
-// пів години на анкету, у стрічку не потрапляла взагалі. Решта лишається в
-// анкеті й робить її повнішою, але публікацію не тримає.
-const PERSON_PUBLISH_REQUIRED_FIELDS = new Set([
-  'name', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood', 'maritalStatus',
-]);
-const PERSON_ANKETA_FIELDS = baseSections
+// Поля особистої анкети, які публікацію тримають лише за переліком ролі
+// (`listPersonPublishFields`): решта робить анкету повнішою, але не обовʼязкова.
+// Пошта — логін: хто увійшов телефоном чи через Telegram, її не має.
+const PERSON_ANKETA_FIELDS = new Set(['email', ...baseSections
   .filter(section => section.key !== 'social')
-  .flatMap(section => section.fields);
-const PERSON_OPTIONAL_PROFILE_FIELDS = new Set([
-  ...OPTIONAL_PROFILE_FIELDS,
-  ...PERSON_ANKETA_FIELDS.filter(name => !PERSON_PUBLISH_REQUIRED_FIELDS.has(name)),
-]);
+  .flatMap(section => section.fields)]);
 // Скільки назв полів називає тост; решту — числом.
 const MISSING_FIELDS_TOAST_LIMIT = 4;
 /*
@@ -1813,6 +1809,12 @@ const buildMyProfileView = existingData => {
     loadedProfile.userRole = primaryRole;
     loadedProfile.role = primaryRole;
   }
+  // `publish: false` з бази — це картка з `feedDate: false`, тобто чийсь явний
+  // вибір: самого `publishAudience` вузли анкети не тримають (`audience` —
+  // похідна картки).
+  if (existingData.publish === false && !isLikedAudienceProfile(existingData)) {
+    loadedProfile.publishAudience = NOBODY_AUDIENCE;
+  }
   return { loadedProfile, roles };
 };
 
@@ -1940,6 +1942,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Скільки живих посилань на анкету (`MyProfileShare`) — для рядка стану в
   // «Публікації»: анкета без стрічки, але з посиланням, не «невидима».
   const [shareCount, setShareCount] = useState(0);
+  const [hideFailed, setHideFailed] = useState(false);
   const sectionRefs = useRef({});
   const pageRef = useRef(null);
   const publishDockRef = useRef(null);
@@ -2260,10 +2263,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Що публікацію не тримає для цього читача (`listRequiredSectionFields`).
   const optionalProfileFields = parentOnly
     ? PARENT_ONLY_OPTIONAL_FIELDS
-    : personRole ? PERSON_OPTIONAL_PROFILE_FIELDS
-      : rolesList.length && rolesList.every(role => ORGANISATION_ROLES.includes(role))
-        ? ORGANISATION_ONLY_OPTIONAL_FIELDS
-        : OPTIONAL_PROFILE_FIELDS;
+    : rolesList.length && rolesList.every(role => ORGANISATION_ROLES.includes(role))
+      ? ORGANISATION_ONLY_OPTIONAL_FIELDS
+      : OPTIONAL_PROFILE_FIELDS;
   // Заголовки спільних розділів говорять мовою анкети, якій ці поля належать:
   // у донорки, яка ще й агентка, «Особисті дані» — її, а не агенції.
   //
@@ -2889,13 +2891,20 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     if (name === 'lastDelivery') return readDeliveryDate(value).ok;
     return !PAST_DATE_FIELDS.has(name) || !readPastDateIssue(value);
   }, [ownVisiblePrograms, state]);
+  // Що в розділі тримає публікацію анкет `roles` — одне правило для галочки
+  // розділу, лічильника й перевірки на кнопці.
+  const listSectionPublishFields = useCallback((section, roles, profile) => {
+    const personFields = listPersonPublishFields(roles, profile);
+    return listRequiredSectionFields(section, { optional: optionalProfileFields })
+      .filter(name => !personRole || !PERSON_ANKETA_FIELDS.has(name) || personFields.includes(name));
+  }, [optionalProfileFields, personRole]);
   const sectionProgress = useMemo(() => visibleSections.reduce((acc, section) => {
     const filled = section.fields.filter(isFieldFilled).length;
     const total = section.fields.length;
     // «Готовий» розділ — той, де заповнено все обовʼязкове: соцмережі цілком
     // необовʼязкові, і сірі «4/5» казали, що розділ недороблений. Розділ без
     // жодного обовʼязкового поля готовий, щойно в ньому щось є.
-    const required = listRequiredSectionFields(section, { optional: optionalProfileFields });
+    const required = listSectionPublishFields(section, rolesList, state);
     const complete = required.length
       ? required.every(isFieldFilled)
       : filled > 0;
@@ -2906,7 +2915,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       progress: total > 0 ? Math.round((filled / total) * 100) : 0,
     };
     return acc;
-  }, {}), [isFieldFilled, optionalProfileFields, visibleSections]);
+  }, {}), [isFieldFilled, listSectionPublishFields, rolesList, state, visibleSections]);
 
 
   const getSectionEntries = useCallback(() => navSections
@@ -3497,6 +3506,21 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     fieldEl.__highlightTimer = window.setTimeout(() => fieldEl.removeAttribute('data-highlight'), 2600);
   };
 
+  // Плашка «Програм» веде до самого поля (`/my-profile?field=birth`): раз,
+  // щойно анкета дочиталась, — поки їде заставка, поля ще немає.
+  const requestedField = isAdminEditor ? '' : new URLSearchParams(location.search).get('field') || '';
+  const handledFieldRef = useRef('');
+  useEffect(() => {
+    if (!requestedField || profileLoading || handledFieldRef.current === requestedField || !fieldsMap.has(requestedField)) return undefined;
+    const timer = window.setTimeout(() => {
+      handledFieldRef.current = requestedField;
+      scrollToField(requestedField);
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // Сама прокрутка в залежностях перезапускала б таймер на кожен рендер.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileLoading, requestedField]);
+
   // Тост «Заповніть обовʼязкове поле» мусить назвати поле так само, як його
   // підписує форма: агенція бачила «Ім’я» замість «Назва агенції» (підпис ролі
   // — `resolveMyProfileFieldText`), а розділ програм, який полем у довіднику
@@ -3514,7 +3538,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   };
 
   // Один перелік для лічильника, підказок і перевірки перед публікацією.
-  const listRequiredProfileFields = (onlyRole = '') => {
+  const listRequiredProfileFields = (onlyRole = '', currentState = stateRef.current || {}) => {
     let sectionRole = '';
     const sectionsToValidate = !onlyRole || rolesList.length < 2
       ? visibleSections
@@ -3526,7 +3550,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
         return SHARED_SECTION_KEYS.has(section.key) || belongsToSameQuestionnaire;
       });
     return [...new Set(sectionsToValidate
-      .flatMap(section => listRequiredSectionFields(section, { optional: optionalProfileFields }))
+      .flatMap(section => listSectionPublishFields(section, onlyRole ? [onlyRole] : rolesList, currentState))
       // A shared person block is tagged with whichever of `ed`/`sm` was
       // assigned first. Reuse it for the other person role, but apply that
       // role's own questionnaire: an SM must not be blocked by donor-only
@@ -3541,9 +3565,11 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   };
 
   const listMissingRequiredFields = (onlyRole = '', currentState = stateRef.current || {}) => (
-    listRequiredProfileFields(onlyRole).filter(fieldName => fieldName === 'programs'
+    listRequiredProfileFields(onlyRole, currentState).filter(fieldName => fieldName === 'programs'
       ? ownVisiblePrograms.length === 0
-      : String(currentState[fieldName] || '').trim() === '')
+      : String(currentState[fieldName] ?? '').trim() === ''
+        // Поле приймає й рік чи місяць — читаємо тим самим розбором.
+        || (fieldName === 'lastDelivery' && !readDeliveryDate(currentState[fieldName]).ok))
   );
 
   const validateRequiredProfileFields = (onlyRole = '') => {
@@ -3622,16 +3648,28 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Схована анкета не лишає й кола вподобаних: «приховати» означає «нікому».
   const hideProfile = async () => {
     const wasLikedAudience = isLikedAudienceProfile(stateRef.current);
-    const nextState = { ...stateRef.current, publish: false, publishAudience: null };
+    const wasVisible = stateRef.current.publish === true || wasLikedAudience;
+    const ownerUid = userId || stateRef.current.userId;
+    const nextState = { ...stateRef.current, publish: false, publishAudience: NOBODY_AUDIENCE };
+    setHideFailed(false);
     stateRef.current = nextState;
     setState(nextState);
 
     try {
       await savePublication(nextState, ['publish', 'publishAudience']);
-      if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
-      announcePublication('Анкету знято з публікації');
+      // Повтор після збою (`hideFailed`) дочищає й перелік вподобаних: стан уже
+      // «сховано», тож сам про колишнє коло не памʼятає.
+      if ((wasLikedAudience || hideFailed) && !isAdminEditor) await closeLikedAudience();
+      // Відмову бази на картці її писач ковтає (`syncMatchingCardIndex`), а
+      // «анкету не бачитиме ніхто» мусить бути правдою — тож перечитуємо.
+      if (!isAdminEditor && !(await readOwnCardHidden(ownerUid))) throw new Error('card is still visible');
+      announcePublication(wasVisible ? 'Анкету знято з публікації' : 'Анкету не бачитиме ніхто');
     } catch (error) {
       console.error('hide profile error', error);
+      // Стан лишається «сховано»: повернуте `publish: true` найближче
+      // автозбереження іншого поля записало б у базу й опублікувало анкету
+      // знову. Екран натомість попереджає й дає повторити.
+      setHideFailed(true);
       toast.error(uiText('Не вдалося зняти анкету з публікації. Спробуйте ще раз', language));
     }
   };
@@ -4299,7 +4337,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Смужка завжди рахує мінімум: останнє обовʼязкове поле не скидає її до
   // частки від усієї анкети. При кількох ролях це мінімум основної анкети.
   const readinessRole = rolesList.length > 1 ? selectedRole : rolesList[0];
-  const requiredFields = listRequiredProfileFields(readinessRole);
+  const requiredFields = listRequiredProfileFields(readinessRole, state);
   const missingReadinessFields = listMissingRequiredFields(readinessRole, state);
   const filledStats = { filled: requiredFields.length - missingReadinessFields.length, total: requiredFields.length };
   const filledPct = filledStats.total ? Math.round((filledStats.filled / filledStats.total) * 100) : 0;
@@ -4315,7 +4353,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     total: completenessFields.length,
   };
   const emptyCompletenessFields = completenessFields.filter(name => !isFieldFilled(name) && !NEXT_FIELD_SKIPPED.has(name));
-  const pinnedEmptyFields = ALWAYS_SUGGESTED_FIELDS.filter(name => emptyCompletenessFields.includes(name));
+  // Поле, яке вже просить «Щоб опублікувати», «Варто дописати» не повторює.
+  const pinnedEmptyFields = ALWAYS_SUGGESTED_FIELDS.filter(name => emptyCompletenessFields.includes(name) && !missingReadinessFields.includes(name));
   const nextEmptyFields = [
     ...pinnedEmptyFields,
     ...(requiredComplete
@@ -4343,7 +4382,11 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // простим: кнопка без назв і пояснень.
   // Адмінові з «Як бачить користувач» — лише стрічка: коло вподобаних і
   // посилання веде сама власниця.
-  const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0);
+  // Донорці й СМ — ще й «Не публікувати»: програми вони дивляться без анкети.
+  const canStayPrivate = !isAdminEditor && Boolean(personRole);
+  const hideUnconfirmed = hideFailed && isPrivateProfile(state);
+  const isPrivate = isPrivateProfile(state) && !hideFailed && shareCount === 0;
+  const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0) + (canStayPrivate ? 1 : 0);
   // Скільки анкет справді в стрічці — для підсумку над рядками «Публікації».
   const publishedRoleCount = isPublished || isLikedAudience
     ? (rolesList.length ? rolesList.filter(role => !hiddenRoles.includes(role)).length : 1)
@@ -4758,8 +4801,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
               ? 'Анкету бачать у стрічці. Приховати її можна будь-коли'
               : shareCount > 0
                 ? 'Анкети немає ні в стрічці, ні в пошуку — її бачать лише ті, кому ви надіслали посилання'
+                : isPrivate
+                  ? 'Анкету сховано: її немає ні в стрічці, ні в пошуку'
                 : visibilityWayCount > 1
-                  ? 'Анкету поки не бачить ніхто. Перегляньте її й оберіть, хто її бачитиме'
+                  ? 'Анкети поки немає в стрічці. Перегляньте її й оберіть, хто її бачитиме'
                   : 'Анкету поки не видно в стрічці. Опублікуйте, коли будете готові', language)}
         </span>
       </PublishHead>
@@ -4804,6 +4849,14 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             </NextFieldChip>
           ))}
         </NextFieldsRow>
+      ) : null}
+      {hideUnconfirmed ? (
+        <PublishMissing role="alert" data-testid="publish-hide-failed">
+          <span>{uiText('Не вдалося підтвердити, що анкету сховано: її ще можуть бачити.', language)}</span>
+          <PublishMissingList>
+            <PublishMissingChip type="button" onClick={hideProfile}>{uiText('Спробувати ще раз', language)}</PublishMissingChip>
+          </PublishMissingList>
+        </PublishMissing>
       ) : null}
       {visibilityWayCount > 1 ? (
         <WaysTitle>{uiText('Хто бачитиме анкету', language)}</WaysTitle>
@@ -4921,7 +4974,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             <b>{uiText('Лише за посиланням', language)}</b>
             {shareCount > 0 && publishedRoleCount === 0
               ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
-              : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
+              : canStayPrivate ? null : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
           </WayHead>
           <WayText>{uiText('Анкети немає ні в стрічці, ні в пошуку. Ви самі надсилаєте посилання тим, кому бажаєте, — акаунт у KnowMe їм не потрібен. Що видно за посиланням, вирішуєте ви, а відкликати його можна будь-коли.', language)}</WayText>
           {publishedRoleCount > 0 && !isLikedAudience ? (
@@ -4939,6 +4992,30 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             onSharesChange={setShareCount}
             onFillField={scrollToField}
           />
+        </WayCard>
+      ) : null}
+      {/* Четвертий рівень: анкети немає ніде, а сервіс однаково корисний.
+          Обовʼязкових полів тут немає — публікувати нічого. */}
+      {canStayPrivate ? (
+        <WayCard $current={isPrivate} data-testid="publish-way-private">
+          <WayHead>
+            <b>{uiText('Не публікувати', language)}</b>
+            {isPrivate
+              ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
+              : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
+          </WayHead>
+          <WayText>{uiText('Публікувати анкету не обовʼязково: її не буде ні в стрічці, ні в пошуку. Ви дивитесь програми, які вам підходять, і самі пишете агенціям, що їх опублікували.', language)}</WayText>
+          <WayText $muted>{uiText('Агенції не зможуть знайти вас і написати першими.', language)}</WayText>
+          {shareCount > 0 ? (
+            <WayText $muted>{uiText('Створені посилання на анкету діють, доки ви їх не відкличете.', language)}</WayText>
+          ) : null}
+          {/* Анкету, якої ще не публікували, пошук за іменем показує, тож і
+              тут потрібен сам вибір, а не лише «нічого не опубліковано». */}
+          {hideUnconfirmed ? null : !isPrivateProfile(state) ? (
+            <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Не публікувати', language)}</LikedAudienceBtn>
+          ) : (
+            <LikedAudienceBtn type="button" onClick={() => { writeStoredFeedTab('programs'); navigate('/matching'); }}>{uiText('Подивитися програми', language)}</LikedAudienceBtn>
+          )}
         </WayCard>
       ) : null}
       {isProfileAccessConfirmed && !isAdminEditor ? (

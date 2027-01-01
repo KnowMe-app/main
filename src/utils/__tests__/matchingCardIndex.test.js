@@ -172,6 +172,16 @@ describe('buildMatchingCardProjection', () => {
     expect(build({ name: 'A', lastLogin2: '2026-08-19' })).not.toHaveProperty(FEED);
   });
 
+  it('«Не публікувати» закриває й картку, якої ще не публікували', () => {
+    const usersId = 'a'.repeat(28);
+    const chosen = { name: 'A', lastLogin2: '2026-08-19', publish: false, publishAudience: 'nobody' };
+    const card = buildMatchingCardProjection(usersId, chosen, { existingCard: { name: 'A' } });
+    expect(card[MATCHING_CARD_FEED_FIELD]).toBe(false);
+    expect(card).not.toHaveProperty('audience');
+    // Публікація перекриває колишній вибір.
+    expect(buildMatchingCardProjection(usersId, { ...chosen, publish: true }, { existingCard: { name: 'A' } })[MATCHING_CARD_FEED_FIELD]).toBe('2026-08-19');
+  });
+
   it('ховає лише те, що вже мало ключ стрічки', () => {
     const usersId = 'a'.repeat(28);
     const FEED = MATCHING_CARD_FEED_FIELD;
