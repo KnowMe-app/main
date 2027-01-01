@@ -73,7 +73,8 @@ describe('transferProposalsBetweenCards', () => {
     expect(updateProfileProposalAdapter.save).toHaveBeenCalledWith(expect.objectContaining({
       createdBy: 'E', targetCardId: 'DST', revision: 1, adminOnly: true,
       changes: { weight: { added: ['80'] } },
-      originalValues: { weight: { present: true, value: '82' } },
+      // Автор пропозиції читає свій шар: значень чужої картки там бути не може.
+      originalValues: {},
     }), { current: null, actorUid: 'admin' });
   });
 

@@ -97,18 +97,12 @@ export const planCardProposalsTransfer = ({ sourceRecord, targetChanges = {}, ta
   return { changes, touched };
 };
 
-const savePlannedProposal = async ({ editorUserId, targetCard, sourceRecord, current, changes, touched, actorUid }) => {
+const savePlannedProposal = async ({ editorUserId, targetCard, sourceRecord, current, changes, actorUid }) => {
   const cardId = targetCard.userId;
   const adminOnly = sourceRecord.adminOnly === true || current?.proposal.adminOnly === true;
-  const originalValues = { ...(current?.proposal.originalValues || {}) };
-  touched.filter(field => !current?.proposal.changes?.[field]).forEach(field => {
-    originalValues[field] = targetCard[field] === undefined
-      ? { present: false }
-      : { present: true, value: targetCard[field] };
-  });
   if (current) {
     return profileProposalService.saveDraft(
-      { ...current.proposal, changes, originalValues, ...(adminOnly && { adminOnly }) },
+      { ...current.proposal, changes, ...(adminOnly && { adminOnly }) },
       { expected: current.proposal },
     );
   }
@@ -134,7 +128,9 @@ const savePlannedProposal = async ({ editorUserId, targetCard, sourceRecord, cur
     targetCardId: cardId,
     baseCardRevision: targetCard.rev ?? null,
     changes,
-    originalValues,
+    // Шар читає його автор, а контактів отримувача він може не бачити. Тож
+    // поточних значень картки тут немає: розгляд бере їх з самої анкети.
+    originalValues: {},
     ...(adminOnly && { adminOnly }),
     ...(targetCreateProposalId && { targetCreateProposalId }),
   };
@@ -192,7 +188,7 @@ export const transferProposalsBetweenCards = async ({ sourceCardId, targetCard, 
     });
     if (touched.length) {
       // eslint-disable-next-line no-await-in-loop
-      await savePlannedProposal({ editorUserId, targetCard, sourceRecord, current, changes, touched, actorUid });
+      await savePlannedProposal({ editorUserId, targetCard, sourceRecord, current, changes, actorUid });
       moved += touched.length;
     }
     // eslint-disable-next-line no-await-in-loop
