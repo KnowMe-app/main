@@ -28,7 +28,7 @@ describe('доповнення полів без власного рядка в 
   it('черга бачить їх із назвою поля й кольором пропозиції', async () => {
     renderBlock({ describeOtherOverlayField: name => (name === 'profession' ? 'Професія' : name) });
     expect(await screen.findByText('Професія:')).toBeInTheDocument();
-    expect(screen.getByText('лікарка').closest('[data-overlay-entry]')).toHaveAttribute('data-overlay-entry', 'foreign');
+    expect(screen.getByText('лікарка')).toHaveAttribute('data-overlay-entry', 'foreign');
     // Поле з власним рядком удруге не повторюється.
     expect(screen.getAllByText('всього 2')).toHaveLength(1);
   });
@@ -54,12 +54,12 @@ describe('доповнення полів без власного рядка в 
     });
     // jsdom відкидає `var()` у кольорі, тож сам колір стереже overlayStyle.test.
     await screen.findByText('Оксана');
-    expect(document.querySelector('[data-draft-values]')).not.toBeNull();
     // Плашка групи крові мала б власний чорний колір; тут це простий текст рядка.
     expect(screen.getByText(/Заміжня.*РК 4\+/)).toBeInTheDocument();
     expect(screen.getByText('всього 2').style.borderBottom).toContain('dotted');
     rerender(<TopBlock userData={data} isFromListOfUsers overlayFieldAdditions={{}} />);
-    expect(document.querySelector('[data-draft-values]')).toBeNull();
+    // Анкета — уже не пропозиція: сімейний стан і кров повертаються у плашки.
+    expect(screen.queryByText(/Заміжня.*РК 4\+/)).toBeNull();
   });
 
   it('звичайна картка лишається без них', async () => {
