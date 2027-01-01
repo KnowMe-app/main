@@ -67,6 +67,7 @@ import { convertDriveLinkToImage } from 'utils/convertDriveLinkToImage';
 import { reencodePdfImageDataUrl } from 'utils/pdfImageEncoding';
 import { getEffectiveCycleStatus } from 'utils/cycleStatus';
 import { isAdminUid } from 'utils/accessLevel';
+import { useCardSideDataVersion } from 'utils/cardSideDataEvents';
 import { INSPECTOR_NOTE_AUTHOR_UID } from 'utils/inspectorNotes';
 import { resolveMatchingMultiDataOwnerIds } from 'utils/multiDataAccess';
 import { buildUserRtdbLink } from 'utils/firebaseUserConsoleLink';
@@ -1488,6 +1489,7 @@ export const TopBlock = ({
   const hasHiddenCycleFieldRole = hasRoleWithoutCycle(cardData);
   const userPhotoUrls = getUserProfilePhotoUrls(cardData);
   const userPhotoUrl = userPhotoUrls[0] || '';
+  const sideDataVersion = useCardSideDataVersion(cardData?.userId);
 
   React.useEffect(() => {
     // Компонент може бути перевикористаний для іншої картки: старі рядки не
@@ -1510,7 +1512,7 @@ export const TopBlock = ({
     return () => {
       isMounted = false;
     };
-  }, [isAdmin, cardData?.userId]);
+  }, [isAdmin, cardData?.userId, sideDataVersion]);
 
   React.useEffect(() => {
     setBackendMultiComments([]);
@@ -1538,7 +1540,7 @@ export const TopBlock = ({
     return () => {
       isMounted = false;
     };
-  }, [cardData?.userId, proposalContributorIdsKey]);
+  }, [cardData?.userId, proposalContributorIdsKey, sideDataVersion]);
 
   // Відгуки приїжджають разом із карткою, а не на окремий дотик: блок картки —
   // робоче місце адміністраторки, і «що про цю людину вже написали» вона мусить
@@ -1572,6 +1574,10 @@ export const TopBlock = ({
   React.useEffect(() => {
     loadPublicComments();
   }, [loadPublicComments]);
+
+  React.useEffect(() => {
+    if (sideDataVersion > 0) loadPublicComments({ force: true });
+  }, [loadPublicComments, sideDataVersion]);
 
   const retryPublicComments = event => {
     event?.stopPropagation();

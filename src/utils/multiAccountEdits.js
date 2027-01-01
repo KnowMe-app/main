@@ -222,7 +222,7 @@ const indexOverlayValuesInSearchId = async ({ cardUserId, fields, verify }) => {
 };
 
 export const saveOverlayForUserCard = async ({
-  editorUserId, cardUserId, fields, expectedCurrent, proposal, actorUid, updatedAt,
+  editorUserId, cardUserId, fields, expectedCurrent, proposal, actorUid, updatedAt, adminOnly = false,
 }) => {
   if (!editorUserId || !cardUserId) return;
 
@@ -266,7 +266,7 @@ export const saveOverlayForUserCard = async ({
   };
   const committed = await replaceOverlayIfUnchanged(cardRef, expectedCurrent, {
     ...overlay,
-    ...(expectedCurrent?.adminOnly === true && { adminOnly: true }),
+    ...((adminOnly || expectedCurrent?.adminOnly === true) && { adminOnly: true }),
     ...(proposal && { proposal }),
   });
 

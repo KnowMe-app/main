@@ -15,6 +15,7 @@ import { getEffectiveCycleStatus } from 'utils/cycleStatus';
 import { isJsonStateCard } from 'utils/jsonProfileImport';
 import { comparisonValuesForKey, currentPersonalComment } from 'utils/comparisonValues';
 import { isAdminUid } from 'utils/accessLevel';
+import { useCardSideDataVersion } from 'utils/cardSideDataEvents';
 import { dropEntriesPresentInCard, loadListOverlayAdditions } from 'utils/listOverlayAdditions';
 
 const EMPTY_OVERLAY_ADDITIONS = Object.freeze({});
@@ -25,6 +26,7 @@ const useListOverlayAdditions = (userData, provided) => {
   const cardId = userData?.userId || '';
   const enabled = !provided && Boolean(cardId) && isAdminUid(auth.currentUser?.uid);
   const [loaded, setLoaded] = React.useState({ cardId: '', fields: EMPTY_OVERLAY_ADDITIONS });
+  const version = useCardSideDataVersion(cardId);
   React.useEffect(() => {
     if (!enabled) return undefined;
     let cancelled = false;
@@ -32,7 +34,7 @@ const useListOverlayAdditions = (userData, provided) => {
       .then(fields => { if (!cancelled) setLoaded({ cardId, fields: fields || EMPTY_OVERLAY_ADDITIONS }); })
       .catch(error => console.warn('[UsersList] overlay additions unavailable', { userId: cardId, message: error?.message }));
     return () => { cancelled = true; };
-  }, [cardId, enabled]);
+  }, [cardId, enabled, version]);
   return React.useMemo(() => {
     if (provided) return provided;
     return enabled && loaded.cardId === cardId
@@ -310,6 +312,20 @@ const UsersList = ({
     });
   };
 
+  // Порівняння ⇆ перенесло позначки: серце й «не цікаво» на обох картках.
+  const syncMovedReactions = byCard => {
+    const apply = kind => previous => {
+      const next = { ...previous };
+      Object.entries(byCard).forEach(([cardId, reactions]) => {
+        if (reactions[kind]) next[cardId] = reactions[kind];
+        else delete next[cardId];
+      });
+      return next;
+    };
+    setFavoriteUsers?.(apply('favorites'));
+    setDislikeUsers?.(apply('dislikes'));
+  };
+
   return (
     <div style={styles.container}>
       {groupEntries(entries, duplicateGroupById).map(({ group, items }) => {
@@ -346,6 +362,7 @@ const UsersList = ({
                 quietIconButtonStyle,
                 undefined,
                 onOpenComparedCard,
+                syncMovedReactions,
               )}
             />
           ) : userData._notFound ? (
@@ -390,6 +407,7 @@ const UsersList = ({
                     quietIconButtonStyle,
                     undefined,
                     onOpenComparedCard,
+                    syncMovedReactions,
                   )}
                   {btnMore(
                     userData,

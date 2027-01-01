@@ -1456,6 +1456,27 @@ await it('дописує чужу картку власним шаром і чи
   await assertSucceeds(get(ref(db(ORDINARY_VIEWER), `multiData/profileProposals/live/heads/update/${CARD}/${ORDINARY_VIEWER}/fields`)));
 });
 
+await it('порівняння ⇆: адмін переносить чуже доповнення на іншу картку, інспектор — ні', async () => {
+  const editor = 'movedLayerEditorUid0000000';
+  const live = 'multiData/profileProposals/live';
+  const layer = {
+    fields: { weight: { added: ['80'] } },
+    updatedAt: 1, cardUserId: CARD, editorUserId: editor,
+    proposal: { id: 'moved-1', revision: 1, createdAt: 1, originalValues: '{}', replacements: '{}' },
+  };
+  const entry = {
+    operation: 'update', cardId: CARD, cardUserId: CARD, editorUserId: editor, actorUid: SUPERADMIN,
+    action: 'edit', fieldName: 'weight', change: { added: ['80'] }, at: 1, revision: 1,
+  };
+  await assertFails(set(ref(db('vtDxkDMjCwYuTDqTUnZsO29bpQr1'), `${live}/heads/update/${CARD}/${editor}`), layer));
+  await assertSucceeds(set(ref(db(SUPERADMIN), `${live}/heads/update/${CARD}/${editor}`), layer));
+  await assertSucceeds(update(ref(db(SUPERADMIN), `${live}/contributors/${CARD}`), { [editor]: 1 }));
+  await assertSucceeds(update(ref(db(SUPERADMIN), `${live}/targetsByEditor/${editor}`), { [CARD]: 1 }));
+  await assertSucceeds(update(ref(db(SUPERADMIN), `${live}/history/update/${CARD}`), { moved1: entry }));
+  await assertSucceeds(remove(ref(db(SUPERADMIN), `${live}/history/update/${CARD}/moved1`)));
+  await assertSucceeds(remove(ref(db(SUPERADMIN), `${live}/heads/update/${CARD}/${editor}`)));
+});
+
 await it('автор не підробляє й не знімає резерв розгляду свого доповнення', async () => {
   const path = `multiData/profileProposals/live/heads/update/${CARD}/${ORDINARY_VIEWER}`;
   const claim = { fieldName: 'phone', value: '380501110033' };
