@@ -1942,6 +1942,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Скільки живих посилань на анкету (`MyProfileShare`) — для рядка стану в
   // «Публікації»: анкета без стрічки, але з посиланням, не «невидима».
   const [shareCount, setShareCount] = useState(0);
+  const [hideFailed, setHideFailed] = useState(false);
   const sectionRefs = useRef({});
   const pageRef = useRef(null);
   const publishDockRef = useRef(null);
@@ -3648,9 +3649,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   const hideProfile = async () => {
     const wasLikedAudience = isLikedAudienceProfile(stateRef.current);
     const wasVisible = stateRef.current.publish === true || wasLikedAudience;
-    const { publish: previousPublish, publishAudience: previousAudience } = stateRef.current;
     const ownerUid = userId || stateRef.current.userId;
     const nextState = { ...stateRef.current, publish: false, publishAudience: NOBODY_AUDIENCE };
+    setHideFailed(false);
     stateRef.current = nextState;
     setState(nextState);
 
@@ -3663,12 +3664,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       announcePublication(wasVisible ? 'Анкету знято з публікації' : 'Анкету не бачитиме ніхто');
     } catch (error) {
       console.error('hide profile error', error);
-      // Кнопка лишається, щоб спробувати ще раз: екран не каже «Зараз так».
-      if (stateRef.current.publishAudience === NOBODY_AUDIENCE) {
-        const restored = { ...stateRef.current, publish: previousPublish, publishAudience: previousAudience };
-        stateRef.current = restored;
-        setState(restored);
-      }
+      // Стан лишається «сховано»: повернуте `publish: true` найближче
+      // автозбереження іншого поля записало б у базу й опублікувало анкету
+      // знову. Екран натомість попереджає й дає повторити.
+      setHideFailed(true);
       toast.error(uiText('Не вдалося зняти анкету з публікації. Спробуйте ще раз', language));
     }
   };
@@ -4383,7 +4382,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // посилання веде сама власниця.
   // Донорці й СМ — ще й «Не публікувати»: програми вони дивляться без анкети.
   const canStayPrivate = !isAdminEditor && Boolean(personRole);
-  const isPrivate = isPrivateProfile(state) && shareCount === 0;
+  const hideUnconfirmed = hideFailed && isPrivateProfile(state);
+  const isPrivate = isPrivateProfile(state) && !hideFailed && shareCount === 0;
   const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0) + (canStayPrivate ? 1 : 0);
   // Скільки анкет справді в стрічці — для підсумку над рядками «Публікації».
   const publishedRoleCount = isPublished || isLikedAudience
@@ -4799,8 +4799,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
               ? 'Анкету бачать у стрічці. Приховати її можна будь-коли'
               : shareCount > 0
                 ? 'Анкети немає ні в стрічці, ні в пошуку — її бачать лише ті, кому ви надіслали посилання'
+                : isPrivate
+                  ? 'Анкету сховано: її немає ні в стрічці, ні в пошуку'
                 : visibilityWayCount > 1
-                  ? 'Анкету поки не бачить ніхто. Перегляньте її й оберіть, хто її бачитиме'
+                  ? 'Анкети поки немає в стрічці. Перегляньте її й оберіть, хто її бачитиме'
                   : 'Анкету поки не видно в стрічці. Опублікуйте, коли будете готові', language)}
         </span>
       </PublishHead>
@@ -4845,6 +4847,14 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             </NextFieldChip>
           ))}
         </NextFieldsRow>
+      ) : null}
+      {hideUnconfirmed ? (
+        <PublishMissing role="alert" data-testid="publish-hide-failed">
+          <span>{uiText('Не вдалося підтвердити, що анкету сховано: її ще можуть бачити.', language)}</span>
+          <PublishMissingList>
+            <PublishMissingChip type="button" onClick={hideProfile}>{uiText('Спробувати ще раз', language)}</PublishMissingChip>
+          </PublishMissingList>
+        </PublishMissing>
       ) : null}
       {visibilityWayCount > 1 ? (
         <WaysTitle>{uiText('Хто бачитиме анкету', language)}</WaysTitle>
@@ -4999,7 +5009,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
           ) : null}
           {/* Анкету, якої ще не публікували, пошук за іменем показує, тож і
               тут потрібен сам вибір, а не лише «нічого не опубліковано». */}
-          {!isPrivateProfile(state) ? (
+          {hideUnconfirmed ? null : !isPrivateProfile(state) ? (
             <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Не публікувати', language)}</LikedAudienceBtn>
           ) : (
             <LikedAudienceBtn type="button" onClick={() => { writeStoredFeedTab('programs'); navigate('/matching'); }}>{uiText('Подивитися програми', language)}</LikedAudienceBtn>

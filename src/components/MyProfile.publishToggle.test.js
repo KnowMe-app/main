@@ -22,7 +22,9 @@ describe('my-profile publication toggle', () => {
     expect(hideProfileBody).toContain("await savePublication(nextState, ['publish', 'publishAudience']);");
     // Успіх доводить перечитана картка, а не збереження анкети.
     expect(hideProfileBody).toContain('if (!isAdminEditor && !(await readOwnCardHidden(ownerUid))) throw');
-    expect(hideProfileBody).toContain('publish: previousPublish, publishAudience: previousAudience');
+    // Після збою `publish: true` у стан не повертаємо: автозбереження опублікувало б знову.
+    expect(hideProfileBody).toContain('setHideFailed(true);');
+    expect(hideProfileBody).not.toContain('previousPublish');
     // Власниця пише через `saveState` з прямими полями, адмін — через `onCommit`.
     expect(source).toContain('? Promise.resolve(adminProfile.onCommit(nextState, directFields))');
     expect(source).toContain(': saveState(nextState, { directFields }));');
