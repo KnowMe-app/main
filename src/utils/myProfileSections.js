@@ -30,7 +30,7 @@ export const listRequiredSectionFields = (section, { optional = EMPTY_SET } = {}
 const DONOR_PUBLISH_FIELDS = Object.freeze(['name', 'phone']);
 const SURROGATE_PUBLISH_FIELDS = Object.freeze([
   'name', 'surname', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood',
-  'ownKids', 'lastDelivery', 'csection',
+  'maritalStatus', 'ownKids', 'lastDelivery', 'csection',
 ]);
 
 /**

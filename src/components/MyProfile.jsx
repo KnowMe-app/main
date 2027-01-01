@@ -37,6 +37,7 @@ import { buildMatchingCardProjection, expandMatchingCard, parseHiddenRoles } fro
 import { formatDateToDisplay, mergePhoneVersions, normalizePhoneFieldValue, splitPhoneNumbers } from './inputValidations';
 import LastDeliveryField from './LastDeliveryField';
 import { readPastDateIssue } from '../utils/profileDate';
+import { writeStoredFeedTab } from '../utils/programFeed';
 import { readDeliveryDate } from '../utils/deliveryDateInput';
 import {
   createUserWithEmailAndPassword,
@@ -4353,7 +4354,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // простим: кнопка без назв і пояснень.
   // Адмінові з «Як бачить користувач» — лише стрічка: коло вподобаних і
   // посилання веде сама власниця.
-  const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0);
+  // Донорці й СМ — ще й «Не публікувати»: програми вони дивляться без анкети.
+  const canStayPrivate = !isAdminEditor && Boolean(personRole);
+  const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0) + (canStayPrivate ? 1 : 0);
   // Скільки анкет справді в стрічці — для підсумку над рядками «Публікації».
   const publishedRoleCount = isPublished || isLikedAudience
     ? (rolesList.length ? rolesList.filter(role => !hiddenRoles.includes(role)).length : 1)
@@ -4931,7 +4934,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             <b>{uiText('Лише за посиланням', language)}</b>
             {shareCount > 0 && publishedRoleCount === 0
               ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
-              : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
+              : canStayPrivate ? null : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
           </WayHead>
           <WayText>{uiText('Анкети немає ні в стрічці, ні в пошуку. Ви самі надсилаєте посилання тим, кому бажаєте, — акаунт у KnowMe їм не потрібен. Що видно за посиланням, вирішуєте ви, а відкликати його можна будь-коли.', language)}</WayText>
           {publishedRoleCount > 0 && !isLikedAudience ? (
@@ -4949,6 +4952,28 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
             onSharesChange={setShareCount}
             onFillField={scrollToField}
           />
+        </WayCard>
+      ) : null}
+      {/* Четвертий рівень: анкети немає ніде, а сервіс однаково корисний.
+          Обовʼязкових полів тут немає — публікувати нічого. */}
+      {canStayPrivate ? (
+        <WayCard $current={publishedRoleCount === 0 && shareCount === 0} data-testid="publish-way-private">
+          <WayHead>
+            <b>{uiText('Не публікувати', language)}</b>
+            {publishedRoleCount === 0 && shareCount === 0
+              ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
+              : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
+          </WayHead>
+          <WayText>{uiText('Публікувати анкету не обовʼязково: її не бачитиме ніхто. Ви дивитесь програми, які вам підходять, і самі пишете агенціям, що їх опублікували.', language)}</WayText>
+          <WayText $muted>{uiText('Агенції не зможуть знайти вас і написати першими.', language)}</WayText>
+          {shareCount > 0 ? (
+            <WayText $muted>{uiText('Створені посилання на анкету діють, доки ви їх не відкличете.', language)}</WayText>
+          ) : null}
+          {publishedRoleCount > 0 ? (
+            <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Приховати анкету', language)}</LikedAudienceBtn>
+          ) : (
+            <LikedAudienceBtn type="button" onClick={() => { writeStoredFeedTab('programs'); navigate('/matching'); }}>{uiText('Подивитися програми', language)}</LikedAudienceBtn>
+          )}
         </WayCard>
       ) : null}
       {isProfileAccessConfirmed && !isAdminEditor ? (

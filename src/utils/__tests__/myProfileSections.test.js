@@ -41,7 +41,7 @@ describe('мінімум перед публікацією особистої а
   });
 
   it('СМ — ще прізвище, вік, місце, зріст, вага, кров і пологи', () => {
-    const fields = ['name', 'surname', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood', 'ownKids', 'lastDelivery', 'csection'];
+    const fields = ['name', 'surname', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood', 'maritalStatus', 'ownKids', 'lastDelivery', 'csection'];
     expect(listPersonPublishFields(['sm'])).toEqual(fields);
     expect(listPersonPublishFields(['ed', 'sm'], { ownKids: '2' })).toEqual(fields);
   });
