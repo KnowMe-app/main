@@ -10,6 +10,7 @@ import {
   fetchUserById,
   ensureOwnAvatarCacheControl,
   normalizeStoredDates,
+  readOwnCardHidden,
   readOwnCardLikedAudience,
   rememberOwnLikedAudience,
   setOwnLikedAudienceEntries,
@@ -3647,6 +3648,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   const hideProfile = async () => {
     const wasLikedAudience = isLikedAudienceProfile(stateRef.current);
     const wasVisible = stateRef.current.publish === true || wasLikedAudience;
+    const { publish: previousPublish, publishAudience: previousAudience } = stateRef.current;
+    const ownerUid = userId || stateRef.current.userId;
     const nextState = { ...stateRef.current, publish: false, publishAudience: NOBODY_AUDIENCE };
     stateRef.current = nextState;
     setState(nextState);
@@ -3654,9 +3657,18 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     try {
       await savePublication(nextState, ['publish', 'publishAudience']);
       if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
+      // Відмову бази на картці її писач ковтає (`syncMatchingCardIndex`), а
+      // «анкету не бачитиме ніхто» мусить бути правдою — тож перечитуємо.
+      if (!isAdminEditor && !(await readOwnCardHidden(ownerUid))) throw new Error('card is still visible');
       announcePublication(wasVisible ? 'Анкету знято з публікації' : 'Анкету не бачитиме ніхто');
     } catch (error) {
       console.error('hide profile error', error);
+      // Кнопка лишається, щоб спробувати ще раз: екран не каже «Зараз так».
+      if (stateRef.current.publishAudience === NOBODY_AUDIENCE) {
+        const restored = { ...stateRef.current, publish: previousPublish, publishAudience: previousAudience };
+        stateRef.current = restored;
+        setState(restored);
+      }
       toast.error(uiText('Не вдалося зняти анкету з публікації. Спробуйте ще раз', language));
     }
   };
