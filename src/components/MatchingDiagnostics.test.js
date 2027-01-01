@@ -1,8 +1,8 @@
 import { buildPhoneIndex, collectProfileIssues, normalizePhoneDigits } from './MatchingDiagnostics';
 
 const thisYear = new Date().getFullYear();
-// The helper picks a day already past this year, so the computed age is exact.
-const birthFor = age => `15.01.${thisYear - age}`;
+// 1 January: on any day of the year the birthday has already passed, so the age is exact.
+const birthFor = age => `01.01.${thisYear - age}`;
 
 describe('matching admin diagnostics', () => {
   it('reports a profile with no photo', () => {
