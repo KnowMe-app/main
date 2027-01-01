@@ -10,16 +10,16 @@ jest.mock('../config', () => ({ auth: { currentUser: null }, database: {}, stora
  */
 describe('getOverlayEntryStyle', () => {
   it('стороння пропозиція — лише інший колір тексту, без плашки', () => {
-    expect(getOverlayEntryStyle({ editorUserId: 'other', value: '+' }, 'me')).toEqual({ color: '#ffe27a' });
+    expect(getOverlayEntryStyle({ editorUserId: 'other', value: '+' }, 'me')).toEqual({ color: 'var(--km-proposal-foreign)' });
   });
 
-  it('власна пропозиція — мʼятний колір', () => {
-    expect(getOverlayEntryStyle({ editorUserId: 'me', value: '+' }, 'me')).toEqual({ color: '#a6f7c8' });
+  it('власна пропозиція — зелений колір', () => {
+    expect(getOverlayEntryStyle({ editorUserId: 'me', value: '+' }, 'me')).toEqual({ color: 'var(--km-proposal-own)' });
   });
 
   it('стороннє видалення — червоний закреслений текст', () => {
     expect(getOverlayEntryStyle({ editorUserId: 'other', isDeleted: true }, 'me'))
-      .toEqual({ color: '#ffb4b4', textDecoration: 'line-through' });
+      .toEqual({ color: 'var(--km-danger)', textDecoration: 'line-through' });
   });
 });
 

@@ -43,14 +43,29 @@ const Banner = styled.section`
   overflow: hidden;
 `;
 
-const BannerHead = styled.div`
+// Згорнута черга — один рядок: вона горить, доки не порожня, але пів екрана
+// над щоденним списком для цього не потрібно.
+const BannerHead = styled.button`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   font-size: 14px;
   font-weight: 700;
   color: var(--km-danger, #b3261e);
+`;
+
+const BannerToggle = styled.span`
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
 `;
 
 const BannerNote = styled.p`
@@ -414,6 +429,7 @@ export const AccountDeletionQueue = () => {
   const [busyUid, setBusyUid] = useState('');
   const [busyKind, setBusyKind] = useState('');
   const [confirmUid, setConfirmUid] = useState('');
+  const [open, setOpen] = useState(false);
   // Плани аналізу за uid: кнопка «Видалити» зʼявляється лише під планом.
   const [plans, setPlans] = useState({});
   const confirmTimerRef = useRef(null);
@@ -508,17 +524,23 @@ export const AccountDeletionQueue = () => {
 
   return (
     <Banner data-testid="account-deletions" role="status">
-      <BannerHead>
-        Видалені акаунти чекають очищення бази
+      <BannerHead
+        type="button"
+        aria-expanded={open}
+        data-testid="account-deletions-toggle"
+        onClick={() => setOpen(prev => !prev)}
+      >
+        Очистити видалені акаунти
         <ToolCount>{items.length}</ToolCount>
+        <BannerToggle>{open ? 'Сховати' : 'Показати'}</BannerToggle>
       </BannerHead>
-      <BannerNote>
+      {open && <BannerNote>
         Людина видалила свій акаунт: вхід уже неможливий, анкету знято зі стрічки. Лишилось
         прибрати саму картку й усі її звʼязки. Спершу «Проаналізувати» — побачите, з яких
         колекцій і що саме буде видалено; лише тоді стане доступне видалення.
         {!canPurge && ' Видалення запускає повний адмін.'}
-      </BannerNote>
-      {items.map(item => {
+      </BannerNote>}
+      {open && items.map(item => {
         const busy = busyUid === item.uid;
         const confirming = confirmUid === item.uid;
         const roles = describeRoles(item.role);

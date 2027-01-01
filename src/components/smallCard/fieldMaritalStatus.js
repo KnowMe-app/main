@@ -1,4 +1,5 @@
 import { AttentionDiv } from 'components/styles';
+import { factTone } from './cardStyles';
 import { formatValueVersions } from './valueVersions';
 
 export const formatMaritalStatus = value => {
@@ -26,6 +27,6 @@ export const formatMaritalStatus = value => {
 export const fieldMaritalStatus = maritalStatus => {
   const text = formatValueVersions(maritalStatus, formatMaritalStatus);
   return text ? (
-    <AttentionDiv style={{ backgroundColor: 'orange' }}>{text}</AttentionDiv>
+    <AttentionDiv style={factTone('orange')}>{text}</AttentionDiv>
   ) : null;
 };

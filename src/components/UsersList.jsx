@@ -1,9 +1,10 @@
 import React from 'react';
-import { coloredCard, FadeContainer } from './styles';
+import { roleCard, FadeContainer } from './styles';
 import { auth, fetchUserComment, makeNewUser } from './config';
 import { TopBlock } from './smallCard/renderTopBlock';
 import { btnCompare } from './smallCard/btnCompare';
 import { btnMore } from './smallCard/btnMore';
+import { quietIconButtonStyle } from './smallCard/cardStyles';
 import { renderAllFields } from './ProfileForm';
 import { CardBackendExtras } from './CardBackendExtras';
 // import { btnExportUsers } from './topBtns/btnExportUsers';
@@ -16,7 +17,6 @@ import { comparisonValuesForKey, currentPersonalComment } from 'utils/comparison
 import { isAdminUid } from 'utils/accessLevel';
 import { dropEntriesPresentInCard, loadListOverlayAdditions } from 'utils/listOverlayAdditions';
 
-const PROPOSAL_GRADIENT_INDEX = 1; // фіолетово-синій у `gradients`
 const EMPTY_OVERLAY_ADDITIONS = Object.freeze({});
 
 // Доповнення редакторів у картці списку — лише адміну (`listOverlayAdditions`):
@@ -41,22 +41,6 @@ const useListOverlayAdditions = (userData, provided) => {
   }, [provided, enabled, loaded, cardId, userData]);
 };
 
-export const cardActionButtonStyle = {
-  width: '30px',
-  height: '30px',
-  minHeight: '30px',
-  flex: '0 0 30px',
-  padding: 0,
-  border: 'none',
-  borderRadius: '9px',
-  color: '#fff',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  boxShadow: '0 3px 8px rgba(17, 24, 39, 0.25)',
-};
-
-// Компонент для рендерингу картки користувача
 const UserCard = ({
   userData,
   setUsers,
@@ -86,14 +70,10 @@ const UserCard = ({
   const [isStimulationScheduleVisible, setIsStimulationScheduleVisible] = React.useState(false);
   const role = userData?.role || userData?.userRole;
   const overlayFieldAdditions = useListOverlayAdditions(userData, providedOverlayFieldAdditions);
-  // Без ролі тло випадкове, і на світло-помаранчевому жовтий та мʼятний текст
-  // пропозицій не читається. Картка з пропозиціями бере темний градієнт.
-  const hasProposedValues = isDraftProfileRecord(userData) || Object.keys(overlayFieldAdditions).length > 0;
-  const surface = role || (hasProposedValues ? PROPOSAL_GRADIENT_INDEX : undefined);
 
   return (
     <div>
-      <div style={{ ...coloredCard(surface), marginBottom: '8px' }}>
+      <div style={roleCard(role)}>
         <TopBlock
           userData={userData}
           setUsers={setUsers}
@@ -121,7 +101,7 @@ const UserCard = ({
         />
       </div>
       {shouldShowSchedule && isStimulationScheduleVisible && (
-        <div style={{ ...coloredCard(surface), marginBottom: '8px' }}>
+        <div style={roleCard(role)}>
           <StimulationSchedule
             userData={scheduleUserData}
             setUsers={setUsers}
@@ -236,10 +216,10 @@ const JsonStateCard = ({ userData, foundCards = [], compareButton }) => {
   ));
   const uniqueFields = listJsonUniqueFields(userData, cardsWithNotes);
   return (
-  <div style={{ padding: '10px', color: 'white', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+  <div style={{ padding: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '12px' }}>
       <strong>з файлу #{userData._jsonGroup}</strong>
-      <span style={{ background: 'rgba(0,0,0,0.35)', padding: '1px 6px', borderRadius: '6px' }}>не збережено</span>
+      <span style={{ background: 'var(--km-fill)', padding: '1px 6px', borderRadius: '6px' }}>не збережено</span>
     </div>
     {uniqueFields.length === 0 && (
       <div style={{ fontSize: '12px', opacity: 0.85 }}>Усі дані з файлу вже є в знайденій картці</div>
@@ -324,12 +304,12 @@ const UsersList = ({
     <div style={styles.container}>
       {groupEntries(entries).map(({ group, items }) => {
         const rendered = items.map(([userId, userData, index]) => {
-        const entryRole = userData?.role || userData?.userRole;
         return (
         <FadeContainer
           key={userId}
           className={`fade-in${userData._pendingRemove ? ' fade-out' : ''}`}
-          style={{ ...coloredCard(entryRole || index) }}
+          // Поверхню малює сама картка; порожня заготовка й картка з файлу своєї не мають.
+          style={isJsonStateCard(userData) || userData._notFound ? roleCard() : { width: '100%' }}
           onAnimationEnd={() => {
             if (userData._pendingRemove) {
               setUsers(prev => {
@@ -353,7 +333,7 @@ const UsersList = ({
                 setShowInfoModal,
                 setCompare,
                 usersRef,
-                { ...cardActionButtonStyle, backgroundColor: 'purple' },
+                quietIconButtonStyle,
                 undefined,
                 onOpenComparedCard,
               )}
@@ -365,13 +345,12 @@ const UsersList = ({
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                color: 'white',
               }}
             >
               <span>{userData.searchVal}</span>
               <svg onClick={() => handleCreate(userData)} width="40" height="40" viewBox="0 0 40 40" style={{ cursor: 'pointer' }}>
-                <rect x="18" y="8" width="4" height="24" fill="white" />
-                <rect x="8" y="18" width="24" height="4" fill="white" />
+                <rect x="18" y="8" width="4" height="24" fill="currentColor" />
+                <rect x="8" y="18" width="24" height="4" fill="currentColor" />
               </svg>
             </div>
           ) : (
@@ -398,14 +377,14 @@ const UsersList = ({
                     setShowInfoModal,
                     setCompare,
                     usersRef,
-                    { ...cardActionButtonStyle, backgroundColor: 'purple' },
+                    quietIconButtonStyle,
                     undefined,
                     onOpenComparedCard,
                   )}
                   {btnMore(
                     userData,
                     onOpenMoreActions,
-                    { ...cardActionButtonStyle, backgroundColor: '#1976d2' },
+                    quietIconButtonStyle,
                   )}
                 </>
               }

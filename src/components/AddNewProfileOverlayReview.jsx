@@ -17,7 +17,8 @@ import {
   describeCard, forgetReviewedCard, openProposalReviewQueue, readUnsentReviewEdits, subscribeSettledReviewEdits,
 } from './proposalReviewQueueLoader';
 import { Pagination } from './Pagination';
-import { UserCard, cardActionButtonStyle } from './UsersList';
+import { UserCard } from './UsersList';
+import { quietIconButtonStyle } from './smallCard/cardStyles';
 import { btnMore } from './smallCard/btnMore';
 import { ToolButton, ToolCount, ToolDrawerNote } from './AddNewProfileAdminPanel.styled';
 
@@ -84,12 +85,13 @@ const CardMeta = styled.div`
   overflow-wrap: anywhere;
 `;
 
-// `coloredCard` несе зовнішні відступи списку; у рамці черги вони лишали б
-// білу смугу над кольоровим блоком.
+// `roleCard` несе власну рамку й відступ списку; картка черги рамку вже має.
 const CardBody = styled.div`
   & > div > div {
-    margin-top: 0 !important;
     margin-bottom: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
   }
 `;
 
@@ -227,7 +229,7 @@ const ReviewCardBody = ({ card, fields, cardProps }) => {
         userData={card}
         overlayFieldAdditions={fields}
         describeOtherOverlayField={labelForField}
-        actions={btnMore(card, onOpenMoreActions, { ...cardActionButtonStyle, backgroundColor: '#1976d2' })}
+        actions={btnMore(card, onOpenMoreActions, quietIconButtonStyle)}
       />
     </CardBody>
   );

@@ -62,7 +62,7 @@ import {
   addMatchingSearchQuery,
   saveMyCardComment,
 } from './config';
-import { CardListPanel } from './CardListPanel';
+import { CardListPanel, CardListSummary } from './CardListPanel';
 import {
   CARD_LIST_FILTER,
   DEFAULT_CARD_LIST_QUERY,
@@ -143,18 +143,15 @@ import {
 } from './cardListHistory';
 import InfoModal, { ModalTitle, ModalText, ModalActionRow, ModalDangerButton, ModalGhostButton } from './InfoModal';
 
-import { color, coloredCard, uiTokens } from './styles';
+import { color, roleCard, uiTokens } from './styles';
 import { useProfileEditHistory } from 'hooks/useProfileEditHistory';
 import { ADMIN_CARD_RETURN_BACK_STATE } from './EditProfileRedirect';
 import {
   ProfileHistoryButtons,
   TopButtons,
   TopButtonsGroup,
-  TopToggleButton,
-  TopToggleStatus,
 } from './ProfileEditTopBar';
 import { ProfileDotsMenu } from './ProfileDotsMenu';
-import { KmIconButton } from './styles/knowme';
 //import { formatPhoneNumber } from './inputValidations';
 import { UsersList } from './UsersList';
 import {
@@ -462,22 +459,62 @@ const MatchingMiniMeta = styled.div`
   margin-top: 2px;
 `;
 
+// Відкрита анкета — вузька колонка форми, а список на десктопі займає ширину:
+// керування ліворуч, картки праворуч (`ListLayout`).
 const InnerContainer = styled.div`
-  max-width: 560px;
+  max-width: ${({ $wide }) => ($wide ? '1160px' : '560px')};
   width: 100%;
   box-sizing: border-box;
-  background-color: var(--km-card);
+  background-color: ${({ $wide }) => ($wide ? 'transparent' : 'var(--km-card)')};
   padding: 16px;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: ${({ $wide }) => ($wide ? 'none' : '0 4px 8px rgba(0, 0, 0, 0.1)')};
   border-radius: 8px;
 
   @media (max-width: 768px) {
     // Медіа-запит для пристроїв з шириною екрану до 768px
     background-color: ${uiTokens.colors.pageBg};
-    box-shadow: 0 4px 8px var(--km-border);
+    box-shadow: ${({ $wide }) => ($wide ? 'none' : '0 4px 8px var(--km-border)')};
     border-radius: 0;
     padding: 0;
   }
+`;
+
+const ListLayout = styled.div`
+  display: flex;
+  flex-direction: column;
+
+  @media (min-width: 900px) {
+    display: grid;
+    grid-template-columns: 272px minmax(0, 1fr);
+    align-items: start;
+    gap: 0 20px;
+  }
+`;
+
+// На телефоні обгортки немає (`display: contents`), і «Інструменти» стають під
+// список: між панеллю й картками, якими вона керує, вони їх розривали.
+const ListSide = styled.aside`
+  display: contents;
+
+  @media (min-width: 900px) {
+    display: block;
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+`;
+
+const ListMain = styled.div`
+  min-width: 0;
+`;
+
+// Ціна сторінки цікавить рідко, тож стоїть під картками, а не над ними.
+const ListStatsNote = styled.p`
+  margin: 0 4px 12px;
+  font-size: 11px;
+  color: var(--km-muted);
+  overflow-wrap: anywhere;
 `;
 
 
@@ -766,17 +803,34 @@ const SearchFiltersToggle = styled.label`
   }
 `;
 
+const ServiceToggle = styled.label`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--km-text);
+  cursor: pointer;
+
+  input[type='checkbox'] {
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--km-accent);
+  }
+`;
+
 const SearchBarRow = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-bottom: 8px;
 `;
 
 const SearchSettingsButton = styled.button`
-  width: 38px;
-  height: 38px;
-  border: 1.5px solid ${({ $active }) => ($active ? 'var(--km-accent)' : 'var(--km-border)')};
-  border-radius: 8px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid ${({ $active }) => ($active ? 'var(--km-accent)' : 'var(--km-border)')};
+  border-radius: 12px;
   background: ${({ $active }) => ($active ? 'var(--km-accent-light)' : 'var(--km-card)')};
   display: inline-flex;
   align-items: center;
@@ -5860,58 +5914,17 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const handleRedoProfileChanges = () => applyHistoryStep(takeRedoProfileChange());
   return (
     <Container>
-      <InnerContainer>
-        {isLoggedIn && (
+      <InnerContainer $wide={!state.userId}>
+        {isLoggedIn && state.userId && (
           <TopButtons>
             <TopButtonsGroup>
-            {state.userId && (
               <ProfileHistoryButtons
                 onUndo={handleUndoProfileChanges}
                 onRedo={handleRedoProfileChanges}
                 canUndo={canUndoChanges}
                 canRedo={canRedoChanges}
               />
-            )}
-            <TopToggleButton
-              type="button"
-              $active={extendedMode}
-              aria-pressed={extendedMode}
-              title={extendedMode ? 'Сховати стрілки переходу до backend на полях' : 'Показати стрілки переходу до backend на полях'}
-              aria-label={extendedMode ? 'Сховати стрілки переходу до backend на полях' : 'Показати стрілки переходу до backend на полях'}
-              onClick={handleExtendedModeToggle}
-            >
-              🧭
-              <TopToggleStatus>{extendedMode ? 'EXT' : 'STD'}</TopToggleStatus>
-            </TopToggleButton>
-            <TopToggleButton
-              type="button"
-              $active={downloadSizeToastsEnabled}
-              aria-pressed={downloadSizeToastsEnabled}
-              title={
-                downloadSizeToastsEnabled
-                  ? 'Вимкнути тости щодо розміру завантаження файлів'
-                  : 'Увімкнути тости щодо розміру завантаження файлів'
-              }
-              aria-label={
-                downloadSizeToastsEnabled
-                  ? 'Вимкнути тости щодо розміру завантаження файлів'
-                  : 'Увімкнути тости щодо розміру завантаження файлів'
-              }
-              onClick={handleDownloadSizeToastsToggle}
-            >
-              📦
-              <TopToggleStatus>{downloadSizeToastsEnabled ? 'ON' : 'OFF'}</TopToggleStatus>
-            </TopToggleButton>
             </TopButtonsGroup>
-            <KmIconButton
-              type="button"
-              aria-label="Відкрити меню профілю"
-              onClick={() => {
-                setShowInfoModal('dotsMenu');
-              }}
-            >
-              ⋮
-            </KmIconButton>
           </TopButtons>
         )}
 
@@ -5921,6 +5934,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
             searchFunc={searchUsersCollectionInRTDB}
             allowJsonProfileList
             jsonUploadInputId={JSON_PROFILE_LIST_INPUT_ID}
+            placeholder="Імʼя, телефон, нік або ID"
             search={search}
             setSearch={value => {
               setSearch(value);
@@ -5995,6 +6009,21 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.22.52.73.86 1.3.99H21a2 2 0 1 1 0 4h-.3c-.57.13-1.08.47-1.3 1.01z" />
             </svg>
           </SearchSettingsButton>
+          {isLoggedIn && (
+            <SearchSettingsButton
+              type="button"
+              aria-label="Відкрити меню профілю"
+              onClick={() => {
+                setShowInfoModal('dotsMenu');
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="1.7" />
+                <circle cx="12" cy="12" r="1.7" />
+                <circle cx="12" cy="19" r="1.7" />
+              </svg>
+            </SearchSettingsButton>
+          )}
         </SearchBarRow>
 
         {showSearchOptions && (
@@ -6035,11 +6064,24 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 </span>
               </SearchFiltersToggle>
             </SearchScopeBlock>
+            <SearchScopeBlock>
+              <SearchScopeBlockHeader>
+                <SearchScopeBlockTitle>Службові перемикачі</SearchScopeBlockTitle>
+              </SearchScopeBlockHeader>
+              <ServiceToggle>
+                <input type="checkbox" checked={extendedMode} onChange={handleExtendedModeToggle} />
+                <span>Стрілки переходу до backend на полях</span>
+              </ServiceToggle>
+              <ServiceToggle>
+                <input type="checkbox" checked={downloadSizeToastsEnabled} onChange={handleDownloadSizeToastsToggle} />
+                <span>Повідомлення про розмір завантажених файлів</span>
+              </ServiceToggle>
+            </SearchScopeBlock>
           </SearchScopeContainer>
         )}
         {isResolvingEditMode ? null : state.userId ? (
           <>
-            <div style={{ ...coloredCard(), marginBottom: '8px' }}>
+            <div style={roleCard(state.role || state.userRole)}>
               <TopBlock
                 userData={state}
                 setUsers={setUsers}
@@ -6100,7 +6142,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               <PregnancyTimeline cardId={state.userId} />
             )}
             {shouldShowSchedule && isStimulationScheduleVisible && state && (
-              <div style={{ ...coloredCard(), marginBottom: '8px' }}>
+              <div style={roleCard(state.role || state.userRole)}>
               <StimulationSchedule
                 userData={scheduleUserData}
                 setUsers={setUsers}
@@ -6220,16 +6262,14 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               черга не порожня (`AddNewProfileAccountDeletions`).
             */}
             {isAdmin && <AccountDeletionQueue />}
+            <ListLayout>
+            <ListSide>
             <CardListPanel
               selection={cardListSelection}
               onSelect={handleCardListSelectionChange}
               view={listPanelView}
               specialViews={listPanelSpecialViews}
-              status={{ loading: searchLoading, count: renderVisibleIds.length, hasMore }}
-              searchText={(lastSearchBarQuery || search || '').trim()}
-              searchFiltersApplied={useSearchResultFilters}
               onRefresh={() => openCardList(cardListQuery, { refresh: true })}
-              statsText={cardListStatsText}
               filterChips={activeListFilterChips}
               filtersOpen={isListFiltersOpen}
               onToggleFilters={() => setIsListFiltersOpen(prev => !prev)}
@@ -6266,111 +6306,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 </StimulationRow>
               )}
             </CardListPanel>
-            {/* «Нічого не знайдено» — відповідь пошуку, тож стоїть там, де стоїть
-                видача: під панеллю, а не над нею. */}
-            {userNotFound && (
-              <EmptySearchResult>
-                {hasSearched && <span>Нічого не знайдено.</span>}
-                <ToolButton
-                  type="button"
-                  $tone="primary"
-                  onClick={handleAddUser}
-                  disabled={adding}
-                  title="Завести картку з набраного в пошуку"
-                >
-                  {adding ? <BrandLoader size="inline" onAccent label="Створюємо…" /> : '+ Створити картку'}
-                </ToolButton>
-              </EmptySearchResult>
-            )}
-            <input
-              ref={excelImportInputRef}
-              type="file"
-              accept=".xls,.xlsx"
-              style={{ display: 'none' }}
-              onChange={handleExcelProfilesUpload}
-            />
-            <input
-              ref={localNodeFilesInputRef}
-              type="file"
-              accept="application/json,.json"
-              multiple
-              style={{ display: 'none' }}
-              onChange={handleLocalNodeFilesSelected}
-            />
-            {currentFilter === OVERLAY_REVIEW_FILTER && (
-              <ProposalReviewQueue
-                onOpenCard={handleOpenProfileById}
-                onOpenDraft={cardId => navigate(`/matching/create-profile?cardId=${encodeURIComponent(cardId)}`)}
-                readOnly={!canGrantProfilePrivileges(auth.currentUser?.uid)}
-                page={proposalQueuePage}
-                onPageChange={setProposalQueuePage}
-                cardProps={{
-                  setSearch,
-                  setState,
-                  setShowInfoModal,
-                  setUserIdToDelete,
-                  onOpenMoreActions: openMoreActionsModal,
-                  onOpenMedications: openMedicationsModal,
-                  favoriteUsers: favoriteUsersData,
-                  setFavoriteUsers: setFavoriteUsersData,
-                  dislikeUsers: dislikeUsersData,
-                  setDislikeUsers: setDislikeUsersData,
-                  currentFilter,
-                  isDateInRange,
-                }}
-              />
-            )}
-            {currentFilter === CARD_LIST_FILTER && !searchListIsolated && !searchLoading && !hasMore
-              && countObjectKeys(users) === 0 && (
-              // Порожній список мусить сказати, що він порожній і чому: голе
-              // місце під панеллю читалось як «ще вантажиться».
-              <EmptySearchResult data-testid="card-list-empty">
-                <span>
-                  «{describeCardListSelection(cardListSelection)}» — карток немає.
-                  {activeListFilterChips.length > 0 ? ' Спробуйте зняти фільтри.' : ''}
-                </span>
-              </EmptySearchResult>
-            )}
-            {!userNotFound && currentFilter !== OVERLAY_REVIEW_FILTER && (
-              <>
-                <UsersList
-                  setCompare={value => {
-                    if (value === null) comparisonScrollRef.current = 0;
-                    setCompare(value);
-                  }}
-                  onOpenComparedCard={openComparedCard}
-                  setShowInfoModal={setShowInfoModal}
-                  onOpenMoreActions={openMoreActionsModal}
-                  users={paginatedUsersWithPhotos}
-                  onOpenMedications={openMedicationsModal}
-                  favoriteUsers={favoriteUsersData}
-                  setFavoriteUsers={setFavoriteUsersData}
-                  dislikeUsers={dislikeUsersData}
-                  setDislikeUsers={setDislikeUsersData}
-                  setUsers={setUsers}
-                  setSearch={setSearch}
-                  setState={setState}
-                setUserIdToDelete={setUserIdToDelete}
-                currentFilter={currentFilter}
-                isDateInRange={isDateInRange}
-                renderCardFooter={renderSearcherFooter}
-              />
-                {/* Пагінація без жодної картки («1 / 2» над порожнім місцем)
-                    обіцяла другу сторінку того, чого ще не відкрили. Але
-                    порожня сторінка зі вузьким фільтром буває й посеред
-                    колекції: двигун упирається в стелю кругів і каже
-                    `hasMore`, — тоді «далі» лишається єдиним шляхом до
-                    карток за курсором, і ховати його не можна. */}
-                {(renderVisibleIds.length > 0 || (hasMore && listPanelView !== 'idle' && !searchLoading)) && (
-                  <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={handlePageChange} />
-                )}
-              </>
-            )}
-            {/*
-              «Інструменти» — під списком: панель над карткою керує саме
-              списком, і згорнута консоль між ними розривала одне з другим.
-            */}
-            <ConsolePanel>
+            <ConsolePanel style={{ order: 1 }}>
               <ConsoleHeader
                 type="button"
                 $open={isAdminConsoleOpen}
@@ -6590,7 +6526,123 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                 </ConsoleBody>
               )}
             </ConsolePanel>
-            {/* Передача користувачів у UsersList */}
+            </ListSide>
+            <ListMain>
+            <CardListSummary
+              selection={cardListSelection}
+              view={listPanelView}
+              specialViews={listPanelSpecialViews}
+              status={{ loading: searchLoading, count: renderVisibleIds.length, hasMore }}
+              searchText={(lastSearchBarQuery || search || '').trim()}
+              searchFiltersApplied={useSearchResultFilters}
+              hasFilters={activeListFilterChips.length > 0}
+              onRefresh={() => openCardList(cardListQuery, { refresh: true })}
+            />
+            {/* «Нічого не знайдено» — відповідь пошуку, тож стоїть там, де стоїть
+                видача: під панеллю, а не над нею. */}
+            {userNotFound && (
+              <EmptySearchResult>
+                {hasSearched && <span>Нічого не знайдено.</span>}
+                <ToolButton
+                  type="button"
+                  $tone="primary"
+                  onClick={handleAddUser}
+                  disabled={adding}
+                  title="Завести картку з набраного в пошуку"
+                >
+                  {adding ? <BrandLoader size="inline" onAccent label="Створюємо…" /> : '+ Створити картку'}
+                </ToolButton>
+              </EmptySearchResult>
+            )}
+            <input
+              ref={excelImportInputRef}
+              type="file"
+              accept=".xls,.xlsx"
+              style={{ display: 'none' }}
+              onChange={handleExcelProfilesUpload}
+            />
+            <input
+              ref={localNodeFilesInputRef}
+              type="file"
+              accept="application/json,.json"
+              multiple
+              style={{ display: 'none' }}
+              onChange={handleLocalNodeFilesSelected}
+            />
+            {currentFilter === OVERLAY_REVIEW_FILTER && (
+              <ProposalReviewQueue
+                onOpenCard={handleOpenProfileById}
+                onOpenDraft={cardId => navigate(`/matching/create-profile?cardId=${encodeURIComponent(cardId)}`)}
+                readOnly={!canGrantProfilePrivileges(auth.currentUser?.uid)}
+                page={proposalQueuePage}
+                onPageChange={setProposalQueuePage}
+                cardProps={{
+                  setSearch,
+                  setState,
+                  setShowInfoModal,
+                  setUserIdToDelete,
+                  onOpenMoreActions: openMoreActionsModal,
+                  onOpenMedications: openMedicationsModal,
+                  favoriteUsers: favoriteUsersData,
+                  setFavoriteUsers: setFavoriteUsersData,
+                  dislikeUsers: dislikeUsersData,
+                  setDislikeUsers: setDislikeUsersData,
+                  currentFilter,
+                  isDateInRange,
+                }}
+              />
+            )}
+            {currentFilter === CARD_LIST_FILTER && !searchListIsolated && !searchLoading && !hasMore
+              && countObjectKeys(users) === 0 && (
+              // Порожній список мусить сказати, що він порожній і чому: голе
+              // місце під панеллю читалось як «ще вантажиться».
+              <EmptySearchResult data-testid="card-list-empty">
+                <span>
+                  «{describeCardListSelection(cardListSelection)}» — карток немає.
+                  {activeListFilterChips.length > 0 ? ' Спробуйте зняти фільтри.' : ''}
+                </span>
+              </EmptySearchResult>
+            )}
+            {!userNotFound && currentFilter !== OVERLAY_REVIEW_FILTER && (
+              <>
+                <UsersList
+                  setCompare={value => {
+                    if (value === null) comparisonScrollRef.current = 0;
+                    setCompare(value);
+                  }}
+                  onOpenComparedCard={openComparedCard}
+                  setShowInfoModal={setShowInfoModal}
+                  onOpenMoreActions={openMoreActionsModal}
+                  users={paginatedUsersWithPhotos}
+                  onOpenMedications={openMedicationsModal}
+                  favoriteUsers={favoriteUsersData}
+                  setFavoriteUsers={setFavoriteUsersData}
+                  dislikeUsers={dislikeUsersData}
+                  setDislikeUsers={setDislikeUsersData}
+                  setUsers={setUsers}
+                  setSearch={setSearch}
+                  setState={setState}
+                setUserIdToDelete={setUserIdToDelete}
+                currentFilter={currentFilter}
+                isDateInRange={isDateInRange}
+                renderCardFooter={renderSearcherFooter}
+              />
+                {/* Пагінація без жодної картки («1 / 2» над порожнім місцем)
+                    обіцяла другу сторінку того, чого ще не відкрили. Але
+                    порожня сторінка зі вузьким фільтром буває й посеред
+                    колекції: двигун упирається в стелю кругів і каже
+                    `hasMore`, — тоді «далі» лишається єдиним шляхом до
+                    карток за курсором, і ховати його не можна. */}
+                {(renderVisibleIds.length > 0 || (hasMore && listPanelView !== 'idle' && !searchLoading)) && (
+                  <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={handlePageChange} />
+                )}
+                {listPanelView === 'list' && cardListStatsText && (
+                  <ListStatsNote data-testid="card-list-stats">Остання сторінка: {cardListStatsText}</ListStatsNote>
+                )}
+              </>
+            )}
+            </ListMain>
+            </ListLayout>
           </div>
         )}
       </InnerContainer>

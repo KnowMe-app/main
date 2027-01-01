@@ -85,7 +85,7 @@ describe('публічні відгуки в блоці картки', () => {
     expect(source).toContain('style={publicCommentRowStyle}');
     expect(source).toContain('Публічний відгук — його бачить кожен користувач бази');
     // Три ознаки одразу: смуга збоку, власний колір тексту й імʼя автора.
-    expect(source).toContain('borderLeft: \'2px solid #7fd1a8\'');
+    expect(source).toContain('borderLeft: \'2px solid var(--km-success)\'');
     expect(source).toContain('style={publicCommentAuthorStyle}');
   });
 

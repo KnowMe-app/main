@@ -61,7 +61,9 @@ describe('AccountDeletionQueue', () => {
     analyzeDeletedAccount.mockResolvedValue({ plan: PLAN, failed: [], error: '' });
     purgeDeletedAccount.mockResolvedValue({ complete: true, failed: [], counts: { nodes: 12 }, error: '' });
     render(<AccountDeletionQueue />);
-    expect((await screen.findByTestId('account-deletions')).textContent).toContain('Оксана К.');
+    // Згорнута черга — лише рядок із кількістю.
+    fireEvent.click(await screen.findByTestId('account-deletions-toggle'));
+    expect(screen.getByTestId('account-deletions').textContent).toContain('Оксана К.');
     // До аналізу кнопки видалення немає зовсім.
     expect(screen.queryByTestId('account-deletion-purge')).toBeNull();
 
@@ -86,7 +88,8 @@ describe('AccountDeletionQueue', () => {
     listPendingAccountDeletions.mockResolvedValue({ items: [ITEM], canPurge: false, error: '' });
     analyzeDeletedAccount.mockResolvedValue({ plan: PLAN, failed: [], error: '' });
     render(<AccountDeletionQueue />);
-    expect((await screen.findByTestId('account-deletions')).textContent).toContain('Видалення запускає повний адмін');
+    fireEvent.click(await screen.findByTestId('account-deletions-toggle'));
+    expect(screen.getByTestId('account-deletions').textContent).toContain('Видалення запускає повний адмін');
     fireEvent.click(screen.getByTestId('account-deletion-analyze'));
     await screen.findByTestId('account-deletion-plan');
     expect(screen.queryByTestId('account-deletion-purge')).toBeNull();

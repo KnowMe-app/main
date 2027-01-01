@@ -3,8 +3,9 @@ import { handleChange, handleSubmit } from './actions';
 import { formatDateToDisplay, formatDateToServer } from 'components/inputValidations';
 import { generateSchedule, serializeSchedule } from '../StimulationSchedule';
 import InfoModal from 'components/InfoModal';
-import { UnderlinedInput, AttentionButton, AttentionDiv, OrangeBtn, color } from 'components/styles';
-import { compactDateButtonStyle, compactDateInputStyle, compactDateRowStyle } from './compactDateRowStyles';
+import { AttentionButton, AttentionDiv, CardChoiceButton, CardInput } from 'components/styles';
+import { compactDateInputStyle, compactDateRowStyle, compactDateTrackStyle } from './compactDateRowStyles';
+import { factTone } from './cardStyles';
 import { getExpectedDeliveryDate } from 'utils/cycleStatus';
 
 const calculateNextDate = dateString => {
@@ -426,7 +427,7 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
             }
             submittedRef.current = false;
           }}
-          style={{ backgroundColor: color.accent5 }}
+          style={factTone('orange')}
         >
           Так
         </AttentionButton>
@@ -435,7 +436,7 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
             setShowConfirm(false);
             setLocalValue(formatDateToDisplay(userData.lastCycle) || '');
           }}
-          style={{ backgroundColor: color.accent5 }}
+          style={factTone('orange')}
         >
           Ні
         </AttentionButton>
@@ -504,36 +505,28 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
 
   return (
     <React.Fragment>
-      <style>
-        {`
-      input::placeholder {
-        color: white;
-        opacity: 1;
-      }
-    `}
-      </style>
       <div style={compactDateRowStyle}>
-        <UnderlinedInput
+        <CardInput
           type="text"
           value={localValue}
-          placeholder="міс"
+          placeholder="місячні"
+          aria-label="Дата місячних"
           onChange={handleLastCycleChange}
           onBlur={handleBlur}
-          style={{ ...compactDateInputStyle, color: 'white' }}
+          style={compactDateInputStyle}
         />
-        <OrangeBtn
-          onClick={handleSetToday}
-          style={compactDateButtonStyle}
-        >
-          T
-        </OrangeBtn>
+        <div style={compactDateTrackStyle}>
+          <CardChoiceButton type="button" title="Сьогодні" onClick={handleSetToday}>
+            T
+          </CardChoiceButton>
+        </div>
         {status === 'pregnant' ? (
           <React.Fragment>
             <AttentionDiv
               onClick={handleStatusClick}
               style={{
                 cursor: 'pointer',
-                backgroundColor: 'hotpink',
+                ...factTone('pink'),
               }}
             >
               вагітна
@@ -554,12 +547,12 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
               onClick={handleStatusClick}
               style={{
                 cursor: 'pointer',
-                backgroundColor: 'orange',
+                ...factTone('orange'),
               }}
             >
               стимуляція
             </AttentionDiv>
-            <AttentionButton onClick={saveSchedule} style={{ backgroundColor: 'orange' }}>
+            <AttentionButton onClick={saveSchedule} style={factTone('orange')}>
               ↻
             </AttentionButton>
           </div>
@@ -568,7 +561,6 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
             onClick={handleStatusClick}
             style={{
               cursor: 'pointer',
-              color: 'white',
             }}
           >
             {cycleDay ? `${cycleDay}д місячні` : 'місячні'}
@@ -576,7 +568,7 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
         )}
         {status !== 'pregnant' && nextCycle && (
           <React.Fragment>
-            <span style={{ color: 'white' }}>-</span>
+            <span>далі</span>
             <AttentionButton
               onClick={() =>
                 handleChange(
@@ -589,7 +581,7 @@ export const FieldLastCycle = ({ userData, setUsers, setState, submitOptions = {
                   submitOptions,
                 )
               }
-              style={{ backgroundColor: '#007BFF' }}
+              style={factTone('blue')}
             >
               {nextCycle.slice(0, 5)}
             </AttentionButton>

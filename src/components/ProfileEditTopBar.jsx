@@ -3,7 +3,7 @@ import styled from 'styled-components';
 import { uiTokens } from './styles';
 
 // Верхній рядок картки адміна на `AddNewProfile`: «Назад / Вперед» (відміна
-// правок, як у Word) і перемикачі. Картку з посилань `/edit/:userId`
+// правок, як у Word). Картку з посилань `/edit/:userId`
 // (Telegram-сповіщення) відкриває той самий екран — `EditProfileRedirect`.
 
 export const TopButtons = styled.div`
@@ -62,23 +62,6 @@ export const EditActionButton = styled.button`
 const EditActionIcon = styled.svg`
   width: 20px;
   height: 20px;
-`;
-
-export const TopToggleButton = styled(EditActionButton)`
-  width: auto;
-  min-width: 40px;
-  padding: 0 10px;
-  gap: 6px;
-  color: var(--km-accent);
-  background-color: ${({ $active }) => ($active ? 'var(--km-accent-light)' : 'transparent')};
-  border-color: ${({ $active }) => ($active ? 'var(--km-accent-mid)' : 'transparent')};
-  font-size: 13px;
-  font-weight: 700;
-`;
-
-export const TopToggleStatus = styled.span`
-  font-size: 11px;
-  font-weight: 700;
 `;
 
 export const ProfileHistoryButtons = ({ onUndo, onRedo, canUndo, canRedo }) => (

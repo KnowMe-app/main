@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Document,
@@ -14,6 +14,7 @@ import {
   ensurePdfFontsRegistered, formatDisplayDate, pdfBaseStyles, sanitizePdfText, SummaryCard, TitleBlock,
 } from '../pdfTheme';
 import { ensurePdfAgencyConfigLoaded } from '../pdfAgency';
+import { getAdminRoleColor } from '../styles';
 import { btnDel } from './btnDel';
 import { btnExport } from './btnExport';
 import { btnEdit } from './btnEdit';
@@ -30,7 +31,7 @@ import { FieldLastCycle } from './fieldLastCycle';
 import { FieldComment } from './FieldComment';
 import { ValueSource } from './ValueSource';
 import Photos from '../Photos';
-import { compactDateButtonStyle } from './compactDateRowStyles';
+import { quietIconButtonActiveStyle, quietIconButtonStyle } from './cardStyles';
 import { utilCalculateAge } from './utilCalculateAge';
 import { fieldBirth } from './fieldBirth';
 import { fieldBlood } from './fieldBlood';
@@ -81,54 +82,18 @@ import {
 import { buildRtdbConsoleLink } from '../profileFormNodeBlocks';
 import { PHOTO_HYDRATION_SOURCE } from 'utils/profilePhotoHydration';
 
-// The block always draws its own frame now, so it reads as a card wherever it
-// is placed instead of bleeding into the page behind it.
+// Поверхню й рамку малює обгортка (`roleCard`); тут лише відступи.
 const topBlockContainerStyle = {
-  padding: '8px',
+  padding: '12px',
   position: 'relative',
   boxSizing: 'border-box',
   width: '100%',
   minWidth: 0,
-  overflow: 'hidden',
-  backgroundSize: 'cover',
-  backgroundPosition: 'center',
-  backgroundRepeat: 'no-repeat',
-  isolation: 'isolate',
-  border: '1px solid rgba(255, 255, 255, 0.18)',
-  borderRadius: 'var(--km-radius, 14px)',
+  fontSize: '14px',
+  lineHeight: 1.45,
 };
 
-// Its chips, badges and captions are white-on-colour, built for the gradient
-// card the matching list puts behind it. Dropped onto a plain (or light) page -
-// an admin screen, a review panel - that text used to disappear, so the block
-// paints its own surface whenever nothing behind it does. Radius, border and
-// shadow follow the My Profile card tokens.
-const topBlockOwnSurfaceStyle = {
-  background: 'linear-gradient(135deg, #2f2a3c 0%, #3d3550 55%, #4b4266 100%)',
-  border: '1px solid var(--km-border, rgba(255, 255, 255, 0.18))',
-  boxShadow: 'var(--km-shadow, 0 10px 24px rgba(17, 24, 39, 0.18))',
-  color: '#fff',
-};
-
-// Walks up from the block to the first ancestor that actually paints
-// something: a gradient (the role-coloured card) counts as painted, a solid
-// colour is judged by its luminance, and nothing at all means the block is on
-// bare page background.
-const findPaintedAncestorSurface = element => {
-  let node = element;
-  while (node && node.nodeType === 1) {
-    const style = window.getComputedStyle(node);
-    if (style.backgroundImage && style.backgroundImage !== 'none') return 'colored';
-    const background = style.backgroundColor;
-    if (background && background !== 'transparent' && !/^rgba\(0,\s*0,\s*0,\s*0\)$/.test(background)) {
-      return getContrastColor(background) === '#fff' ? 'colored' : 'light';
-    }
-    node = node.parentElement;
-  }
-  return 'none';
-};
-
-const topBlockAvatarRadius = '10px';
+const topBlockAvatarRadius = '12px';
 const topBlockHeaderAvatarSize = '72px';
 
 const topBlockPhotoStyle = {
@@ -149,9 +114,8 @@ const topBlockAvatarButtonStyle = {
   borderRadius: topBlockAvatarRadius,
   padding: 0,
   border: 'none',
-  boxShadow: '0 4px 12px rgba(17, 24, 39, 0.28)',
-  background: 'rgba(255, 255, 255, 0.9)',
-  color: '#C9600F',
+  background: 'var(--km-fill)',
+  color: 'var(--km-muted)',
   cursor: 'pointer',
   display: 'flex',
   alignItems: 'center',
@@ -191,54 +155,23 @@ const emptyAvatarStyle = {
   width: '100%',
   height: '100%',
   borderRadius: topBlockAvatarRadius,
-  background: 'linear-gradient(145deg, #fffdf9 0%, #fff1e2 100%)',
-  border: 'none',
-  boxShadow: 'inset 0 0 0 4px #fff8f0',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
 };
 
+// Відʼємне поле вирівнює значок кнопки, а не її невидиму межу, за іменем.
 const topButtonsRowStyle = {
   display: 'flex',
   alignItems: 'center',
-  gap: '5px',
   flexWrap: 'wrap',
   minWidth: 0,
-};
-
-const topButtonsZoneStyle = {
-  border: 'none',
-  borderRadius: '9px',
-  cursor: 'pointer',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '30px',
-  height: '30px',
-  flex: '0 0 30px',
-  padding: 0,
-  boxShadow: '0 3px 8px rgba(17, 24, 39, 0.25)',
-  transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-};
-
-
-const zoneActionButtonStyle = {
-  position: 'static',
-  width: '100%',
-  height: '100%',
-  minHeight: '30px',
-  borderRadius: '9px',
-  border: 'none',
-  margin: 0,
-  padding: 0,
-  boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.2)',
+  margin: '0 -7px',
 };
 
 const secondaryActionsStyle = {
   display: 'flex',
   alignItems: 'center',
-  gap: '5px',
   flex: '1 1 90px',
   justifyContent: 'flex-end',
   flexWrap: 'wrap',
@@ -246,47 +179,32 @@ const secondaryActionsStyle = {
   minWidth: 0,
 };
 
-const compactTopActionButtonStyle = {
-  ...zoneActionButtonStyle,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '30px',
+const compactReactionButtonStyle = {
+  ...quietIconButtonStyle,
+  width: '28px',
   height: '30px',
   minHeight: '30px',
-  flex: '0 0 30px',
-  padding: 0,
-};
-
-const compactReactionButtonStyle = {
-  ...compactDateButtonStyle,
-  position: 'static',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  minHeight: compactDateButtonStyle.height,
-  padding: 0,
-  margin: 0,
-  boxShadow: '0 2px 5px rgba(17, 24, 39, 0.18)',
+  flex: '0 0 28px',
+  color: 'var(--km-muted)',
 };
 
 const identityMetaStyle = {
   whiteSpace: 'pre-wrap',
   display: 'flex',
   alignItems: 'center',
-  gap: '2px',
+  gap: '3px',
   flexWrap: 'wrap',
 };
 
 // Доповнення редакторів стоять у тих самих рядках і в тому самому форматі,
 // що й значення картки (дата крапками з віком, «Rh+», «пологи», іконка
-// контакту) — відрізняє їх лише колір тексту. Світлі відтінки, бо тло блоку
-// завжди кольорове (`needsOwnSurface`): жовтий — пропозиція іншого
-// користувача (її адмін приймає у формі картки), мʼятний — власна.
+// контакту) — відрізняє їх лише колір тексту: бурштиновий — пропозиція іншого
+// користувача (її адмін приймає у формі картки), зелений — власна. Відтінки
+// для світлої й темної теми — у `src/index.css`.
 const OVERLAY_TEXT_COLOR = Object.freeze({
-  foreign: '#ffe27a',
-  own: '#a6f7c8',
-  deleted: '#ffb4b4',
+  foreign: 'var(--km-proposal-foreign)',
+  own: 'var(--km-proposal-own)',
+  deleted: 'var(--km-danger)',
 });
 
 export const isForeignOverlayEntry = (entry, viewerUid = '') => (
@@ -318,9 +236,10 @@ const cardNameRowStyle = {
 };
 
 const cardNameStyle = {
-  fontSize: '15px',
+  fontSize: '16px',
   fontWeight: 700,
-  lineHeight: 1.2,
+  lineHeight: 1.25,
+  letterSpacing: '-0.01em',
   minWidth: 0,
   overflowWrap: 'anywhere',
 };
@@ -329,39 +248,36 @@ const cardIdRowStyle = {
   display: 'flex',
   alignItems: 'center',
   gap: '5px',
-  fontSize: '10px',
-  opacity: 0.55,
+  fontSize: '11.5px',
+  color: 'var(--km-muted)',
   flexWrap: 'wrap',
   minWidth: 0,
   overflowWrap: 'anywhere',
 };
 
-const roleBadgeStyle = role => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '1px 7px',
-  borderRadius: '10px',
-  fontSize: '10px',
-  fontWeight: 700,
-  letterSpacing: '0.6px',
-  textTransform: 'uppercase',
-  background: 'rgba(255,255,255,0.22)',
-  color: '#fff',
-  flexShrink: 0,
-  border: `1px solid rgba(255,255,255,0.3)`,
-  cursor: 'pointer',
-  lineHeight: 1.4,
-});
+const roleBadgeStyle = role => {
+  const roleColor = getAdminRoleColor(role) || 'var(--km-muted)';
+  return {
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '1px 7px',
+    borderRadius: '6px',
+    fontSize: '11px',
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    background: `color-mix(in srgb, ${roleColor} 15%, var(--km-card))`,
+    color: `color-mix(in srgb, ${roleColor} 65%, var(--km-text))`,
+    flexShrink: 0,
+    border: 'none',
+    cursor: 'pointer',
+    lineHeight: 1.5,
+  };
+};
 
-// Секції картки колись стояли напівпрозорими білими коробками поверх градієнта:
-// фон, якого майже не видно, але який усе одно ріже блок на прямокутники й
-// краде ширину під власні падінги. Місце секції тепер тримають відступ і
-// волосяна лінія — на будь-якому кольорі деки вони читаються як структура, а
-// сам текст лишається на градієнті, заради якого картку й фарбують.
 const sectionDividerStyle = {
-  borderTop: '1px solid rgba(255, 255, 255, 0.16)',
-  marginTop: '7px',
-  paddingTop: '7px',
+  borderTop: '1px solid var(--km-border)',
+  marginTop: '8px',
+  paddingTop: '8px',
 };
 
 const statusRowStyle = {
@@ -394,8 +310,7 @@ const roleEditorStyle = {
   padding: '4px 6px',
   margin: '3px 0 1px',
   borderRadius: '8px',
-  background: 'rgba(0, 0, 0, 0.16)',
-  border: '1px solid rgba(255, 255, 255, 0.12)',
+  background: 'var(--km-fill)',
   boxSizing: 'border-box',
   minWidth: 0,
 };
@@ -412,8 +327,8 @@ const bioRowStyle = {
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
-  gap: '3px 7px',
-  fontSize: '12px',
+  gap: '3px 6px',
+  fontSize: '13.5px',
   minWidth: 0,
 };
 
@@ -461,41 +376,40 @@ const contactsSectionStyle = {
   flexWrap: 'wrap',
   gap: '3px 6px',
   marginTop: '4px',
-  fontSize: '12px',
+  fontSize: '13.5px',
   minWidth: 0,
   overflowWrap: 'anywhere',
 };
+
+// Дані ліворуч, джерело й коментар праворуч: у широкій картці вони стоять
+// поруч, а у вузькій (телефон, відкрита анкета) друга колонка сама падає вниз.
+const cardBodyStyle = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'flex-start',
+  columnGap: '20px',
+  minWidth: 0,
+};
+
+const cardFactsColumnStyle = { flex: '3 1 400px', minWidth: 0, maxWidth: '100%' };
 
 const commentsSectionStyle = {
   ...sectionDividerStyle,
   display: 'flex',
   flexDirection: 'column',
-  gap: '4px',
-  height: 'auto',
-  overflow: 'visible',
+  gap: '5px',
+  flex: '2 1 270px',
+  maxWidth: '100%',
   boxSizing: 'border-box',
   minWidth: 0,
 };
 
-const detailsToggleStyle = {
-  ...compactTopActionButtonStyle,
-  alignItems: 'center',
-  justifyContent: 'center',
-  cursor: 'pointer',
-  backgroundColor: '#1976d2',
-  color: '#fff',
-  border: 'none',
-  boxShadow: '0 3px 8px rgba(17, 24, 39, 0.25)',
-  lineHeight: 1,
-};
-
 const multiCommentStyle = {
-  fontStyle: 'italic',
-  color: '#f3dfab',
+  color: 'var(--km-text)',
   cursor: 'pointer',
   textDecoration: 'none',
-  fontSize: '11px',
-  lineHeight: 1.25,
+  fontSize: '12.5px',
+  lineHeight: 1.4,
   display: '-webkit-box',
   WebkitLineClamp: 2,
   WebkitBoxOrient: 'vertical',
@@ -514,7 +428,7 @@ const multiCommentRowStyle = {
 // Дата в рядку — орієнтир, а не зміст: вона стоїть першою в кожному коментарі,
 // і повна яскравість забирає увагу в тексту, заради якого рядок і читають.
 const commentDateStyle = {
-  opacity: 0.6,
+  color: 'var(--km-muted)',
   fontWeight: 600,
 };
 
@@ -527,7 +441,7 @@ const commentAuthorButtonStyle = {
   flex: '0 0 18px',
   border: 'none',
   background: 'transparent',
-  color: '#f3dfab',
+  color: 'var(--km-muted)',
   cursor: 'pointer',
   padding: 0,
 };
@@ -545,7 +459,7 @@ const inspectorNoteBadgeStyle = {
 
 const commentDeleteButtonStyle = {
   ...commentAuthorButtonStyle,
-  color: '#ffb4b4',
+  color: 'var(--km-danger)',
   fontSize: '14px',
   fontWeight: 700,
 };
@@ -559,24 +473,23 @@ const commentDeleteButtonStyle = {
 const publicCommentRowStyle = {
   ...multiCommentRowStyle,
   paddingLeft: '6px',
-  borderLeft: '2px solid #7fd1a8',
+  borderLeft: '2px solid var(--km-success)',
 };
 
 const publicCommentStyle = {
   ...multiCommentStyle,
-  fontStyle: 'normal',
-  color: '#cdeedd',
+  color: 'var(--km-text)',
 };
 
 const publicCommentBadgeStyle = {
   ...commentAuthorButtonStyle,
-  color: '#7fd1a8',
+  color: 'var(--km-success-text)',
   cursor: 'default',
 };
 
 const publicCommentAuthorStyle = {
   fontWeight: 700,
-  color: '#7fd1a8',
+  color: 'var(--km-success-text)',
 };
 
 // Кнопка лишилась одна — на повтор після відмови. Звичайний шлях кнопки не
@@ -584,10 +497,10 @@ const publicCommentAuthorStyle = {
 const publicCommentsRetryButtonStyle = {
   alignSelf: 'flex-start',
   padding: '2px 9px',
-  border: '1px solid rgba(127, 209, 168, 0.55)',
+  border: '1px solid var(--km-success)',
   borderRadius: '999px',
   background: 'transparent',
-  color: '#cdeedd',
+  color: 'var(--km-success-text)',
   cursor: 'pointer',
   fontSize: '11px',
   lineHeight: 1.5,
@@ -801,7 +714,7 @@ const renderIdentityMeta = (data, { plain = false, wrap = (fieldName, node) => n
   if (blood) parts.push(wrap('blood', blood));
   if (height) parts.push(wrap('height', height));
   if (height && weight) parts.push('/');
-  if (weight) parts.push(wrap('weight', `${weight}-`));
+  if (weight) parts.push(wrap('weight', weight));
   if (weight && height) parts.push(fieldIMT(data.weight, data.height));
   return parts.map((part, index) => <React.Fragment key={index}>{part}</React.Fragment>);
 };
@@ -1295,12 +1208,7 @@ const ProfilePdfDocument = ({ userData, photoUrls, intendedParentNames }) => {
   );
 };
 
-const pdfExportButtonStyle = {
-  ...compactTopActionButtonStyle,
-  backgroundColor: '#455a64',
-  color: '#fff',
-  textDecoration: 'none',
-};
+const pdfExportButtonStyle = quietIconButtonStyle;
 
 const resolvePdfPhotoUrls = async ({ cardData, photoUrls }) => {
   const existingPhotos = Array.isArray(photoUrls) ? photoUrls : [];
@@ -1443,7 +1351,7 @@ const ProfilePdfExportButton = ({ cardData, photoUrls }) => {
       {isGenerating ? (
         <span style={{ fontSize: '10px', fontWeight: 700 }}>...</span>
       ) : (
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M7 3h7l4 4v14H7V3z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
           <path d="M14 3v5h4" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
           <path d="M9 13h6M9 16h6M9 19h3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -1511,8 +1419,6 @@ export const TopBlock = ({
   const [commentToDelete, setCommentToDelete] = React.useState(null);
   const [isRoleEditorOpen, setIsRoleEditorOpen] = React.useState(false);
   const [isPhotosModalOpen, setIsPhotosModalOpen] = React.useState(false);
-  const containerRef = useRef(null);
-  const [needsOwnSurface, setNeedsOwnSurface] = useState(false);
   const [backendMultiComments, setBackendMultiComments] = React.useState([]);
   // Нотатка інспектора (`multiData/inspectorNotes/{cardId}`) — окремий рядок,
   // не чужа особиста нотатка: її бачить кожен адмін на будь-якій картці.
@@ -1582,15 +1488,6 @@ export const TopBlock = ({
   const hasHiddenCycleFieldRole = hasRoleWithoutCycle(cardData);
   const userPhotoUrls = getUserProfilePhotoUrls(cardData);
   const userPhotoUrl = userPhotoUrls[0] || '';
-
-  // Measured once the block is in the DOM: only when nothing behind it paints a
-  // colour dark enough for white text does it draw its own surface.
-  useLayoutEffect(() => {
-    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return;
-    const parent = containerRef.current?.parentElement;
-    if (!parent) return;
-    setNeedsOwnSurface(findPaintedAncestorSurface(parent) !== 'colored');
-  }, []);
 
   React.useEffect(() => {
     // Компонент може бути перевикористаний для іншої картки: старі рядки не
@@ -2134,7 +2031,7 @@ export const TopBlock = ({
           topBlueAction.onClick(cardData);
         }
       }}
-      style={{ ...zoneActionButtonStyle, backgroundColor: '#0288d1', color: '#fff' }}
+      style={quietIconButtonStyle}
       aria-label={topBlueAction.ariaLabel || topBlueAction.title || 'Синя кнопка'}
       title={topBlueAction.title || topBlueAction.ariaLabel || 'Синя кнопка'}
     >
@@ -2147,8 +2044,8 @@ export const TopBlock = ({
       cardData,
       setSearch,
       setState,
-      { ...zoneActionButtonStyle, backgroundColor: '#0288d1', color: '#fff' },
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      quietIconButtonStyle,
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M4 20h4l10-10-4-4L4 16v4z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
         <path d="M13 7l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
       </svg>
@@ -2159,12 +2056,7 @@ export const TopBlock = ({
     <>
       <button
         type="button"
-        style={{
-          ...compactReactionButtonStyle,
-          backgroundColor: '#d32f2f',
-          border: 'none',
-          color: '#fff',
-        }}
+        style={compactReactionButtonStyle}
         onClick={event => {
           event.stopPropagation();
           handleChange(
@@ -2181,7 +2073,7 @@ export const TopBlock = ({
         title="Видалити дату контакту"
         aria-label="Видалити дату контакту"
       >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
         </svg>
       </button>
@@ -2216,16 +2108,12 @@ export const TopBlock = ({
         }
         favoriteUsers={favoriteUsers}
         setFavoriteUsers={setFavoriteUsers}
-        customStyle={{
-          ...compactReactionButtonStyle,
-          backgroundColor: '#ef6c00',
-          border: 'none',
-        }}
-        inactiveIconColor="#fff"
-        activeIconColor="#1f2937"
-        iconSize={11}
-        activeBorderWidth={2}
-        activeBoxShadowWidth={1}
+        customStyle={compactReactionButtonStyle}
+        inactiveIconColor="var(--km-muted)"
+        activeIconColor="#fff"
+        iconSize={15}
+        activeBorderWidth={0}
+        activeBoxShadowWidth={0}
       />
       <BtnFavorite
         title="В обране"
@@ -2247,16 +2135,12 @@ export const TopBlock = ({
             { currentFilter, isDateInRange, ...submitOptions },
           )
         }
-        customStyle={{
-          ...compactReactionButtonStyle,
-          backgroundColor: '#f9a825',
-          border: 'none',
-        }}
-        inactiveIconColor="#fff"
-        activeIconColor="#1f2937"
-        iconSize={11}
-        activeBorderWidth={2}
-        activeBoxShadowWidth={1}
+        customStyle={compactReactionButtonStyle}
+        inactiveIconColor="var(--km-muted)"
+        activeIconColor="#fff"
+        iconSize={15}
+        activeBorderWidth={0}
+        activeBoxShadowWidth={0}
       />
     </>
   );
@@ -2278,8 +2162,8 @@ export const TopBlock = ({
         }
       }}
       style={{
-        ...detailsToggleStyle,
-        backgroundColor: pregnancyHistoryToggle.visible ? '#c2185b' : '#455a64',
+        ...quietIconButtonStyle,
+        ...(pregnancyHistoryToggle.visible && quietIconButtonActiveStyle),
       }}
       disabled={pregnancyHistoryToggle.disabled}
       title={pregnancyHistoryToggleTitle}
@@ -2312,8 +2196,8 @@ export const TopBlock = ({
         }
       }}
       style={{
-        ...detailsToggleStyle,
-        backgroundColor: stimulationScheduleToggle.visible ? '#6a1b9a' : '#455a64',
+        ...quietIconButtonStyle,
+        ...(stimulationScheduleToggle.visible && quietIconButtonActiveStyle),
       }}
       disabled={stimulationScheduleToggle.disabled}
       title={stimulationScheduleToggle.title || stimulationScheduleToggleTitle}
@@ -2340,28 +2224,26 @@ export const TopBlock = ({
   const topActions = [
     {
       key: 'delete',
-      color: '#d32f2f',
       content: btnDel(
         cardData,
         setShowInfoModal,
         setUserIdToDelete,
         isFromListOfUsers,
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M4 7h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           <path d="M7 7l1 12a1 1 0 0 0 1 .9h6a1 1 0 0 0 1-.9L17 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           <path d="M10 11v5M14 11v5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>,
-        { ...zoneActionButtonStyle, backgroundColor: '#d32f2f', color: '#fff' }
+        { ...quietIconButtonStyle, color: 'var(--km-danger)' }
       ),
     },
     typeof onOpenMedications === 'function' && {
       key: 'medications',
-      color: '#2e7d32',
       content: (
         <button
           type="button"
-          style={{ ...zoneActionButtonStyle, backgroundColor: '#2e7d32', color: '#fff' }}
+          style={quietIconButtonStyle}
           onClick={event => {
             event.stopPropagation();
             onOpenMedications(cardData);
@@ -2370,7 +2252,7 @@ export const TopBlock = ({
           aria-label="Ліки"
           title="Ліки"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M8.5 8.5l7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             <path d="M6.2 10.8a3.25 3.25 0 0 1 4.6-4.6l6.9 6.9a3.25 3.25 0 1 1-4.6 4.6l-6.9-6.9z" stroke="currentColor" strokeWidth="2" />
           </svg>
@@ -2379,7 +2261,6 @@ export const TopBlock = ({
     },
     blueActionElement && {
       key: 'blue-action',
-      color: '#0288d1',
       content: blueActionElement,
     },
   ].filter(action => action && action.content);
@@ -2402,8 +2283,7 @@ export const TopBlock = ({
 
   return (
     <div
-      ref={containerRef}
-      style={needsOwnSurface ? { ...topBlockContainerStyle, ...topBlockOwnSurfaceStyle } : topBlockContainerStyle}
+      style={topBlockContainerStyle}
     >
       <div style={topBlockHeaderLayoutStyle}>
         <button
@@ -2468,21 +2348,11 @@ export const TopBlock = ({
           </div>
           <div style={topButtonsRowStyle}>
             {topActions.map(action => (
-              <div
-                key={action.key}
-                aria-label={action.key}
-                style={{ ...topButtonsZoneStyle, backgroundColor: action.color }}
-              >
-                {action.content}
-              </div>
+              <React.Fragment key={action.key}>{action.content}</React.Fragment>
             ))}
             <div style={secondaryActionsStyle}>
               {showSideActions &&
-                btnExport(cardData, {
-                  ...compactTopActionButtonStyle,
-                  backgroundColor: 'green',
-                  color: '#fff',
-                })}
+                btnExport(cardData, quietIconButtonStyle)}
               {isSurrogateMotherRole(cardData) && (
                 <ProfilePdfExportButton cardData={cardData} photoUrls={userPhotoUrls} />
               )}
@@ -2492,7 +2362,7 @@ export const TopBlock = ({
               <button
                 type="button"
                 onClick={handleDetailsRefresh}
-                style={detailsToggleStyle}
+                style={quietIconButtonStyle}
                 title="Оновити дані з бекенду та показати всі поля (повторно — сховати)"
                 aria-label="Оновити дані з бекенду та показати всі поля"
               >
@@ -2505,247 +2375,251 @@ export const TopBlock = ({
           </div>
         </div>
       </div>
-      <div style={statusRowStyle}>
-        <div style={getInTouchStatusItemStyle}>
-          {fieldGetInTouch({
-            userData: cardData,
-            setUsers,
-            setState,
-            currentFilter,
-            isDateInRange,
-            submitOptions,
-            trailingActions: getInTouchReactionActions,
-            updateContext,
-          })}
-        </div>
-        {!hasHiddenCycleFieldRole && (
-          <div style={statusItemStyle}>
-            <FieldLastCycle userData={cardData} setUsers={setUsers} setState={setState} submitOptions={submitOptions} />
+      <div style={cardBodyStyle}>
+        <div style={cardFactsColumnStyle}>
+          <div style={statusRowStyle}>
+            <div style={getInTouchStatusItemStyle}>
+              {fieldGetInTouch({
+                userData: cardData,
+                setUsers,
+                setState,
+                currentFilter,
+                isDateInRange,
+                submitOptions,
+                trailingActions: getInTouchReactionActions,
+                updateContext,
+              })}
+            </div>
+            {!hasHiddenCycleFieldRole && (
+              <div style={statusItemStyle}>
+                <FieldLastCycle userData={cardData} setUsers={setUsers} setState={setState} submitOptions={submitOptions} />
+              </div>
+            )}
           </div>
-        )}
-      </div>
-      <div style={{ ...bioSectionStyle, ...draftValueStyle }} data-draft-values={isDraft || undefined}>
-        {/* Два рядки, а не один на перенос: хто людина (вік, статус, група,
-            метрики) і що з нею вже було (пологи, регіон). Ділити рядок віддали
-            не переносу, а змісту — інакше крапка-роздільник регулярно лишалась
-            висіти першою в новому рядку. */}
-        <div style={bioRowStyle}>
-          {joinBioFacts([
-            cardData.birth && (
-              <span key="birth" style={factChipStyle}>
-                {/* У базі дата лежить у `РРРР-ММ-ДД`; людині вона показується
-                    крапками — так само, як усюди в застосунку. `birth` — теж
-                    поле з історією (`getCurrentValue`): масив версій сюди
-                    приїжджає, коли дату вже редагували, і без розгортання
-                    `formatDateToDisplay` не впізнавав у ньому рядок — дата
-                    лишалась нечитаною, а вік узагалі не рахувався. Адмін
-                    бачить усі версії дати (`formatValueVersions`), вік —
-                    з поточної. */}
-                {withDraftSource('birth', <>{formatValueVersions(cardData.birth, formatDateToDisplay)} {fieldBirth(cardData.birth)}</>)}
+          <div style={{ ...bioSectionStyle, ...draftValueStyle }} data-draft-values={isDraft || undefined}>
+            {/* Два рядки, а не один на перенос: хто людина (вік, статус, група,
+                метрики) і що з нею вже було (пологи, регіон). Ділити рядок віддали
+                не переносу, а змісту — інакше крапка-роздільник регулярно лишалась
+                висіти першою в новому рядку. */}
+            <div style={bioRowStyle}>
+              {joinBioFacts([
+                cardData.birth && (
+                  <span key="birth" style={factChipStyle}>
+                    {/* У базі дата лежить у `РРРР-ММ-ДД`; людині вона показується
+                        крапками — так само, як усюди в застосунку. `birth` — теж
+                        поле з історією (`getCurrentValue`): масив версій сюди
+                        приїжджає, коли дату вже редагували, і без розгортання
+                        `formatDateToDisplay` не впізнавав у ньому рядок — дата
+                        лишалась нечитаною, а вік узагалі не рахувався. Адмін
+                        бачить усі версії дати (`formatValueVersions`), вік —
+                        з поточної. */}
+                    {withDraftSource('birth', <>{formatValueVersions(cardData.birth, formatDateToDisplay)} {fieldBirth(cardData.birth)}</>)}
+                  </span>
+                ),
+                identityMeta.length > 0 && (
+                  <div key="identity" style={{ ...factChipStyle, ...identityMetaStyle }}>{identityMeta}</div>
+                ),
+                ...overlayIdentityFacts,
+              ])}
+            </div>
+            {(deliveryInfo || region || overlayDeliveryFacts.length > 0) && (
+              <div style={bioRowStyle}>
+                {joinBioFacts([
+                  deliveryInfo && <div key="delivery" style={factChipStyle}>{withDraftSource(['lastDelivery', 'ownKids', 'csection'], deliveryInfo)}</div>,
+                  region && <div key="region" style={factChipStyle}>{withDraftSource('region', region)}</div>,
+                  ...overlayDeliveryFacts,
+                ])}
+              </div>
+            )}
+          </div>
+          <div style={{ ...contactsSectionStyle, ...draftValueStyle }}>
+            {fieldContacts(cardData)}
+            {getOverlayFacts(OVERLAY_CONTACT_FIELDS)}
+          </div>
+          {otherOverlayFieldNames.map(fieldName => (
+            <div key={`other-overlay-${fieldName}`} style={{ ...bioRowStyle, overflowWrap: 'anywhere' }}>
+              <span>{describeOtherOverlayField(fieldName)}:</span>
+              {joinBioFacts([
+                // Чинного значення такого поля блок ніде більше не показує.
+                formatValueVersions(cardData[fieldName], String) && (
+                  <span key="current" style={factChipStyle}>{formatValueVersions(cardData[fieldName], String)}</span>
+                ),
+                ...getOverlayFacts(fieldName),
+              ])}
+            </div>
+          ))}
+        </div>
+        <div style={commentsSectionStyle}>
+          {fieldWriter({ userData: cardData, setUsers, setState, submitOptions, updateContext })}
+          <FieldComment
+            userData={cardData}
+            extendedMode={extendedMode}
+            onLegacyCommentMigrated={() => {
+              const removeLegacyComment = user => {
+                if (!user) return user;
+                const nextUser = { ...user };
+                delete nextUser.myComment;
+                return nextUser;
+              };
+              // Картка списку злита з кешем (`{ ...cachedCard, ...currentUser }`),
+              // тож ключ, знятий лише зі стану, кеш повертав: старий коментар
+              // знову ставав «legacy», перебивав щойно набраний текст і
+              // переносився вдруге на наступному збереженні.
+              if (cardData.userId && getCard(cardData.userId)) {
+                updateCard(cardData.userId, {}, undefined, ['myComment']);
+              }
+              if (typeof setUsers === 'function') {
+                setUsers(prev => updateUserInState(prev, cardData.userId, removeLegacyComment));
+              }
+              if (typeof setState === 'function' && !isFromListOfUsers) {
+                setState(prev => removeLegacyComment(prev));
+              }
+            }}
+          />
+          {isAdmin && inspectorNote?.text && (
+            <div style={multiCommentRowStyle} data-inspector-note="true">
+              <span style={inspectorNoteBadgeStyle} title="Нотатка інспектора (аналіз чату)" aria-label="Нотатка інспектора">
+                🔎
               </span>
-            ),
-            identityMeta.length > 0 && (
-              <div key="identity" style={{ ...factChipStyle, ...identityMetaStyle }}>{identityMeta}</div>
-            ),
-            ...overlayIdentityFacts,
-          ])}
-        </div>
-        {(deliveryInfo || region || overlayDeliveryFacts.length > 0) && (
-          <div style={bioRowStyle}>
-            {joinBioFacts([
-              deliveryInfo && <div key="delivery" style={factChipStyle}>{withDraftSource(['lastDelivery', 'ownKids', 'csection'], deliveryInfo)}</div>,
-              region && <div key="region" style={factChipStyle}>{withDraftSource('region', region)}</div>,
-              ...overlayDeliveryFacts,
-            ])}
-          </div>
-        )}
-      </div>
-      <div style={{ ...contactsSectionStyle, ...draftValueStyle }}>
-        {fieldContacts(cardData)}
-        {getOverlayFacts(OVERLAY_CONTACT_FIELDS)}
-      </div>
-      {otherOverlayFieldNames.map(fieldName => (
-        <div key={`other-overlay-${fieldName}`} style={{ ...bioRowStyle, overflowWrap: 'anywhere' }}>
-          <span>{describeOtherOverlayField(fieldName)}:</span>
-          {joinBioFacts([
-            // Чинного значення такого поля блок ніде більше не показує.
-            formatValueVersions(cardData[fieldName], String) && (
-              <span key="current" style={factChipStyle}>{formatValueVersions(cardData[fieldName], String)}</span>
-            ),
-            ...getOverlayFacts(fieldName),
-          ])}
-        </div>
-      ))}
-      <div style={commentsSectionStyle}>
-        {fieldWriter({ userData: cardData, setUsers, setState, submitOptions, updateContext })}
-        <FieldComment
-          userData={cardData}
-          extendedMode={extendedMode}
-          onLegacyCommentMigrated={() => {
-            const removeLegacyComment = user => {
-              if (!user) return user;
-              const nextUser = { ...user };
-              delete nextUser.myComment;
-              return nextUser;
-            };
-            // Картка списку злита з кешем (`{ ...cachedCard, ...currentUser }`),
-            // тож ключ, знятий лише зі стану, кеш повертав: старий коментар
-            // знову ставав «legacy», перебивав щойно набраний текст і
-            // переносився вдруге на наступному збереженні.
-            if (cardData.userId && getCard(cardData.userId)) {
-              updateCard(cardData.userId, {}, undefined, ['myComment']);
-            }
-            if (typeof setUsers === 'function') {
-              setUsers(prev => updateUserInState(prev, cardData.userId, removeLegacyComment));
-            }
-            if (typeof setState === 'function' && !isFromListOfUsers) {
-              setState(prev => removeLegacyComment(prev));
-            }
-          }}
-        />
-        {isAdmin && inspectorNote?.text && (
-          <div style={multiCommentRowStyle} data-inspector-note="true">
-            <span style={inspectorNoteBadgeStyle} title="Нотатка інспектора (аналіз чату)" aria-label="Нотатка інспектора">
-              🔎
-            </span>
-            <div
-              style={multiCommentStyle}
-              title="Редагувати нотатку інспектора"
-              onClick={event => {
-                event.stopPropagation();
-                setSelectedComment({ kind: 'inspector', commentId: 'inspector', text: inspectorNote.text });
-                setEditableComment(inspectorNote.text);
-                setIsCommentModalOpen(true);
-              }}
-            >
-              <span style={commentDateStyle}>{`Інспектор · ${formatCommentDate(inspectorNote.updatedAt) || '--.--.----'} · `}</span>
-              {inspectorNote.text}
-            </div>
-            <button
-              type="button"
-              style={commentDeleteButtonStyle}
-              title="Видалити нотатку інспектора"
-              aria-label="Видалити нотатку інспектора"
-              onClick={event => {
-                event.stopPropagation();
-                setCommentToDelete({ kind: 'inspector', commentId: 'inspector' });
-              }}
-            >
-              ×
-            </button>
-          </div>
-        )}
-        {otherAdminsComments.map(comment => (
-          <div key={comment.commentId || `${comment.authorId}-${comment.text}`} style={multiCommentRowStyle}>
-            <button
-              type="button"
-              style={commentAuthorButtonStyle}
-              title="Відкрити автора коментаря в режимі редагування"
-              aria-label="Відкрити автора коментаря в режимі редагування"
-              onClick={event => {
-                event.stopPropagation();
-                openAuthorCardForEdit(comment.authorId);
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="1.8" />
-                <path d="M5 20a7 7 0 0 1 14 0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-              </svg>
-            </button>
-            <div
-              style={multiCommentStyle}
-              title="Редагувати коментар multiData"
-              onClick={event => {
-                event.stopPropagation();
-                setSelectedComment(comment);
-                setEditableComment(comment.text);
-                setIsCommentModalOpen(true);
-              }}
-            >
-              <span style={commentDateStyle}>{`${formatCommentDate(comment.lastAction) || '--.--.----'} · `}</span>
-              {comment.text}
-            </div>
-            {isAdmin && comment.ownerId && (
+              <div
+                style={multiCommentStyle}
+                title="Редагувати нотатку інспектора"
+                onClick={event => {
+                  event.stopPropagation();
+                  setSelectedComment({ kind: 'inspector', commentId: 'inspector', text: inspectorNote.text });
+                  setEditableComment(inspectorNote.text);
+                  setIsCommentModalOpen(true);
+                }}
+              >
+                <span style={commentDateStyle}>{`Інспектор · ${formatCommentDate(inspectorNote.updatedAt) || '--.--.----'} · `}</span>
+                {inspectorNote.text}
+              </div>
               <button
                 type="button"
                 style={commentDeleteButtonStyle}
-                title="Видалити оригінальний коментар"
-                aria-label="Видалити оригінальний коментар"
+                title="Видалити нотатку інспектора"
+                aria-label="Видалити нотатку інспектора"
                 onClick={event => {
                   event.stopPropagation();
-                  setCommentToDelete(comment);
+                  setCommentToDelete({ kind: 'inspector', commentId: 'inspector' });
                 }}
               >
                 ×
               </button>
-            )}
-          </div>
-        ))}
-        {publicCommentsFailed && (
-          <button
-            type="button"
-            style={publicCommentsRetryButtonStyle}
-            onClick={retryPublicComments}
-            disabled={publicCommentsLoading}
-            title="Повторити читання публічних відгуків"
-          >
-            {publicCommentsLoading ? 'Завантаження…' : '🌐 Показати відгуки'}
-          </button>
-        )}
-        {publicComments.map(comment => {
-          const canModify = canModifyPublicComment(comment);
-          return (
-            <div key={`public-${comment.id}`} style={publicCommentRowStyle}>
-              <span
-                style={publicCommentBadgeStyle}
-                title="Публічний відгук — його бачить кожен користувач бази"
-                aria-label="Публічний відгук"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
-                  <path d="M3 12h18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  <path
-                    d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
-              <div
-                style={{ ...publicCommentStyle, cursor: canModify ? 'pointer' : 'default' }}
-                title={canModify ? 'Редагувати публічний відгук' : 'Публічний відгук'}
+            </div>
+          )}
+          {otherAdminsComments.map(comment => (
+            <div key={comment.commentId || `${comment.authorId}-${comment.text}`} style={multiCommentRowStyle}>
+              <button
+                type="button"
+                style={commentAuthorButtonStyle}
+                title="Відкрити автора коментаря в режимі редагування"
+                aria-label="Відкрити автора коментаря в режимі редагування"
                 onClick={event => {
                   event.stopPropagation();
-                  if (!canModify) return;
-                  setSelectedComment({ kind: 'public', commentId: comment.id, text: comment.text });
+                  openAuthorCardForEdit(comment.authorId);
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="1.8" />
+                  <path d="M5 20a7 7 0 0 1 14 0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+              </button>
+              <div
+                style={multiCommentStyle}
+                title="Редагувати коментар multiData"
+                onClick={event => {
+                  event.stopPropagation();
+                  setSelectedComment(comment);
                   setEditableComment(comment.text);
                   setIsCommentModalOpen(true);
                 }}
               >
-                <span style={commentDateStyle}>{`${formatCommentDate(comment.createdAt) || '--.--.----'} · `}</span>
-                <span style={publicCommentAuthorStyle}>{comment.authorName || 'без імені'}</span>
-                {`: ${comment.text}`}
+                <span style={commentDateStyle}>{`${formatCommentDate(comment.lastAction) || '--.--.----'} · `}</span>
+                {comment.text}
               </div>
-              {canModify && (
+              {isAdmin && comment.ownerId && (
                 <button
                   type="button"
                   style={commentDeleteButtonStyle}
-                  title="Видалити публічний відгук"
-                  aria-label="Видалити публічний відгук"
+                  title="Видалити оригінальний коментар"
+                  aria-label="Видалити оригінальний коментар"
                   onClick={event => {
                     event.stopPropagation();
-                    setCommentToDelete({
-                      kind: 'public', commentId: comment.id, text: comment.text, authorId: comment.authorId,
-                    });
+                    setCommentToDelete(comment);
                   }}
                 >
                   ×
                 </button>
               )}
             </div>
-          );
-        })}
+          ))}
+          {publicCommentsFailed && (
+            <button
+              type="button"
+              style={publicCommentsRetryButtonStyle}
+              onClick={retryPublicComments}
+              disabled={publicCommentsLoading}
+              title="Повторити читання публічних відгуків"
+            >
+              {publicCommentsLoading ? 'Завантаження…' : '🌐 Показати відгуки'}
+            </button>
+          )}
+          {publicComments.map(comment => {
+            const canModify = canModifyPublicComment(comment);
+            return (
+              <div key={`public-${comment.id}`} style={publicCommentRowStyle}>
+                <span
+                  style={publicCommentBadgeStyle}
+                  title="Публічний відгук — його бачить кожен користувач бази"
+                  aria-label="Публічний відгук"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+                    <path d="M3 12h18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    <path
+                      d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+                <div
+                  style={{ ...publicCommentStyle, cursor: canModify ? 'pointer' : 'default' }}
+                  title={canModify ? 'Редагувати публічний відгук' : 'Публічний відгук'}
+                  onClick={event => {
+                    event.stopPropagation();
+                    if (!canModify) return;
+                    setSelectedComment({ kind: 'public', commentId: comment.id, text: comment.text });
+                    setEditableComment(comment.text);
+                    setIsCommentModalOpen(true);
+                  }}
+                >
+                  <span style={commentDateStyle}>{`${formatCommentDate(comment.createdAt) || '--.--.----'} · `}</span>
+                  <span style={publicCommentAuthorStyle}>{comment.authorName || 'без імені'}</span>
+                  {`: ${comment.text}`}
+                </div>
+                {canModify && (
+                  <button
+                    type="button"
+                    style={commentDeleteButtonStyle}
+                    title="Видалити публічний відгук"
+                    aria-label="Видалити публічний відгук"
+                    onClick={event => {
+                      event.stopPropagation();
+                      setCommentToDelete({
+                        kind: 'public', commentId: comment.id, text: comment.text, authorId: comment.authorId,
+                      });
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
       {isPhotosModalOpen && (() => {
         const photosModalContent = (

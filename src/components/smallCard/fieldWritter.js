@@ -1,5 +1,5 @@
 import { handleChange } from './actions';
-const { OrangeBtn, UnderlinedInput } = require('components/styles');
+const { CardChoiceButton, CardInput } = require('components/styles');
 
 export const fieldWriter = (args, legacySetUsers, legacySetState, legacySubmitOptions = {}) => {
   const {
@@ -29,55 +29,42 @@ export const fieldWriter = (args, legacySetUsers, legacySetState, legacySubmitOp
       submitOptions,
     );
   };
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', width: '100%' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '2px', width: '100%' }}>
-        <UnderlinedInput
-          type="text"
-          // placeholder="Введіть ім'я"
-          value={userData.writer || ''}
-          onChange={e => handleChange(setUsers, setState, userData.userId, 'writer', e.target.value)}
-          onBlur={e =>
-            handleChange(
-              setUsers,
-              setState,
-              userData.userId,
-              'writer',
-              e.target.value,
-              true,
-              submitOptions,
-            )
-          }
-          style={{
-            flexGrow: 1,
-            minWidth: 0,
-            maxWidth: '100%',
-          }}
-        />
-      </div>
+  const activeCodes = String(userData.writer || '').split(', ');
 
-      {/* Нижній рядок: кнопки */}
-      <div style={{ display: 'flex', gap: '2px', flexWrap: 'nowrap', overflowX: 'auto', width: '100%' }}>
+  return (
+    <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', overflowX: 'auto' }}>
         {['IgF', 'IgTT', 'Ср', 'Срр', 'Ik', 'Т', 'V', 'W', 'ТТ', 'Ін'].map(code => (
-          <OrangeBtn
+          <CardChoiceButton
             key={code}
+            type="button"
+            $quiet
+            $active={activeCodes.includes(code)}
             onClick={() => handleCodeClick(code)}
-            style={{
-              cursor: 'pointer',
-              flex: '0 0 auto',
-              minWidth: '25px',
-              width: '25px',
-              height: '24px',
-              marginLeft: 0,
-              marginRight: 0,
-              padding: 0,
-              color: 'black',
-            }}
           >
             {code}
-          </OrangeBtn>
+          </CardChoiceButton>
         ))}
       </div>
-    </div>
+      <CardInput
+        type="text"
+        placeholder="Звідки контакт"
+        aria-label="Звідки контакт"
+        value={userData.writer || ''}
+        onChange={e => handleChange(setUsers, setState, userData.userId, 'writer', e.target.value)}
+        onBlur={e =>
+          handleChange(
+            setUsers,
+            setState,
+            userData.userId,
+            'writer',
+            e.target.value,
+            true,
+            submitOptions,
+          )
+        }
+        style={{ width: '100%' }}
+      />
+    </>
   );
 };
