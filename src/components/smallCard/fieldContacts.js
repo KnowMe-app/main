@@ -24,9 +24,10 @@ import { color } from '../styles';
 
 const iconStyle = {
   verticalAlign: 'middle',
-  width: '12px',
-  height: '12px',
-  fontSize: '12px',
+  width: '14px',
+  height: '14px',
+  fontSize: '14px',
+  color: 'var(--km-muted)',
 };
 const phoneBtnStyle = {
   color: 'inherit',
@@ -35,11 +36,11 @@ const phoneBtnStyle = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  width: '20px',
-  height: '20px',
+  width: '28px',
+  height: '24px',
   lineHeight: '0',
-  border: `1px solid ${color.white}`,
-  borderRadius: '50%',
+  borderRadius: '7px',
+  background: 'var(--km-fill)',
 };
 
 export const fieldContacts = (data, parentKey = '') => {

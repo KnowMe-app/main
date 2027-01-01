@@ -26,6 +26,8 @@ const firstDayActionButtonStyle = {
 
 const scheduleControlButtonStyle = {
   width: '24px',
+  // `OrangeBtn` має бічні поля ширші за саму кнопку: значок у ній зникав.
+  padding: 0,
   height: '24px',
   borderRadius: '4px',
   boxShadow: '0 2px 4px rgba(0, 0, 0, 0.3)',
@@ -2293,26 +2295,10 @@ const StimulationSchedule = ({
     );
   });
 
-  const baseRowBackgroundColor = 'rgba(16, 16, 16, 0.6)';
-  const alternateRowBackgroundColor = (() => {
-    const createAlternateShade = (color, differenceFraction = 0.02) => {
-      if (typeof color !== 'string') return color;
-      const rgbaMatch = color
-        .trim()
-        .match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9]*\.?[0-9]+)\s*)?\)$/i);
-      if (!rgbaMatch) return color;
-      const [, r, g, b, alphaRaw] = rgbaMatch;
-      const alpha = alphaRaw !== undefined ? parseFloat(alphaRaw) : 1;
-      if (!Number.isFinite(alpha)) return color;
-      const adjustedAlpha = Math.max(
-        0,
-        Math.min(1, Number((alpha * (1 - differenceFraction)).toFixed(3))),
-      );
-      if (adjustedAlpha === alpha) return color;
-      return `rgba(${r.trim()}, ${g.trim()}, ${b.trim()}, ${adjustedAlpha})`;
-    };
-    return createAlternateShade(baseRowBackgroundColor, 0.02);
-  })();
+  // Графік стоїть на світлій картці (`roleCard`): рядки чергуються тихою
+  // заливкою, а текст успадковує колір картки в обох темах.
+  const baseRowBackgroundColor = 'var(--km-fill)';
+  const alternateRowBackgroundColor = 'transparent';
   const scheduleHorizontalPadding = 7;
   const dateColumnWidth = '55px';
   const dateColumnStyle = {
@@ -2929,7 +2915,15 @@ const StimulationSchedule = ({
             })
           }
           placeholder="10.08 УЗД"
-          style={{ flex: 1 }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: '0 8px',
+            border: '1px solid var(--km-border)',
+            borderRadius: '8px',
+            background: 'var(--km-card)',
+            color: 'var(--km-text)',
+          }}
         />
         <OrangeBtn
           onClick={() => {

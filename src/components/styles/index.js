@@ -1,4 +1,6 @@
-import styled, { keyframes } from 'styled-components';
+import styled, { css, keyframes } from 'styled-components';
+import { getCurrentValue } from '../getCurrentValue';
+import { getRoleColor } from '../matchingRoleColors';
 
 const width = 200;
 const height = 500;
@@ -201,42 +203,37 @@ export const FadeContainer = styled.div`
   }
 `;
 
-const gradients = ['linear-gradient(to right, #fc466b, #3f5efb)', 'linear-gradient(to right, #6a11cb, #2575fc)', 'linear-gradient(to right, #ff7e5f, #feb47b)'];
+// `pp` у стрічці матчингу немає, тож її колір живе лише на картці адміна.
+const ADMIN_ONLY_ROLE_COLORS = { pp: '#8e24aa' };
 
-const roleGradients = {
-  ed: 'linear-gradient(135deg, #b5336a 0%, #e91e63 60%, #f06292 100%)',
-  ag: 'linear-gradient(135deg, #1a237e 0%, #1565c0 60%, #1e88e5 100%)',
-  ip: 'linear-gradient(135deg, #004d40 0%, #00695c 60%, #00897b 100%)',
-  pp: 'linear-gradient(135deg, #4527a0 0%, #6a1b9a 60%, #8e24aa 100%)',
+export const getAdminRoleColor = role => {
+  const code = String(getCurrentValue(role) || '').trim().toLowerCase();
+  return getRoleColor(code) || ADMIN_ONLY_ROLE_COLORS[code] || '';
 };
 
-export const roleAccentColors = {
-  ed: '#e91e63',
-  ag: '#1565c0',
-  ip: '#00897b',
-  pp: '#8e24aa',
-};
-
-export const coloredCard = (indexOrRole) => {
-  if (typeof indexOrRole === 'string' && roleGradients[indexOrRole]) {
-    return {
-      position: 'relative',
-      background: roleGradients[indexOrRole],
-      width: '100%',
-      marginTop: '10px',
-      marginBottom: '20px',
-    };
-  }
-
-  const index = indexOrRole;
-  const exactIndex = typeof index === 'number' ? index % gradients.length : Math.floor(Math.random() * gradients.length);
-
+/**
+ * Поверхня картки адміна: світла, зі смужкою кольору ролі зліва — та сама
+ * мова, що в рядку стрічки матчингу. Доти тлом був градієнт, і картка без
+ * відомої йому ролі (зокрема `sm`) брала колір за місцем у списку, тобто
+ * колір не означав нічого. Без ролі смужка нейтральна.
+ */
+export const roleCard = role => {
+  const stripe = getAdminRoleColor(role) || 'var(--km-border)';
   return {
     position: 'relative',
-    background: gradients[exactIndex],
+    boxSizing: 'border-box',
     width: '100%',
-    marginTop: index !== undefined ? '10px' : 0,
-    marginBottom: index !== undefined ? '20px' : '10px',
+    marginBottom: '12px',
+    paddingLeft: '4px',
+    overflow: 'hidden',
+    color: 'var(--km-text)',
+    backgroundColor: 'var(--km-card)',
+    backgroundImage: `linear-gradient(${stripe}, ${stripe})`,
+    backgroundSize: '4px 100%',
+    backgroundRepeat: 'no-repeat',
+    border: '1px solid var(--km-border)',
+    borderRadius: 'var(--km-radius)',
+    boxShadow: 'var(--km-shadow)',
   };
 };
 
@@ -301,34 +298,28 @@ export const StyledLabel = styled.label`
   }
 `;
 
-export const AttentionDiv = styled.div`
+const factPill = css`
+  display: inline-flex;
   justify-content: center;
   align-items: center;
-  background-color: #28a745;
-  color: white;
+  padding: 1px 7px;
   border: none;
-  border-radius: 4px;
-  font-size: 14px;
-  line-height: 16px;
-  padding: 0 5px;
-  margin: 0 2px;
-  display: inline-flex;
+  border-radius: 6px;
+  background-color: var(--km-success-bg);
+  color: var(--km-success-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
   text-align: center;
-  /* vertical-align: middle; */
+`;
+
+export const AttentionDiv = styled.div`
+  ${factPill}
 `;
 
 export const AttentionButton = styled.button`
-  justify-content: center;
-  align-items: center;
-  background-color: #28a745;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  font-size: 14px;
-  line-height: 16px;
-  padding: 0 5px;
-  margin: 0 2px;
-  display: inline-flex;
+  ${factPill}
+  font-family: inherit;
   cursor: pointer;
 `;
 
@@ -357,19 +348,55 @@ export const CardMenuBtn = styled.button`
   }
 `;
 
-export const UnderlinedInput = styled.input`
-  border: none;
-  border-bottom: 1px solid white;
-  background-color: transparent;
+// Поле картки адміна: дата дзвінка й циклу, роль, джерело контакту.
+export const CardInput = styled.input`
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--km-border);
+  border-radius: 8px;
   outline: none;
-  font-size: 12px;
-  padding: 0;
-  color: white;
-  margin-left: 5;
-  width: 9.5ch; // Точний розмір для дати формату 01.01.2022
-  text-align: center; // Вирівнювання тексту
+  background-color: var(--km-card);
+  color: var(--km-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+
+  &::placeholder {
+    color: var(--km-muted);
+    opacity: 1;
+  }
+
+  &:focus {
+    border-color: var(--km-accent);
+    box-shadow: 0 0 0 3px var(--km-accent-ring);
+  }
 `;
 
+// Вибір в один дотик усередині картки («3д», «T», «IgF»): підпис без рамки,
+// межу тримає спільна доріжка.
+export const CardChoiceButton = styled.button`
+  height: 30px;
+  min-width: 27px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 8px;
+  background: ${({ $active }) => ($active ? 'var(--km-fill)' : 'none')};
+  color: ${({ $active, $quiet }) => ($quiet && !$active ? 'var(--km-muted)' : 'var(--km-text)')};
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--km-accent);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--km-accent-ring);
+  }
+`;
 
 export const uiTokens = {
   colors: {

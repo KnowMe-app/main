@@ -132,7 +132,7 @@ export const fieldDeliveryInfo = (args, legacySetState, legacyUserData, legacySu
   return (
     <div style={{ display: 'flex', alignItems: 'baseline', gap: '5px', flexWrap: 'wrap', minWidth: 0 }}>
       {parts.map((part, index) => (
-        <span key={`part-${index}`} style={{ whiteSpace: 'nowrap' }}>
+        <span key={`part-${index}`}>
           {part}
         </span>
       ))}

@@ -15,12 +15,12 @@ import {
 } from 'utils/cardListCollections';
 
 /*
- * Панель «Списку» на `AddNewProfile`: три питання, кожне одним рядком.
+ * Панель «Списку» на `AddNewProfile`: три питання, без зайвих поверхів.
  *
  * 1. **Показати** — яка колекція карток. Кожна колекція стоїть рівно в
  *    одному місці: чіпом на виду або в «Ще», з поясненням одним реченням.
- * 2. **Порядок** і **період** — лише ті, що мають сенс у цій колекції.
- * 3. **Фільтри** — звуження, і кожне діюче видно чіпом із ✕.
+ * 2. **Порядок** і **період** — випадайками, лише ті, що мають сенс тут.
+ * 3. **Фільтри** — у тому самому рядку, і кожне діюче видно чіпом із ✕.
  *
  * Тут була шухляда «Сортування» з п'ятьма групами (готові списки, поле,
  * порядок, період, «картки без значення») поруч із рядом чіпів-добірок, і ті
@@ -36,7 +36,7 @@ const Panel = styled.section`
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin: 8px 0;
+  margin: 0 0 8px;
   padding: 12px;
   background: var(--km-card);
   border: 1px solid var(--km-border);
@@ -48,12 +48,6 @@ const Row = styled.div`
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-`;
-
-const RowLabel = styled.span`
-  flex-basis: 100%;
-  font-size: 12px;
-  color: var(--km-muted);
 `;
 
 const chipBase = css`
@@ -87,39 +81,130 @@ const CollectionChip = styled.button`
   color: ${({ $active }) => ($active ? 'var(--km-on-accent, #fff)' : 'var(--km-text)')};
   font-size: 13px;
   font-weight: ${({ $active }) => ($active ? 700 : 500)};
+
+  @media (min-width: 900px) {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 9px;
+    background: ${({ $active }) => ($active ? 'var(--km-accent)' : 'none')};
+
+    &:hover:not(:disabled) {
+      background: ${({ $active }) => ($active ? 'var(--km-accent)' : 'var(--km-fill)')};
+    }
+  }
 `;
 
-// «Одне з кількох» усередині колекції — доріжка з білим вибраним сегментом,
-// та сама, що в глибині пошуку: порядок і період — уточнення, а не вибір
-// колекції, і кричати акцентом поруч з нею їм не треба.
-const Track = styled.div`
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  max-width: 100%;
-  padding: 3px;
+// Порядок і період — уточнення, а не вибір колекції: рідна випадайка займає
+// один рядок замість доріжки на два поверхи й на телефоні відкриває
+// системний список.
+const SelectBox = styled.label`
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid var(--km-border);
   border-radius: 10px;
-  background: var(--km-fill, var(--km-bg));
+  background: var(--km-card);
+  color: var(--km-text);
+  font-size: 13px;
+
+  &:focus-within {
+    border-color: var(--km-accent);
+    box-shadow: 0 0 0 3px var(--km-accent-ring);
+  }
+
+  select {
+    flex: 1;
+    align-self: stretch;
+    min-width: 0;
+    padding: 0 26px 0 10px;
+    border: none;
+    outline: none;
+    border-radius: inherit;
+    appearance: none;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  option {
+    background: var(--km-card);
+    color: var(--km-text);
+  }
+
+  svg {
+    position: absolute;
+    right: 9px;
+    color: var(--km-muted);
+    pointer-events: none;
+  }
+
+  @media (min-width: 900px) {
+    flex: none;
+  }
 `;
 
-const Segment = styled.button`
-  ${chipBase}
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: ${({ $active }) => ($active ? 'var(--km-card)' : 'transparent')};
-  box-shadow: ${({ $active }) => ($active ? '0 1px 2px rgba(0, 0, 0, 0.12)' : 'none')};
-  color: ${({ $active }) => ($active ? 'var(--km-text)' : 'var(--km-muted)')};
-  font-size: 12px;
-  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+// На телефоні назву питання каже вибране значення; у бічній панелі є місце.
+const SelectLabel = styled.span`
+  display: none;
+  color: var(--km-muted);
+
+  @media (min-width: 900px) {
+    display: inline;
+    padding-left: 10px;
+  }
 `;
+
+const Controls = styled.div`
+  display: flex;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--km-border);
+
+  @media (min-width: 900px) {
+    flex-direction: column;
+  }
+`;
+
+const FiltersButton = styled.button`
+  ${chipBase}
+  flex: none;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid ${({ $active }) => ($active ? 'var(--km-accent)' : 'var(--km-border)')};
+  border-radius: 10px;
+  background: ${({ $active }) => ($active ? 'var(--km-accent-light)' : 'var(--km-card)')};
+  color: ${({ $active }) => ($active ? 'var(--km-accent)' : 'var(--km-text)')};
+  font-size: 13px;
+  font-weight: 600;
+
+  svg {
+    margin-left: auto;
+    color: var(--km-muted);
+  }
+`;
+
+const Chevron = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const CUSTOM_PERIOD = 'custom';
 
 const Summary = styled.div`
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--km-border);
+  padding: 4px 4px 10px;
 `;
 
 const SummaryText = styled.p`
@@ -135,20 +220,15 @@ const SummaryStatus = styled.span`
   white-space: nowrap;
 `;
 
-const PlainButton = styled.button`
+const RefreshButton = styled.button`
   ${chipBase}
   min-height: 30px;
-  padding: 0 10px;
+  padding: 0 4px;
   border-radius: 8px;
-  background: var(--km-fill, var(--km-bg));
-  color: var(--km-text);
-  font-size: 12px;
+  background: none;
+  color: var(--km-accent-text);
+  font-size: 13px;
   font-weight: 600;
-
-  ${({ $active }) => $active && css`
-    background: var(--km-accent-light);
-    color: var(--km-accent);
-  `}
 `;
 
 const LinkButton = styled.button`
@@ -277,13 +357,6 @@ const DateInput = styled.input`
   }
 `;
 
-const StatsNote = styled.p`
-  margin: 0;
-  font-size: 11px;
-  color: var(--km-muted);
-  overflow-wrap: anywhere;
-`;
-
 const pluralCards = count => {
   const mod10 = count % 10;
   const mod100 = count % 100;
@@ -348,6 +421,62 @@ const CustomDateInput = ({ label, value, onCommit }) => {
 
 const SPECIAL_VIEW_GROUP_LABEL = 'Черги адміна';
 
+/**
+ * Рядок над картками: що на екрані, скільки й «Оновити». Стоїть при списку, а
+ * не в панелі: на десктопі панель збоку, а підпис належить карткам.
+ */
+export const CardListSummary = ({
+  selection,
+  view = 'idle',
+  specialViews = [],
+  status = {},
+  searchText = '',
+  searchFiltersApplied = true,
+  hasFilters = false,
+  onRefresh,
+}) => {
+  const collection = getCardListCollection(selection?.collection);
+  const listShown = view === 'list';
+  const activeSpecial = specialViews.find(item => item.key === view) || null;
+
+  let summary;
+  if (view === 'search') {
+    summary = (
+      <>
+        Результати пошуку{searchText ? ` «${searchText}»` : ''}.
+        {hasFilters && (searchFiltersApplied
+          ? ' Фільтри звужують видачу.'
+          : ' Фільтри до пошуку не застосовуються (⚙ біля рядка пошуку).')}
+      </>
+    );
+  } else if (listShown) {
+    summary = collection.hint;
+  } else if (activeSpecial) {
+    summary = activeSpecial.hint;
+  } else if (view === 'duplicates') {
+    summary = 'Дублікати в завантаженому списку («Інструменти»).';
+  } else if (view === 'json') {
+    summary = 'Картки зі списку JSON і те, що за ними знайдено.';
+  } else {
+    summary = 'Оберіть, які картки показати.';
+  }
+
+  const showStatus = view !== 'idle' && !(activeSpecial && activeSpecial.ownStatus);
+  return (
+    <Summary>
+      <SummaryText data-testid="card-list-summary">
+        {summary}
+        {showStatus && <> <SummaryStatus>{describeCardListStatus(status)}</SummaryStatus></>}
+      </SummaryText>
+      {listShown && typeof onRefresh === 'function' && (
+        <RefreshButton type="button" onClick={onRefresh} title="Перечитати перелік і анкети з бази, повз кеш">
+          ↻ Оновити
+        </RefreshButton>
+      )}
+    </Summary>
+  );
+};
+
 export const CardListPanel = ({
   // Вибір «Списку»: колекція, порядок, період, галочка «без дати» —
   // `resolveCardListSelection` від поточного запиту.
@@ -358,11 +487,7 @@ export const CardListPanel = ({
   // 'json' — службові перегляди з «Інструментів».
   view = 'idle',
   specialViews = [],
-  status = {},
-  searchText = '',
-  searchFiltersApplied = true,
   onRefresh,
-  statsText = '',
   filterChips = [],
   filtersOpen = false,
   onToggleFilters,
@@ -421,30 +546,9 @@ export const CardListPanel = ({
   const moreLabel = activeMoreCollection?.label || activeMoreSpecial?.label || 'Ще';
   const moreActive = Boolean(activeMoreCollection || activeMoreSpecial);
 
-  let summary;
-  if (view === 'search') {
-    summary = (
-      <>
-        Результати пошуку{searchText ? ` «${searchText}»` : ''}.
-        {filterChips.length > 0 && (searchFiltersApplied
-          ? ' Фільтри звужують видачу.'
-          : ' Фільтри до пошуку не застосовуються (⚙ біля рядка пошуку).')}
-      </>
-    );
-  } else if (listShown) {
-    summary = collection.hint;
-  } else if (activeSpecial) {
-    summary = activeSpecial.hint;
-  } else if (view === 'duplicates') {
-    summary = 'Дублікати в завантаженому списку («Інструменти»).';
-  } else if (view === 'json') {
-    summary = 'Картки зі списку JSON і те, що за ними знайдено.';
-  } else {
-    summary = 'Оберіть, які картки показати.';
-  }
-
-  const showStatus = view !== 'idle' && !(activeSpecial && activeSpecial.ownStatus);
   const offersPeriod = listShown && collectionOffersPeriod(collection, order);
+  const hasOrder = listShown && collection.orders.length > 1;
+  const customShown = Boolean(customPeriod || customOpen);
 
   return (
     <Panel data-testid="card-list-panel">
@@ -535,78 +639,57 @@ export const CardListPanel = ({
         </Drawer>
       )}
 
-      <Summary>
-        <SummaryText data-testid="card-list-summary">
-          {summary}
-          {showStatus && <> <SummaryStatus>{describeCardListStatus(status)}</SummaryStatus></>}
-        </SummaryText>
-        {listShown && typeof onRefresh === 'function' && (
-          <PlainButton type="button" onClick={onRefresh} title="Перечитати перелік і анкети з бази, повз кеш">
-            ↻ Оновити
-          </PlainButton>
-        )}
-      </Summary>
-
-      {listShown && collection.orders.length > 1 && (
-        <Row>
-          <RowLabel>Порядок</RowLabel>
-          <Track role="radiogroup" aria-label="Порядок">
-            {collection.orders.map(item => (
-              <Segment
-                key={item.key}
-                type="button"
-                role="radio"
-                aria-checked={order.key === item.key}
-                $active={order.key === item.key}
-                onClick={() => select({ order: item.key })}
+      {(hasOrder || offersPeriod || filtersApply) && (
+        <Controls>
+          {hasOrder && (
+            <SelectBox>
+              <SelectLabel>Порядок</SelectLabel>
+              <select aria-label="Порядок" value={order.key} onChange={event => select({ order: event.target.value })}>
+                {collection.orders.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+              </select>
+              <Chevron />
+            </SelectBox>
+          )}
+          {offersPeriod && (
+            <SelectBox title={describeCardListPeriodField(collection, order) || undefined}>
+              <SelectLabel>Період</SelectLabel>
+              <select
+                aria-label="Період"
+                value={customShown ? CUSTOM_PERIOD : selection?.period}
+                onChange={event => {
+                  const isCustom = event.target.value === CUSTOM_PERIOD;
+                  setCustomOpen(isCustom);
+                  if (!isCustom) select({ period: event.target.value });
+                }}
               >
-                {item.label}
-              </Segment>
-            ))}
-          </Track>
-        </Row>
+                {periods.map(period => (
+                  <option key={period} value={period}>{CARD_LIST_PERIOD_LABELS[period] || period}</option>
+                ))}
+                {collection.customPeriod && <option value={CUSTOM_PERIOD}>Свої дати</option>}
+              </select>
+              <Chevron />
+            </SelectBox>
+          )}
+          {filtersApply && (
+            <FiltersButton
+              type="button"
+              $active={filtersOpen}
+              aria-expanded={filtersOpen}
+              onClick={onToggleFilters}
+              title="Звузити список: роль, вік, кров, позначки…"
+            >
+              Фільтри
+              {filterChips.length > 0 && <ToolCount>{filterChips.length}</ToolCount>}
+              <Chevron />
+            </FiltersButton>
+          )}
+        </Controls>
       )}
 
-      {offersPeriod && (
+      {offersPeriod && customShown && (
         <Row>
-          <RowLabel>{describeCardListPeriodField(collection, order) || 'Період'}</RowLabel>
-          <Track role="radiogroup" aria-label="Період">
-            {periods.map(period => {
-              const active = !customPeriod && !customOpen && selection?.period === period;
-              return (
-                <Segment
-                  key={period}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  $active={active}
-                  onClick={() => {
-                    setCustomOpen(false);
-                    select({ period });
-                  }}
-                >
-                  {CARD_LIST_PERIOD_LABELS[period] || period}
-                </Segment>
-              );
-            })}
-            {collection.customPeriod && (
-              <Segment
-                type="button"
-                role="radio"
-                aria-checked={Boolean(customPeriod || customOpen)}
-                $active={Boolean(customPeriod || customOpen)}
-                onClick={() => setCustomOpen(true)}
-              >
-                Свої дати
-              </Segment>
-            )}
-          </Track>
-          {(customPeriod || customOpen) && (
-            <Row>
-              <CustomDateInput label="з" value={customPeriod?.from} onCommit={iso => commitCustomEdge('from', iso)} />
-              <CustomDateInput label="по" value={customPeriod?.to} onCommit={iso => commitCustomEdge('to', iso)} />
-            </Row>
-          )}
+          <CustomDateInput label="з" value={customPeriod?.from} onCommit={iso => commitCustomEdge('from', iso)} />
+          <CustomDateInput label="по" value={customPeriod?.to} onCommit={iso => commitCustomEdge('to', iso)} />
         </Row>
       )}
 
@@ -621,19 +704,8 @@ export const CardListPanel = ({
         </CheckLabel>
       )}
 
-      {filtersApply && (
+      {filtersApply && filterChips.length > 0 && (
         <Row data-testid="card-list-filters">
-          <PlainButton
-            type="button"
-            $active={filtersOpen}
-            aria-expanded={filtersOpen}
-            onClick={onToggleFilters}
-            title="Звузити список: роль, вік, кров, позначки…"
-          >
-            Фільтри
-            {filterChips.length > 0 && <ToolCount>{filterChips.length}</ToolCount>}
-            {filtersOpen ? ' ▴' : ' ▾'}
-          </PlainButton>
           {filterChips.map(chip => (
             <FilterChip
               key={chip.filterName}
@@ -658,10 +730,6 @@ export const CardListPanel = ({
       {filtersApply && filtersOpen && filtersDrawer}
 
       {children}
-
-      {listShown && statsText && (
-        <StatsNote data-testid="card-list-stats">Остання сторінка: {statsText}</StatsNote>
-      )}
     </Panel>
   );
 };

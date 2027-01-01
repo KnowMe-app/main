@@ -16,7 +16,6 @@ jest.mock('./config', () => ({
 // Черга відповідає за те, які дані доїжджають до картки; саму картку
 // перевіряють тести `smallCard`.
 jest.mock('./UsersList', () => ({
-  cardActionButtonStyle: {},
   UserCard: ({ userData, overlayFieldAdditions, describeOtherOverlayField, setUsers }) => (
     <div data-testid="user-card" data-operation={userData.__profileMutationOperation || ''}>
       <span>{[userData.name, userData.surname].join(' ')}</span>

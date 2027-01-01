@@ -1,4 +1,5 @@
 import { AttentionDiv } from 'components/styles';
+import { factTone } from './cardStyles';
 import { formatValueVersions } from './valueVersions';
 
 // `blood` — поле з історією версій: адмін бачить усі («РК 3- → 2+»), а не
@@ -9,10 +10,7 @@ export const fieldBlood = blood => {
 
   return (
     <AttentionDiv
-      style={{
-        backgroundColor: 'yellow',
-        color: 'black',
-      }}
+      style={factTone('yellow')}
     >
       РК {text}
     </AttentionDiv>

@@ -191,6 +191,7 @@ export const FieldComment = ({ userData, extendedMode = false, placeholder, onLe
     >
       <textarea
         ref={textareaRef}
+        rows={1}
         placeholder={placeholder || 'Додайте свій коментар'}
         value={text}
         onChange={e => {
@@ -204,11 +205,17 @@ export const FieldComment = ({ userData, extendedMode = false, placeholder, onLe
         style={{
           // marginLeft: '10px',
           width: '100%',
-          minHeight: '30px',
+          minHeight: '38px',
           resize: 'none',
           overflowY: 'hidden',
-          padding: '5px',
-          paddingRight: showBackendShortcut ? '58px' : text ? '32px' : '5px',
+          padding: '8px 10px',
+          paddingRight: showBackendShortcut ? '58px' : text ? '32px' : '10px',
+          border: '1px solid var(--km-border)',
+          borderRadius: '10px',
+          background: 'var(--km-bg)',
+          color: 'var(--km-text)',
+          fontSize: '14px',
+          lineHeight: 1.4,
           boxSizing: 'border-box',
         }}
       />
@@ -239,7 +246,7 @@ export const FieldComment = ({ userData, extendedMode = false, placeholder, onLe
             cursor: 'pointer',
             border: 'none',
             background: 'transparent',
-            color: '#ebe0c2',
+            color: 'var(--km-muted)',
             padding: 0,
             display: 'inline-flex',
           }}
@@ -260,7 +267,7 @@ export const FieldComment = ({ userData, extendedMode = false, placeholder, onLe
             cursor: 'pointer',
             border: 'none',
             background: 'transparent',
-            color: '#ebe0c2',
+            color: 'var(--km-muted)',
             fontSize: '18px',
             lineHeight: 1,
             padding: 0,

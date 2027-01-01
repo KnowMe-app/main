@@ -5,12 +5,12 @@ import {
   formatDateAndFormula,
   formatDateToServer,
 } from 'components/inputValidations';
-import { OrangeBtn, UnderlinedInput } from 'components/styles';
+import { CardChoiceButton, CardInput } from 'components/styles';
 import {
   compactDateActionsStyle,
-  compactDateButtonStyle,
   compactDateInputStyle,
   compactDateRowStyle,
+  compactDateTrackStyle,
 } from './compactDateRowStyles';
 
 export const fieldGetInTouch = (
@@ -91,18 +91,17 @@ export const fieldGetInTouch = (
   };
 
   const ActionButton = ({ label, days, onClick }) => (
-    <OrangeBtn
-      onClick={() => (onClick ? onClick(days) : null)}
-      style={compactDateButtonStyle}
-    >
+    <CardChoiceButton type="button" onClick={() => (onClick ? onClick(days) : null)}>
       {label}
-    </OrangeBtn>
+    </CardChoiceButton>
   );
 
   return (
     <div style={compactDateRowStyle}>
-      <UnderlinedInput
+      <CardInput
         type="text"
+        placeholder="дзвінок"
+        aria-label="Дата дзвінка"
         value={formatDateToDisplay(formatDateAndFormula(userData.getInTouch)) || ''}
         onChange={e => {
           const rawValue = e?.target?.value ?? '';
@@ -180,12 +179,14 @@ export const fieldGetInTouch = (
         style={compactDateInputStyle}
       />
       <div style={compactDateActionsStyle}>
-        <ActionButton label="3д" days={3} onClick={handleAddDays} />
-        {/* <ActionButton label="7д" days={7} onClick={handleAddDays} /> */}
-        <ActionButton label="1м" days={30} onClick={handleAddDays} />
-        <ActionButton label="3м" days={90} onClick={handleAddDays} />
-        <ActionButton label="6м" days={180} onClick={handleAddDays} />
-        <ActionButton label="1р" days={365} onClick={handleAddDays} />
+        <div style={compactDateTrackStyle}>
+          <ActionButton label="3д" days={3} onClick={handleAddDays} />
+          {/* <ActionButton label="7д" days={7} onClick={handleAddDays} /> */}
+          <ActionButton label="1м" days={30} onClick={handleAddDays} />
+          <ActionButton label="3м" days={90} onClick={handleAddDays} />
+          <ActionButton label="6м" days={180} onClick={handleAddDays} />
+          <ActionButton label="1р" days={365} onClick={handleAddDays} />
+        </div>
         {trailingActions}
       </div>
     </div>

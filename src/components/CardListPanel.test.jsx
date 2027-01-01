@@ -1,7 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { CardListPanel, describeCardListStatus } from './CardListPanel';
+import { CardListPanel, CardListSummary, describeCardListStatus } from './CardListPanel';
 import { SearchFilters, ADMIN_FILTER_GROUPS, buildAdminFilterChips } from './SearchFilters';
 import { getDefaultFilters } from './FilterPanel';
 import { resolveCardListSelection } from 'utils/cardListCollections';
@@ -17,15 +17,12 @@ jest.mock('../hooks/useAppSettings', () => ({
 const renderPanel = (props = {}) => {
   const onSelect = jest.fn();
   const onRefresh = jest.fn();
+  const shared = { selection: resolveCardListSelection({ field: 'getInTouch' }), view: 'list', onRefresh, ...props };
   const utils = render(
-    <CardListPanel
-      selection={resolveCardListSelection({ field: 'getInTouch' })}
-      view="list"
-      onSelect={onSelect}
-      onRefresh={onRefresh}
-      status={{ loading: false, count: 3, hasMore: false }}
-      {...props}
-    />,
+    <>
+      <CardListPanel onSelect={onSelect} {...shared} />
+      <CardListSummary status={{ loading: false, count: 3, hasMore: false }} {...shared} />
+    </>,
   );
   return { ...utils, onSelect, onRefresh };
 };
@@ -56,20 +53,30 @@ describe('CardListPanel', () => {
 
   it('порядок і період — лише ті, що має колекція', () => {
     const { onSelect } = renderPanel({ selection: resolveCardListSelection({ field: 'lastAction' }) });
-    const order = screen.getByRole('radiogroup', { name: 'Порядок' });
-    expect(within(order).getAllByRole('radio').map(radio => radio.textContent))
+    const order = screen.getByRole('combobox', { name: 'Порядок' });
+    expect(within(order).getAllByRole('option').map(option => option.textContent))
       .toEqual(['Остання дія', 'Давно без дій', 'Нові акаунти', 'Останній вхід', 'Початок циклу', 'За ID картки']);
-    fireEvent.click(within(order).getByRole('radio', { name: 'Нові акаунти' }));
+    fireEvent.change(order, { target: { value: 'registered' } });
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ collection: 'all', order: 'registered' }));
 
-    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Період' })).getByRole('radio', { name: 'За 7 днів' }));
+    const period = screen.getByRole('combobox', { name: 'Період' });
+    fireEvent.change(period, { target: { value: 'last7' } });
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ period: 'last7' }));
+
+    // «Свої дати» відкривають поля, а запит міняє лише введена дата.
+    onSelect.mockClear();
+    fireEvent.change(period, { target: { value: 'custom' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    const from = screen.getByRole('textbox', { name: 'Період: з' });
+    fireEvent.change(from, { target: { value: '01.12.2026' } });
+    fireEvent.blur(from);
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ period: { from: '2026-12-01' } }));
   });
 
-  it('колекція без вибору порядку не малює порожньої доріжки', () => {
+  it('колекція без вибору порядку не малює порожньої випадайки', () => {
     renderPanel({ selection: resolveCardListSelection({ field: 'getInTouch', missing: 'only' }) });
-    expect(screen.queryByRole('radiogroup', { name: 'Порядок' })).toBeNull();
-    expect(screen.queryByRole('radiogroup', { name: 'Період' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Порядок' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Період' })).toBeNull();
     // Неголовна колекція називає себе на кнопці «Ще», а не стоїть другим чіпом.
     expect(screen.getByRole('button', { name: /Без дати дзвінка/ })).toHaveAttribute('aria-expanded', 'false');
   });
@@ -96,7 +103,7 @@ describe('CardListPanel', () => {
     renderPanel({ view: 'search', searchText: 'Марина' });
     expect(screen.getByRole('button', { name: 'Кому дзвонити' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('card-list-summary')).toHaveTextContent('Результати пошуку «Марина».');
-    expect(screen.queryByRole('radiogroup', { name: 'Порядок' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Порядок' })).toBeNull();
   });
 
   it('діючий фільтр видно чіпом, і ✕ його знімає', () => {

@@ -1,5 +1,5 @@
 import { handleChange } from './actions';
-const { OrangeBtn, UnderlinedInput } = require('components/styles');
+const { CardChoiceButton, CardInput } = require('components/styles');
 
 export const fieldRole = (args, legacySetUsers, legacySetState, legacySubmitOptions = {}) => {
   const {
@@ -21,7 +21,7 @@ export const fieldRole = (args, legacySetUsers, legacySetState, legacySubmitOpti
 
   return (
     <div style={{ display: 'flex', alignItems: 'center' }}>
-      <UnderlinedInput
+      <CardInput
         type="text"
         value={userData.role || ''}
         onChange={e => handleChange(setUsers, setState, userData.userId, 'role', e.target.value)}
@@ -36,16 +36,18 @@ export const fieldRole = (args, legacySetUsers, legacySetState, legacySubmitOpti
             submitOptions,
           )
         }
-        style={{ marginLeft: 0, textAlign: 'left', width: '6ch' }}
+        aria-label="Роль"
+        style={{ width: '64px', marginRight: '4px' }}
       />
       {['ed', 'ip', 'ag', 'pp'].map(role => (
-        <OrangeBtn
+        <CardChoiceButton
           key={role}
           onClick={() => handleSetRole(role)}
-          style={{ width: '25px', height: '25px', marginLeft: '5px', marginRight: 0 }}
+          type="button"
+          $active={userData.role === role}
         >
           {role}
-        </OrangeBtn>
+        </CardChoiceButton>
       ))}
     </div>
   );

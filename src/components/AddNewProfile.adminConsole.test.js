@@ -15,7 +15,7 @@ describe('AddNewProfile admin console', () => {
   const source = fs.readFileSync(path.join(__dirname, 'AddNewProfile.jsx'), 'utf8');
 
   it('розкладає панель по групах, а не одним рядом кнопок', () => {
-    expect(source).toContain('<ConsolePanel>');
+    expect(source).toContain('<ConsolePanel ');
     // Плаский контейнер кнопок пішов разом зі своїм стилем.
     expect(source).not.toContain('<ButtonsContainer>');
 
@@ -26,8 +26,7 @@ describe('AddNewProfile admin console', () => {
 
   it('що показати — панель «Списку» на виду, а «Інструменти» — під списком', () => {
     // Що показати — щоденна робота; у згорнутих «Інструментах» лишається
-    // рідкісне й небезпечне, і вони стартують згорнутими. Стоять вони під
-    // списком, а не між панеллю й картками, якими вона керує.
+    // рідкісне й небезпечне, і вони стартують згорнутими. 
     const panel = source.slice(source.indexOf('<CardListPanel'), source.indexOf('</CardListPanel>'));
     expect(panel).toContain('selection={cardListSelection}');
     expect(panel).toContain('onSelect={handleCardListSelectionChange}');
@@ -39,7 +38,10 @@ describe('AddNewProfile admin console', () => {
       expect(source).toContain(label);
     });
     expect(source.indexOf('</CardListPanel>')).toBeLessThan(source.indexOf('<UsersList'));
-    expect(source.indexOf('<UsersList')).toBeLessThan(source.indexOf('<ConsolePanel>'));
+    // На десктопі «Інструменти» — у бічній колонці під панеллю, на телефоні
+    // обгортки колонки немає, і `order` ставить їх під список.
+    expect(source).toContain('<ConsolePanel style={{ order: 1 }}>');
+    expect(source).toMatch(/const ListSide = styled\.aside`\s+display: contents;/);
     expect(source).toContain("return localStorage.getItem(ADMIN_CONSOLE_OPEN_KEY) === 'true';");
     // Шухляди «Сортування» з готовими списками, полями й «картками без
     // значення» більше немає: та сама «Обрані» стояла в ній тричі.
