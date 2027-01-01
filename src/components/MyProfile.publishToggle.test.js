@@ -24,6 +24,7 @@ describe('my-profile publication toggle', () => {
     expect(hideProfileBody).toContain('if (!isAdminEditor && !(await readOwnCardHidden(ownerUid))) throw');
     // Після збою `publish: true` у стан не повертаємо: автозбереження опублікувало б знову.
     expect(hideProfileBody).toContain('setHideFailed(true);');
+    expect(hideProfileBody).toContain('(wasLikedAudience || hideFailed) && !isAdminEditor');
     expect(hideProfileBody).not.toContain('previousPublish');
     // Власниця пише через `saveState` з прямими полями, адмін — через `onCommit`.
     expect(source).toContain('? Promise.resolve(adminProfile.onCommit(nextState, directFields))');

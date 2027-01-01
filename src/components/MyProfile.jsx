@@ -3657,7 +3657,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
 
     try {
       await savePublication(nextState, ['publish', 'publishAudience']);
-      if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
+      // Повтор після збою (`hideFailed`) дочищає й перелік вподобаних: стан уже
+      // «сховано», тож сам про колишнє коло не памʼятає.
+      if ((wasLikedAudience || hideFailed) && !isAdminEditor) await closeLikedAudience();
       // Відмову бази на картці її писач ковтає (`syncMatchingCardIndex`), а
       // «анкету не бачитиме ніхто» мусить бути правдою — тож перечитуємо.
       if (!isAdminEditor && !(await readOwnCardHidden(ownerUid))) throw new Error('card is still visible');
