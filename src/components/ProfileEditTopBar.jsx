@@ -1,31 +1,9 @@
 import React from 'react';
 import styled from 'styled-components';
-import { uiTokens } from './styles';
 
 // Верхній рядок картки адміна на `AddNewProfile`: «Назад / Вперед» (відміна
 // правок, як у Word). Картку з посилань `/edit/:userId`
 // (Telegram-сповіщення) відкриває той самий екран — `EditProfileRedirect`.
-
-export const TopButtons = styled.div`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  background: var(--km-card);
-  padding: 6px 0;
-
-  @media (max-width: 768px) {
-    background: ${uiTokens.colors.pageBg};
-  }
-`;
-
-export const TopButtonsGroup = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex-wrap: wrap;
-`;
 
 export const EditActionButton = styled.button`
   width: 40px;

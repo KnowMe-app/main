@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { CardBackendExtras } from './CardBackendExtras';
 import styled, { css } from 'styled-components';
+import { createPortal } from 'react-dom';
 import { revealCss } from '../styles/revealAnimation';
 import { get as firebaseGet, ref as refDb } from 'firebase/database';
 import { withAdminDownloadToast } from 'utils/backendDownloadToast';
@@ -69,6 +70,7 @@ import toast from 'react-hot-toast';
 import { removeField } from './smallCard/actions';
 import { FaArrowRight, FaTimes } from 'react-icons/fa';
 import { InfoModal } from './InfoModal';
+import { formPanelCss } from './formPanelStyles';
 import { DraftHistoryBox, DraftHistoryNote, DraftHistoryRow } from './DraftHistoryBox';
 import { ProposalDecisionsBox } from './ProposalDecisionsBox';
 import { auth, database } from './config';
@@ -94,6 +96,8 @@ import {
   markFieldRowErased,
 } from 'utils/profileFieldRows';
 import { NestedObjectField, isNestedObjectValue } from './NestedObjectField';
+import { isLikedAudienceProfile } from 'utils/likedAudience';
+import { PROFILE_ROLE_OPTIONS } from 'utils/profileRoleOptions';
 import { PROFILE_FIELD_CHIPS_VISIBLE, rankFieldsByFillStats, splitProfileFormFields } from 'utils/profileFieldChips';
 import { loadProfileFieldStats } from './profileFieldStatsRemote';
 import { ProfileDataTree } from './ProfileDataTree';
@@ -141,7 +145,17 @@ const PROFILE_FORM_FIELDS_TO_HIDE = new Set([
   'additionalAccessRules',
   MULTI_DATA_ACCESS_FIELD,
 ]);
-const COMPACT_PROFILE_FIELDS = new Set(['birth', 'region', 'city', 'height', 'weight', 'blood']);
+// По два в рядок: `COMPACT` — від 560 px, `HALF` (дата, так/ні, код) — завжди.
+const COMPACT_PROFILE_FIELDS = new Set([
+  'birth', 'region', 'city', 'height', 'weight', 'blood', 'role', 'userRole',
+  'country', 'ownKids', 'lastDelivery', 'eyeColor', 'hairColor', 'hairStructure', 'race', 'bodyType',
+  'faceShape', 'noseShape', 'lipsShape', 'chin', 'education', 'profession',
+]);
+const HALF_PROFILE_FIELDS = new Set([
+  'publish', 'programsAt', 'createdAt', 'registrationDate', 'lastAction', 'lastLogin', 'lastLogin2',
+  'language', 'clothingSize', 'shoeSize', 'breastSize',
+]);
+const FULL_WIDTH_PROFILE_FIELDS = new Set(['moreInfo_main', 'myComment', 'publicComment', 'screenAccess']);
 const PROFILE_FORM_TECHNICAL_FIELDS = new Set([
   'screenAccess',
   MULTI_DATA_ACCESS_FIELD,
@@ -150,8 +164,8 @@ const PROFILE_FORM_TECHNICAL_FIELDS = new Set([
 // Пропозиція іншого користувача у формі: теплий бурштин, як і в верхньому
 // блоці (там — світлий жовтий на кольоровому тлі, тут — темний на світлому).
 export const FOREIGN_OVERLAY_COLORS = Object.freeze({
-  text: '#8a4b00',
-  background: '#fff6e0',
+  text: 'var(--km-proposal-foreign)',
+  background: 'var(--km-tone-yellow-bg)',
 });
 
 const buildOverlayPaths = cardUserId => {
@@ -164,6 +178,7 @@ const buildOverlayPaths = cardUserId => {
 // Людські назви службових полів (22.11): адмін читав `lastCycle`,
 // `cycleStatus`, `createdAt` сирими ключами бази.
 const PROFILE_FORM_LABELS = {
+  areTermsConfirmed: 'Умови прийнято',
   lastLogin: 'Останній логін',
   lastLogin2: 'Останній логін',
   publish: 'Опубліковано',
@@ -190,14 +205,28 @@ const PROFILE_FORM_LABELS = {
 const getFieldDisplayLabel = field => {
   const fieldName = resolveFieldNameBase(field?.name);
 
-  return PROFILE_FORM_LABELS[fieldName] || getFieldLabel(field) || fieldName;
+  const label = PROFILE_FORM_LABELS[fieldName] || getFieldLabel(field) || fieldName;
+  // Частина підписів у `formFields` з малої («роль», «додатковий лінк»).
+  return label.charAt(0).toUpperCase() + label.slice(1);
 };
 
 const getFieldPlaceholderText = field => {
   const fieldName = resolveFieldNameBase(field?.name);
 
-  return getFieldPlaceholder(field) || PROFILE_FORM_LABELS[fieldName] || getFieldLabel(field) || fieldName;
+  // Ключ бази («hiddenRoles») — не приклад значення: порожнє поле так і каже.
+  const placeholder = getFieldPlaceholder(field);
+  return placeholder && placeholder !== fieldName ? placeholder : 'Порожньо';
 };
+
+const getRoleLabel = value => PROFILE_ROLE_OPTIONS
+  .find(option => option.value === String(value || '').trim().toLowerCase())?.label || '';
+
+// Відповідь, яка стоїть у полі зараз: у масиві версій — остання.
+const isCurrentAnswer = (value, answers) => {
+  const current = String((Array.isArray(value) ? value[value.length - 1] : value) ?? '').trim().toLowerCase();
+  return Boolean(current) && answers.some(answer => String(answer ?? '').trim().toLowerCase() === current);
+};
+const CURRENT_ANSWER_ALIASES = { Yes: ['Yes', 'Так'], No: ['No', 'Ні'], Other: ['Other', 'Інше'] };
 
 const removeButtonStyle = {
   width: '20px',
@@ -747,7 +776,9 @@ export const renderAllFields = (data, parentKey = '', options = {}) => {
 // `lastCycle` пишеться через ту саму нормалізацію дат (`normalizeStoredDates`),
 // а `createdAt` лише показується — обидва крапками, як решта дат форми.
 const PROFILE_FORM_DATE_FIELDS = new Set([...PROFILE_DATE_FIELDS, 'lastCycle']);
-const PROFILE_FORM_READ_ONLY_DATE_FIELDS = new Set(['createdAt', 'registrationDate']);
+const PROFILE_FORM_READ_ONLY_DATE_FIELDS = new Set(['createdAt', 'registrationDate', 'programsAt']);
+// Другої версії в них немає: «+» біля них обіцяв би неможливе.
+const isSingleStateField = fieldName => fieldName === 'publish' || PROFILE_FORM_READ_ONLY_DATE_FIELDS.has(fieldName);
 
 /**
  * Блоки, розгорнуті доти, доки їх не згорнули руками.
@@ -861,6 +892,7 @@ export const ProfileForm = ({
   // верхнього блоку картки (`TopBlock`): він зводить важливі дані з усіх
   // джерел, тож доповнення мають стояти й там. Без другого читання бази.
   onOverlayEntriesChange,
+  sideNode = null,
   refreshOverlayForEditor,
   deletingFieldsRef,
   // Batch 26 §8: whether the per-field backend-navigation arrows (SearchIdBackendButton) show at
@@ -2037,6 +2069,10 @@ ${entries.join('\n')}`;
         .filter(Boolean);
   const shouldHideFieldsForClPp = roleTokens.some(role => ['pp', 'cl'].includes(role));
   // Ролі картки для статистики чіпів: старе `pp` — ті самі біологічні батьки.
+  const isPublishedForAll = String(state?.publish).toLowerCase() === 'true';
+  const isSharedWithLiked = !isPublishedForAll && isLikedAudienceProfile(state);
+  const publicationState = isSharedWithLiked ? 'liked' : isPublishedForAll;
+
   const cardRolesForStats = [...new Set(roleTokens.map(role => (role === 'pp' ? 'ip' : role)))];
 
   // Поля, які форма справді показує. Перелік потрібен до рендера: з нього
@@ -2329,6 +2365,13 @@ ${entries.join('\n')}`;
     }
   };
 
+  const goToSection = (sectionId, isOpen) => {
+    if (!isOpen) toggleProfileFormBlock(sectionId);
+    const section = formRootRef.current?.querySelector(`[data-form-section="${sectionId}"]`);
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    section?.scrollIntoView?.({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
   const handleProfileViewRemove = keyPath => {
     const normalizedPath = String(keyPath || '').trim();
     if (!normalizedPath) return false;
@@ -2357,6 +2400,23 @@ ${entries.join('\n')}`;
 
   return (
     <FormPage>
+      {sideNode && createPortal(
+        <SectionNav aria-label="Розділи анкети">
+          {visibleProfileFormBlocks.map(block => (
+            <SectionNavItem key={block.path} type="button" onClick={() => goToSection(block.id, block.isOpen)}>
+              {block.title}
+              <small>{block.shownFields.length}</small>
+            </SectionNavItem>
+          ))}
+          {allChipFields.length > 0 && (
+            <SectionNavItem type="button" onClick={() => goToSection('add-field', true)}>
+              Додати поле
+              <small>{allChipFields.length}</small>
+            </SectionNavItem>
+          )}
+        </SectionNav>,
+        sideNode,
+      )}
       <FormCard ref={formRootRef}>
       {state.userId && (
         <div
@@ -2371,35 +2431,11 @@ ${entries.join('\n')}`;
           <CardBackendExtras cardId={state.userId} renderFields={value => renderAllFields(value)} />
         </div>
       )}
-      {isAdmin && isDraftRecord && draftHistory.cardId === state.userId && (
-        <DraftHistoryBox data-testid="draft-history">
-          <summary>
-            Історія змін чернетки
-            {draftHistory.loading ? ' · читаємо…' : ` (${draftHistory.entries.length})`}
-          </summary>
-          {draftHistory.error
-            ? <DraftHistoryNote>Журнал чернетки не прочитано: {draftHistory.error}</DraftHistoryNote>
-            : !draftHistory.loading && draftHistory.entries.length === 0
-              ? <DraftHistoryNote>Змін ще не записано.</DraftHistoryNote>
-              : draftHistory.entries.map(entry => (
-                <DraftHistoryRow key={entry.entryId} data-testid="draft-history-entry">
-                  <span>{entry.at ? new Date(entry.at).toLocaleString('uk-UA') : '—'}</span>
-                  <span>
-                    {entry.actorUid && entry.actorUid === draftRecordCreator
-                      ? 'автор'
-                      : isAdminUid(entry.actorUid) ? 'адмін' : (entry.actorUid || '—')}
-                  </span>
-                  <strong>{getFieldLabel(fieldsMapForHistory.get(entry.fieldName)) || entry.fieldName}</strong>
-                  <span>{describeDraftHistoryChange(entry.change)}</span>
-                </DraftHistoryRow>
-              ))}
-        </DraftHistoryBox>
-      )}
-      {isAdmin && state.userId && <ProposalDecisionsBox cardId={state.userId} />}
+      <QuickInputArea>
       <PickerContainer>
         <FieldMainRow>
           <InputDiv>
-            <InputFieldContainer fieldName="ppTechnicalInput" value={ppTechnicalInput}>
+            <InputFieldContainer fieldName="ppTechnicalInput" value={ppTechnicalInput} $outlined>
               <InputField
                 fieldName="ppTechnicalInput"
                 name="ppTechnicalInput"
@@ -2419,16 +2455,16 @@ ${entries.join('\n')}`;
           </InputDiv>
         </FieldMainRow>
       </PickerContainer>
+      </QuickInputArea>
       {previewProgram ? (
         <ImportedProgramPreview key={`${state.userId}/${previewProgram.id}`} program={previewProgram} />
       ) : null}
-      {/* Блок = вузол бекенду. Назва блоку словами звідси прибрана: два підписи
-          на одне й те саме («Технічне» і `profileTechnical`) забирали висоту, а
-          казали одне. Лишились адреса вузла — вона ж і кнопка згортання — і
-          опис, заради якого блок і підписаний. Поля лежать у
+      {/* Блок = вузол бекенду. Головна — назва словами («Контакти»), адреса
+          вузла стоїть дрібно в тому самому рядку: висоти не додає, а на «де це
+          лежить» відповідає. Поля лежать у
           {sortedFieldsToRender}, згрупованому в profileFormBlocks. */}
       {visibleProfileFormBlocks.map(block => (
-        <TechnicalFieldsSection key={block.path}>
+        <TechnicalFieldsSection key={block.path} data-form-section={block.id}>
           <BlockHeaderRow>
             <BlockToggle
               type="button"
@@ -2436,7 +2472,8 @@ ${entries.join('\n')}`;
               onClick={() => toggleProfileFormBlock(block.id)}
             >
               <BlockChevron $open={block.isOpen} aria-hidden="true">▾</BlockChevron>
-              <BlockNodeName>{block.label}</BlockNodeName>
+              <BlockTitle>{block.title}</BlockTitle>
+              {block.label !== block.title && <BlockNodeName>{block.label}</BlockNodeName>}
               <BlockFieldCount title={block.chipFields.length ? 'заповнено з усіх полів блоку' : undefined}>
                 {block.chipFields.length ? `${block.shownFields.length} з ${block.fields.length}` : block.fields.length}
               </BlockFieldCount>
@@ -2459,6 +2496,7 @@ ${entries.join('\n')}`;
           const renderField = (field, fieldOptions = {}) => {
           const overlayEntries = getOverlayEntriesForField(field.name);
           const hasOverlaySuggestions = overlayEntries.length > 0;
+          const isShortField = !Array.isArray(state[field.name]) && !hasOverlaySuggestions;
           const displayValue =
             field.name === 'lastAction'
               ? formatDateToDisplay(normalizeLastAction(state.lastAction))
@@ -2476,6 +2514,7 @@ ${entries.join('\n')}`;
           const hintLabel = (fieldOptions.inMetricRow && METRIC_ROW_LABELS[field.name]) || getFieldDisplayLabel(field);
           const showAddRow = !fieldOptions.inMetricRow
             && field.name !== 'lastAction'
+            && !isSingleStateField(field.name)
             && fieldAcceptsMultipleValues(field.name)
             && canAppendFieldRow(state[field.name])
             && ((Array.isArray(field.options) && field.options.length !== 2 && field.options.length !== 3)
@@ -2491,13 +2530,19 @@ ${entries.join('\n')}`;
             </AddRowButton>
           ) : null;
           return (
-            <FieldGroup key={field.name} data-profile-field={field.name} $compact={COMPACT_PROFILE_FIELDS.has(field.name) && !Array.isArray(state[field.name]) && !hasOverlaySuggestions}>
+            <FieldGroup
+              key={field.name}
+              data-profile-field={field.name}
+              $compact={isShortField && COMPACT_PROFILE_FIELDS.has(field.name)}
+              $half={isShortField && HALF_PROFILE_FIELDS.has(field.name)}
+              $full={FULL_WIDTH_PROFILE_FIELDS.has(field.name) || isNestedObjectValue(state[field.name])}
+            >
             <PickerContainer
               style={hasOverlaySuggestions ? { flexDirection: 'column', alignItems: 'stretch' } : undefined}
             >
               <FieldMainRow>
               {Array.isArray(state[field.name]) ? (
-              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', flexWrap: 'wrap' }}>
+              <div style={{ flex: state[field.name].length > 1 ? '1 1 100%' : '1 1 140px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
                 {state[field.name].map((value, idx) => (
                   <InputDiv
                     key={`${field.name}-${idx}`}
@@ -2567,6 +2612,7 @@ ${entries.join('\n')}`;
                           handleBlur(`${field.name}-${idx}`);
                         }}
                       />
+                      {field.name === 'role' && getRoleLabel(value) && <RoleNote>{getRoleLabel(value)}</RoleNote>}
                       {extendedMode && canOpenSearchIdBackendShortcut(field.name, value) && (
                         <SearchIdBackendButton
                           type="button"
@@ -2664,6 +2710,40 @@ ${entries.join('\n')}`;
                 }}
                 onDeleteField={() => handleDelKeyValue && handleDelKeyValue(field.name)}
               />
+            ) : field.name === 'publish' ? (
+              // Так/Ні, а не текст: «false» тут показувалось порожнім полем, а
+              // будь-який набір, крім «true», читався як «ні». Анкета «лише для
+              // вподобаних» має `publish: false`, але видима їм: це третій стан,
+              // і кожен вибір знімає її коло (`publishAudience`), як у «Моєму профілі».
+              <InputDiv $isHighlighted={highlightedFields.includes(field.name)}>
+                <PublishSegments role="group" aria-label={getFieldDisplayLabel(field)}>
+                  {[
+                    [true, 'Так'],
+                    ...(isSharedWithLiked ? [['liked', 'Вподобаним']] : []),
+                    [false, 'Ні'],
+                  ].map(([value, label]) => {
+                    const active = publicationState === value;
+                    return (
+                      <PublishSegment
+                        key={label}
+                        type="button"
+                        $active={active}
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (active) return;
+                          const nextState = { ...(latestProfileDraftRef.current || state || {}), publish: value, publishAudience: null };
+                          latestProfileDraftRef.current = nextState;
+                          setState(prevState => ({ ...prevState, publish: value, publishAudience: null }));
+                          submitWithNormalization(nextState, ['publish', 'publishAudience']);
+                        }}
+                      >
+                        {label}
+                      </PublishSegment>
+                    );
+                  })}
+                </PublishSegments>
+                <Hint as="span">{hintLabel}</Hint>
+              </InputDiv>
             ) : (
               <InputDiv $isHighlighted={highlightedFields.includes(field.name)} $isDeletedOverlay={deletedOverlayFields.includes(field.name)}>
                 <InputFieldContainer fieldName={field.name} value={state[field.name]}>
@@ -2862,6 +2942,7 @@ ${entries.join('\n')}`;
                         })}
                   />
                   )}
+                  {field.name === 'role' && getRoleLabel(state.role) && <RoleNote>{getRoleLabel(state.role)}</RoleNote>}
                   {extendedMode && canOpenSearchIdBackendShortcut(field.name, state[field.name]) && (
                     <SearchIdBackendButton
                       type="button"
@@ -2941,6 +3022,8 @@ ${entries.join('\n')}`;
                 <ButtonGroup>
                   <Button
                     $compactText
+                    $active={isCurrentAnswer(state[field.name], CURRENT_ANSWER_ALIASES.Yes)}
+                    aria-pressed={isCurrentAnswer(state[field.name], CURRENT_ANSWER_ALIASES.Yes)}
                     type="button"
                     onClick={() => {
                       if (!state.myComment?.trim()) {
@@ -2960,6 +3043,8 @@ ${entries.join('\n')}`;
                   </Button>
                   <Button
                     $compactText
+                    $active={isCurrentAnswer(state[field.name], CURRENT_ANSWER_ALIASES.No)}
+                    aria-pressed={isCurrentAnswer(state[field.name], CURRENT_ANSWER_ALIASES.No)}
                     type="button"
                     onClick={() => {
                       if (!state.myComment?.trim()) {
@@ -2979,6 +3064,8 @@ ${entries.join('\n')}`;
                   </Button>
                   <Button
                     $compactText
+                    $active={isCurrentAnswer(state[field.name], CURRENT_ANSWER_ALIASES.Other)}
+                    aria-pressed={isCurrentAnswer(state[field.name], CURRENT_ANSWER_ALIASES.Other)}
                     type="button"
                     onClick={() => {
                       if (!state.myComment?.trim()) {
@@ -3004,6 +3091,8 @@ ${entries.join('\n')}`;
                     <Button
                       key={`${field.name}-${getOptionValue(option)}`}
                       type="button"
+                      $active={isCurrentAnswer(state[field.name], [getOptionValue(option), getOptionLabel(option), option.placeholder])}
+                      aria-pressed={isCurrentAnswer(state[field.name], [getOptionValue(option), getOptionLabel(option), option.placeholder])}
                       onClick={() => {
                         if (!state.myComment?.trim()) {
                           handleDelKeyValue('myComment');
@@ -3123,7 +3212,7 @@ ${entries.join('\n')}`;
           заповнювані першими (21.11, на прохання власниці продукту): по
           переліку на блок вони займали більше, ніж самі поля. */}
       {allChipFields.length > 0 && (
-        <FieldChipsArea data-testid="profile-field-chips">
+        <FieldChipsArea data-testid="profile-field-chips" data-form-section="add-field">
           <FieldChipsTitle>
             Додати поле
             {profileFieldStats && <FieldChipsNote>найчастіші першими</FieldChipsNote>}
@@ -3143,10 +3232,32 @@ ${entries.join('\n')}`;
           </FieldChipsList>
         </FieldChipsArea>
       )}
-      <OverlayDebugButton type="button" onClick={handleOverlayDebugAlert}>
-        Оверлей
-      </OverlayDebugButton>
-
+      {/* Журнали й сирі дані — довідка, а не щоденна робота: стоять під полями. */}
+      {isAdmin && isDraftRecord && draftHistory.cardId === state.userId && (
+        <DraftHistoryBox data-testid="draft-history">
+          <summary>
+            Історія змін чернетки
+            {draftHistory.loading ? ' · читаємо…' : ` (${draftHistory.entries.length})`}
+          </summary>
+          {draftHistory.error
+            ? <DraftHistoryNote>Журнал чернетки не прочитано: {draftHistory.error}</DraftHistoryNote>
+            : !draftHistory.loading && draftHistory.entries.length === 0
+              ? <DraftHistoryNote>Змін ще не записано.</DraftHistoryNote>
+              : draftHistory.entries.map(entry => (
+                <DraftHistoryRow key={entry.entryId} data-testid="draft-history-entry">
+                  <span>{entry.at ? new Date(entry.at).toLocaleString('uk-UA') : '—'}</span>
+                  <span>
+                    {entry.actorUid && entry.actorUid === draftRecordCreator
+                      ? 'автор'
+                      : isAdminUid(entry.actorUid) ? 'адмін' : (entry.actorUid || '—')}
+                  </span>
+                  <strong>{getFieldLabel(fieldsMapForHistory.get(entry.fieldName)) || entry.fieldName}</strong>
+                  <span>{describeDraftHistoryChange(entry.change)}</span>
+                </DraftHistoryRow>
+              ))}
+        </DraftHistoryBox>
+      )}
+      {isAdmin && state.userId && <ProposalDecisionsBox cardId={state.userId} />}
       {/* Усе, що база знає про картку поза полями анкети: позначки власника
           (графік стимуляції в форму не доїжджав зовсім), чернетка з журналом,
           шари доповнень, відгуки, ключі searchId — деревом, з шляхом і
@@ -3159,6 +3270,9 @@ ${entries.join('\n')}`;
           record={state}
         />
       ) : null}
+      <OverlayDebugButton type="button" onClick={handleOverlayDebugAlert}>
+        Оверлей
+      </OverlayDebugButton>
 
       </FormCard>
 
@@ -3178,50 +3292,83 @@ ${entries.join('\n')}`;
 };
 
 const FormPage = styled.div`
-  background: transparent;
-  padding: 12px 0;
+  ${revealCss}
   width: 100%;
-
-  @media (max-width: 768px) {
-    padding: 8px 0;
-  }
 `;
 
 const FormCard = styled.div`
-  background: ${uiTokens.colors.cardBg};
-  border: none;
-  border-radius: ${uiTokens.radius.xl};
-  box-shadow: none;
-  padding: 6px 0;
   display: flex;
   flex-direction: column;
-  gap: ${uiTokens.spacing.xs};
+`;
 
-  @media (max-width: 768px) {
+const QuickInputArea = styled.div`
+  padding: 0 12px 12px;
+`;
+
+// Розділи анкети на місці панелі «Списку» — лише там, де є бічна колонка.
+const SectionNav = styled.nav`
+  display: none;
+
+  @media (min-width: 900px) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     padding: 12px;
-    border-radius: ${uiTokens.radius.lg};
+    border: 1px solid var(--km-border);
+    border-radius: var(--km-radius);
+    background: var(--km-card);
   }
 `;
 
+const SectionNavItem = styled.button`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--km-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+
+  small { color: var(--km-muted); font-size: 12px; white-space: nowrap; }
+  &:hover { background: var(--km-fill); }
+  &:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--km-accent-ring); }
+`;
+
 const TechnicalFieldsSection = styled.section`
+  ${formPanelCss}
   width: 100%;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--km-border);
+  box-sizing: border-box;
+  scroll-margin-top: 12px;
 `;
 
 const FieldsGrid = styled.div`
   ${revealCss}
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(260px, calc(50% - 6px))), 1fr));
-  gap: 10px 12px;
-  margin-top: 10px;
-
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 4px 0 6px;
 `;
 
 const FieldGroup = styled.div`
   min-width: 0;
-  grid-column: ${({ $compact }) => ($compact ? 'auto' : '1 / -1')};
+  grid-column: ${({ $half }) => ($half ? 'auto' : '1 / -1')};
+
+  @media (min-width: 560px) {
+    grid-column: ${({ $compact, $half }) => ($compact || $half ? 'auto' : '1 / -1')};
+  }
+
+  /* Широка картка: дві колонки, і лише довгий текст та вкладене — на всю. */
+  @media (min-width: 900px) {
+    grid-column: ${({ $full }) => ($full ? '1 / -1' : 'auto')};
+  }
 `;
 
 const BlockHeaderRow = styled.div`
@@ -3239,12 +3386,17 @@ const BlockToggle = styled.button`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 0;
+  min-height: 40px;
+  padding: 0;
   border: none;
+  border-radius: 8px;
   background: transparent;
   color: var(--km-muted);
+  font: inherit;
   text-align: left;
   cursor: pointer;
+
+  &:focus-visible { outline: 2px solid ${uiTokens.colors.borderFocus}; outline-offset: 2px; }
 `;
 
 const BlockChevron = styled.span`
@@ -3255,34 +3407,44 @@ const BlockChevron = styled.span`
   transform: rotate(${({ $open }) => ($open ? '0deg' : '-90deg')});
 `;
 
-// Назва блоку — це адреса вузла в базі, а не слово. Саме вона й відповідає на
-// питання «де ці дані лежать»; id анкети з неї прибраний — він однаковий у всіх
-// блоків і лише витісняв назву вузла за край рядка.
-const BlockNodeName = styled.span`
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+const BlockTitle = styled.span`
+  flex: 0 0 auto;
+  color: var(--km-text);
+  font-size: 15px;
   font-weight: 700;
+`;
+
+// Адреса вузла в базі — без id анкети: він однаковий у всіх блоків.
+const BlockNodeName = styled.span`
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
 `;
 
 const BlockFieldCount = styled.span`
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--km-border);
   color: var(--km-muted);
-  font-size: 10px;
-  line-height: 1.6;
+  font-size: 12px;
+  white-space: nowrap;
 `;
 
 const BlockBackendLink = styled.a`
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  padding: 4px;
-  color: var(--km-accent, #2b6);
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  border-radius: 8px;
+  color: var(--km-muted);
+
+  &:hover { color: var(--km-accent); background: var(--km-fill); }
+  &:focus-visible { outline: 2px solid ${uiTokens.colors.borderFocus}; outline-offset: -2px; }
 `;
 
 // Рамки й відступів у `fieldset` немає: він тут лише вимикає поля блоку.
@@ -3290,6 +3452,9 @@ const BlockBackendLink = styled.a`
 // ширину забирало три рядки екрана. Спільний «+» — останньою колонкою.
 const MetricRow = styled.div`
   grid-column: 1 / -1;
+
+  @media (min-width: 900px) { grid-column: auto; }
+
   display: grid;
   grid-template-columns: repeat(${({ $columns }) => $columns || 3}, minmax(0, 1fr)) auto;
   gap: 8px;
@@ -3303,8 +3468,8 @@ const MetricRow = styled.div`
   }
 `;
 
-// «+» усередині поля, поруч із «×»: та сама мішень і той самий тихий вигляд,
-// лише кольором акценту — це дія «додати», а не «прибрати».
+// «+» усередині поля, поруч із «×»: та сама мішень і той самий тихий вигляд.
+// Акцент — на наведенні: помаранчевий «+» у кожному полі перекрикував дані.
 const AddRowButton = styled.button`
   position: relative;
   flex: 0 0 30px;
@@ -3318,7 +3483,7 @@ const AddRowButton = styled.button`
   border: none;
   border-radius: 6px;
   background: none;
-  color: var(--km-accent);
+  color: var(--km-muted);
   font: inherit;
   font-size: 18px;
   line-height: 1;
@@ -3327,34 +3492,35 @@ const AddRowButton = styled.button`
     align-self: end;
     width: 34px;
     height: 38px;
-    border: 1px solid ${uiTokens.colors.border};
-    border-radius: 8px;
+    border-radius: 10px;
+    background: var(--km-fill);
   ` : '')}
 
-  &:hover { background: rgba(201, 96, 15, 0.08); }
+  &:hover { color: var(--km-accent); background: var(--km-accent-light); }
   &:focus-visible { outline: 2px solid ${uiTokens.colors.borderFocus}; outline-offset: -2px; }
 `;
 
 // Чіпи «Додати поле» — заливкою без рамки, як решта вторинних контролів
 // (`--km-fill`); «Ще N» — рамкою, бо це не поле, а розгортання переліку.
 const FieldChipsArea = styled.div`
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--km-border);
+  ${formPanelCss}
+  padding-top: 12px;
+  padding-bottom: 14px;
 `;
 
 const FieldChipsTitle = styled.div`
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   color: var(--km-text);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
 `;
 
 const FieldChipsNote = styled.span`
   color: var(--km-muted);
+  font-size: 12px;
   font-weight: 400;
 `;
 
@@ -3413,7 +3579,6 @@ const PickerContainer = styled.div`
   background-color: transparent;
   box-sizing: border-box;
   width: 100%;
-  margin-bottom: 2px;
 `;
 
 const InputDiv = styled.div`
@@ -3426,14 +3591,14 @@ const InputDiv = styled.div`
   padding: 0;
   --field-bg: ${({ $isDeletedOverlay, $isOverlaySuggestion, $isForeignOverlay }) => {
     if ($isOverlaySuggestion && $isForeignOverlay) return FOREIGN_OVERLAY_COLORS.background;
-    if ($isOverlaySuggestion) return uiTokens.colors.cardBg;
-    if ($isDeletedOverlay) return uiTokens.colors.mutedBg;
-    return uiTokens.colors.cardBg;
+    if ($isOverlaySuggestion) return 'var(--km-success-bg)';
+    return 'var(--km-fill)';
   }};
-  --field-border: ${({ $isHighlighted, $isDeletedOverlay, $isOverlaySuggestion }) => {
+  --field-border: ${({ $isHighlighted, $isDeletedOverlay, $isOverlaySuggestion, $isForeignOverlay }) => {
     if ($isDeletedOverlay) return uiTokens.colors.danger;
-    if ($isOverlaySuggestion || $isHighlighted) return uiTokens.colors.borderFocus;
-    return uiTokens.colors.border;
+    if ($isOverlaySuggestion) return $isForeignOverlay ? 'var(--km-proposal-foreign)' : 'var(--km-proposal-own)';
+    if ($isHighlighted) return uiTokens.colors.borderFocus;
+    return 'transparent';
   }};
   border-radius: 0;
   box-sizing: border-box;
@@ -3588,14 +3753,16 @@ const InputFieldContainer = styled.div`
   min-width: 0;
   height: auto;
   min-height: 38px;
-  border: 1px solid var(--field-border, ${uiTokens.colors.border});
-  border-radius: 8px;
-  background: var(--field-bg, ${uiTokens.colors.cardBg});
+  /* Поле — заливкою, рамка лише на фокусі й там, де на поле чекає рішення.
+     Швидке введення стоїть поза карткою, тож рамка в нього своя. */
+  border: 1px solid ${({ $outlined }) => ($outlined ? 'var(--km-border)' : 'var(--field-border, transparent)')};
+  border-radius: 10px;
+  background: ${({ $outlined }) => ($outlined ? 'var(--km-card)' : 'var(--field-bg, var(--km-fill))')};
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
   &:focus-within {
     border-color: ${uiTokens.colors.borderFocus};
-    box-shadow: 0 0 0 3px rgba(201, 96, 15, 0.1);
+    box-shadow: 0 0 0 3px var(--km-accent-ring);
   }
   &::before {
     content: ${({ fieldName, value }) => {
@@ -3625,7 +3792,7 @@ const SearchIdBackendButton = styled.button`
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--km-accent);
+  color: var(--km-muted);
   font-size: 16px;
   width: 30px;
   height: 32px;
@@ -3656,7 +3823,7 @@ const ClearButton = styled.button`
   &:focus-visible { outline: 2px solid ${uiTokens.colors.borderFocus}; outline-offset: -2px; }
   &:hover {
     color: ${uiTokens.colors.textPrimary};
-    background: rgba(255, 140, 0, 0.12);
+    background: var(--km-accent-light);
   }
 `;
 
@@ -3668,21 +3835,55 @@ const ButtonGroup = styled.div`
   flex-shrink: 0;
   flex-wrap: wrap;
   max-width: 100%;
-  margin-bottom: 2px;
+`;
+
+const RoleNote = styled.span`
+  flex: 0 0 auto;
+  color: var(--km-muted);
+  font-size: 13px;
+  white-space: nowrap;
+`;
+
+const PublishSegments = styled.div`
+  display: flex;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 3px;
+  border: 1px solid var(--field-border, transparent);
+  border-radius: 10px;
+  background: var(--km-fill);
+`;
+
+const PublishSegment = styled.button`
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: ${({ $active }) => ($active ? 'var(--km-card)' : 'transparent')};
+  color: ${({ $active }) => ($active ? 'var(--km-text)' : 'var(--km-muted)')};
+  box-shadow: ${({ $active }) => ($active ? '0 1px 3px rgba(0, 0, 0, 0.12)' : 'none')};
+  font: inherit;
+  font-size: 14px;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid ${uiTokens.colors.borderFocus}; outline-offset: -2px; }
 `;
 
 const Button = styled.button`
   min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0 8px;
-  border: 1px solid ${uiTokens.colors.border};
-  background: ${uiTokens.colors.cardBg};
-  color: ${uiTokens.colors.accent};
-  border-radius: 8px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  background: ${({ $active }) => ($active ? 'var(--km-accent-light)' : 'var(--km-fill)')};
+  color: ${({ $active }) => ($active ? 'var(--km-accent-text)' : 'var(--km-text)')};
+  border-radius: 10px;
   cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
+  font: inherit;
+  font-size: 13px;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
   line-height: 1;
   flex: 0 0 auto;
   transition: filter 0.2s ease, box-shadow 0.2s ease, transform 0.12s ease;
@@ -3691,7 +3892,6 @@ const Button = styled.button`
 
   &:hover {
     border-color: ${uiTokens.colors.borderFocus};
-    background: rgba(201, 96, 15, 0.08);
   }
 
   &:focus-visible {
@@ -3704,6 +3904,9 @@ const Button = styled.button`
   }
 `;
 
+// Діагностика, а не дія над анкетою: тихий рядок у самому низу.
 const OverlayDebugButton = styled(Button)`
-  margin-top: 12px;
+  align-self: flex-start;
+  background: transparent;
+  color: var(--km-muted);
 `;

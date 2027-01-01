@@ -146,11 +146,8 @@ import InfoModal, { ModalTitle, ModalText, ModalActionRow, ModalDangerButton, Mo
 import { color, roleCard, uiTokens } from './styles';
 import { useProfileEditHistory } from 'hooks/useProfileEditHistory';
 import { ADMIN_CARD_RETURN_BACK_STATE } from './EditProfileRedirect';
-import {
-  ProfileHistoryButtons,
-  TopButtons,
-  TopButtonsGroup,
-} from './ProfileEditTopBar';
+import { ProfileHistoryButtons } from './ProfileEditTopBar';
+import { revealCss } from '../styles/revealAnimation';
 import { ProfileDotsMenu } from './ProfileDotsMenu';
 //import { formatPhoneNumber } from './inputValidations';
 import { UsersList } from './UsersList';
@@ -344,6 +341,34 @@ const MoreActionsInfo = styled.p`
   color: var(--km-text);
 `;
 
+// Доріжка з білим вибраним сегментом, як решта «одне з кількох» у застосунку.
+const ProfileViewSwitch = styled.div`
+  display: flex;
+  margin: 0 12px 12px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--km-fill);
+`;
+
+const ProfileViewOption = styled.button`
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  white-space: nowrap;
+  border: none;
+  border-radius: 9px;
+  background: ${({ $active }) => ($active ? 'var(--km-card)' : 'transparent')};
+  color: ${({ $active }) => ($active ? 'var(--km-text)' : 'var(--km-muted)')};
+  box-shadow: ${({ $active }) => ($active ? '0 1px 3px rgba(0, 0, 0, 0.12)' : 'none')};
+  font: inherit;
+  font-size: 14px;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: -2px; }
+`;
+
 const MoreActionsCommandButton = styled.button`
   width: 100%;
   padding: 8px 10px;
@@ -459,24 +484,61 @@ const MatchingMiniMeta = styled.div`
   margin-top: 2px;
 `;
 
-// Відкрита анкета — вузька колонка форми, а список на десктопі займає ширину:
-// керування ліворуч, картки праворуч (`ListLayout`).
+// Список і відкрита анкета — одна сторінка: на десктопі керування ліворуч,
+// картки праворуч (`ListLayout`).
 const InnerContainer = styled.div`
-  max-width: ${({ $wide }) => ($wide ? '1160px' : '560px')};
+  max-width: 1160px;
   width: 100%;
   box-sizing: border-box;
-  background-color: ${({ $wide }) => ($wide ? 'transparent' : 'var(--km-card)')};
   padding: 16px;
-  box-shadow: ${({ $wide }) => ($wide ? 'none' : '0 4px 8px rgba(0, 0, 0, 0.1)')};
-  border-radius: 8px;
 
   @media (max-width: 768px) {
-    // Медіа-запит для пристроїв з шириною екрану до 768px
-    background-color: ${uiTokens.colors.pageBg};
-    box-shadow: ${({ $wide }) => ($wide ? 'none' : '0 4px 8px var(--km-border)')};
-    border-radius: 0;
     padding: 0;
   }
+`;
+
+// Відкрита анкета — та сама картка зі списку, що розкрилась у деталі: одна
+// поверхня, одна смужка ролі. `clip`, а не `hidden`: скруглення ріже так само,
+// але липке всередині (графік стимуляції) лишається липким.
+const openedCardStyle = role => ({ ...roleCard(role), overflow: 'clip' });
+
+const OpenedCardBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0 4px 8px;
+`;
+
+const BackToListButton = styled.button`
+  min-height: 36px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--km-accent-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
+`;
+
+const OpenedCardActions = styled.div`
+  display: flex;
+  gap: 4px;
+`;
+
+const CardDetailsPart = styled.div`
+  ${revealCss}
+  margin-bottom: 12px;
+  border: solid var(--km-border);
+  border-width: 1px 0;
+
+  /* Свої скруглення й тінь тут малювали б картку в картці. */
+  && > * { margin-bottom: 0; border-radius: 0; box-shadow: none; }
 `;
 
 const ListLayout = styled.div`
@@ -5781,6 +5843,12 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     setListFiltersResetToken(previous => previous + 1);
   };
 
+  // Місце панелі «Списку» у відкритій анкеті: туди форма ставить свої розділи.
+  const [profileSideNode, setProfileSideNode] = useState(null);
+  const isUserProfileView = Boolean(profileViewUserId)
+    && profileViewUserId === state.userId
+    && canGrantProfilePrivileges(auth.currentUser?.uid);
+
   const handleBackToPreviousList = useCallback(() => {
     // Картку відкрили з іншого екрана через `/edit/:userId` — «назад» веде
     // туди ж (сповіщення, чернетка), а не в список, якого тут не відкривали.
@@ -5914,20 +5982,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   const handleRedoProfileChanges = () => applyHistoryStep(takeRedoProfileChange());
   return (
     <Container>
-      <InnerContainer $wide={!state.userId}>
-        {isLoggedIn && state.userId && (
-          <TopButtons>
-            <TopButtonsGroup>
-              <ProfileHistoryButtons
-                onUndo={handleUndoProfileChanges}
-                onRedo={handleRedoProfileChanges}
-                canUndo={canUndoChanges}
-                canRedo={canRedoChanges}
-              />
-            </TopButtonsGroup>
-          </TopButtons>
-        )}
-
+      <InnerContainer>
         <SearchBarRow>
           <SearchBar
             key={`add-search-${searchBarResetVersion}`}
@@ -6080,8 +6135,24 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
           </SearchScopeContainer>
         )}
         {isResolvingEditMode ? null : state.userId ? (
-          <>
-            <div style={roleCard(state.role || state.userRole)}>
+          <ListLayout>
+            {/* Розділи анкети малює сама форма (портал): стан блоків — її. */}
+            <ListSide ref={setProfileSideNode} />
+            <ListMain>
+            <OpenedCardBar>
+              <BackToListButton type="button" onClick={handleBackToPreviousList}>← До списку</BackToListButton>
+              {isLoggedIn && (
+                <OpenedCardActions>
+                  <ProfileHistoryButtons
+                    onUndo={handleUndoProfileChanges}
+                    onRedo={handleRedoProfileChanges}
+                    canUndo={canUndoChanges}
+                    canRedo={canRedoChanges}
+                  />
+                </OpenedCardActions>
+              )}
+            </OpenedCardBar>
+            <div style={openedCardStyle(state.role || state.userRole)} data-testid="opened-card">
               <TopBlock
                 userData={state}
                 setUsers={setUsers}
@@ -6137,12 +6208,11 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                     }
                   : null}
               />
-            </div>
             {isAdmin && isPregnancyHistoryVisible && state?.userId && (
-              <PregnancyTimeline cardId={state.userId} />
+              <CardDetailsPart><PregnancyTimeline cardId={state.userId} /></CardDetailsPart>
             )}
             {shouldShowSchedule && isStimulationScheduleVisible && state && (
-              <div style={roleCard(state.role || state.userRole)}>
+              <CardDetailsPart>
               <StimulationSchedule
                 userData={scheduleUserData}
                 setUsers={setUsers}
@@ -6192,7 +6262,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                     }
                   }}
                 />
-              </div>
+              </CardDetailsPart>
             )}
 
             {pendingCardSavesCount > 0 && !deviceOnline && (
@@ -6202,23 +6272,50 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
               </PendingSavesNote>
             )}
             {canGrantProfilePrivileges(auth.currentUser?.uid) ? (
-              <MoreActionsCommandButton
-                type="button"
-                onClick={() => {
-                  const plan = planUserProfileViewToggle({
-                    search: location.search,
-                    activeUserId: state.userId,
-                    openedByButton: Boolean(location.state?.[USER_PROFILE_VIEW_STATE]),
-                  });
-                  if (plan.action === 'back') navigate(-1);
-                  else if (plan.action === 'replace') navigate({ pathname: location.pathname, search: plan.search }, { replace: true });
-                  else navigate({ pathname: location.pathname, search: plan.search }, { state: { [USER_PROFILE_VIEW_STATE]: true } });
-                }}
-              >
-                {profileViewUserId === state.userId ? '← Назад до форми' : 'Як бачить користувач («Мій профіль»)'}
-              </MoreActionsCommandButton>
+              <ProfileViewSwitch role="group" aria-label="Вигляд анкети">
+                {[[false, 'Форма'], [true, 'Як бачить користувач']].map(([isUserView, label]) => {
+                  const active = (profileViewUserId === state.userId) === isUserView;
+                  return (
+                    <ProfileViewOption
+                      key={label}
+                      type="button"
+                      $active={active}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (active) return;
+                        const plan = planUserProfileViewToggle({
+                          search: location.search,
+                          activeUserId: state.userId,
+                          openedByButton: Boolean(location.state?.[USER_PROFILE_VIEW_STATE]),
+                        });
+                        if (plan.action === 'back') navigate(-1);
+                        else if (plan.action === 'replace') navigate({ pathname: location.pathname, search: plan.search }, { replace: true });
+                        else navigate({ pathname: location.pathname, search: plan.search }, { state: { [USER_PROFILE_VIEW_STATE]: true } });
+                      }}
+                    >
+                      {label}
+                    </ProfileViewOption>
+                  );
+                })}
+              </ProfileViewSwitch>
             ) : null}
-            {profileViewUserId && profileViewUserId === state.userId && canGrantProfilePrivileges(auth.currentUser?.uid) ? (
+            {!isUserProfileView && (
+              <ProfileForm
+              state={state}
+              setState={setState}
+              handleBlur={handleBlur}
+              handleSubmit={handleSubmit}
+              handleClear={handleClear}
+              handleDelKeyValue={handleDelKeyValue}
+              dataSource={profileSource}
+              isAdmin={isAdmin}
+              extendedMode={extendedMode}
+              onOverlayEntriesChange={setTopBlockOverlay}
+              sideNode={profileSideNode}
+            />
+            )}
+            </div>
+            {isUserProfileView && (
               <MyProfile
                 key={state.userId}
                 adminProfile={{
@@ -6237,19 +6334,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
                   },
                 }}
               />
-            ) : <ProfileForm
-              state={state}
-              setState={setState}
-              handleBlur={handleBlur}
-              handleSubmit={handleSubmit}
-              handleClear={handleClear}
-              handleDelKeyValue={handleDelKeyValue}
-              dataSource={profileSource}
-              isAdmin={isAdmin}
-              extendedMode={extendedMode}
-              onOverlayEntriesChange={setTopBlockOverlay}
-            />}
-          </>
+            )}
+            </ListMain>
+          </ListLayout>
         ) : (
           <div>
             {/*

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
+import { formPanelCss } from './formPanelStyles';
 import { revealCss } from '../styles/revealAnimation';
 import { get, ref, remove, set } from 'firebase/database';
 import toast from 'react-hot-toast';
@@ -393,26 +394,23 @@ const Section = styled.section`
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 12px 0;
-  padding: 10px;
-  border: 1px solid rgba(0, 0, 0, 0.14);
-  border-radius: 12px;
+  /* Колір теж звідси, а не успадкований: в іншій оболонці текст ставав білим на білих полях. */
+  ${formPanelCss}
   text-align: left;
-  /* Колір свій, а не успадкований: в іншій оболонці текст ставав білим на білих полях. */
-  color: #1f1f1b;
-  background: #fff;
 `;
 
 const SectionToggle = styled.button`
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 40px;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   cursor: pointer;
   text-align: left;
 `;
@@ -435,7 +433,7 @@ const Root = styled.div`
   gap: 4px;
   padding: 6px 8px;
   border-left: 3px solid rgba(201, 96, 15, 0.45);
-  background: rgba(0, 0, 0, 0.02);
+  background: var(--km-fill);
   border-radius: 6px;
 `;
 
@@ -447,25 +445,28 @@ const RootHead = styled.div`
 `;
 
 const RootTitle = styled.span`
-  flex: 0 0 auto;
+  /* Назва ключа пошуку буває цілою адресою: без переносу вона розпирала сторінку. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 600;
 `;
 
 const PathLabel = styled.code`
-  flex: 1 1 auto;
+  flex: 1 1 60px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: #7a7a72;
+  color: var(--km-muted);
 `;
 
 const Branch = styled.div`
-  border: 1px solid ${({ $depth }) => ($depth ? 'rgba(0, 0, 0, 0.08)' : 'rgba(0, 0, 0, 0.14)')};
+  border: 1px solid ${({ $depth }) => ($depth ? 'var(--km-border)' : 'var(--km-border)')};
   border-radius: 8px;
-  background: ${({ $depth }) => ($depth % 2 ? 'rgba(0, 0, 0, 0.02)' : '#fff')};
+  background: ${({ $depth }) => ($depth % 2 ? 'var(--km-fill)' : 'var(--km-card)')};
 `;
 
 const BranchHead = styled.div`
@@ -495,7 +496,7 @@ const Toggle = styled.button`
 `;
 
 const Meta = styled.span`
-  color: #7a7a72;
+  color: var(--km-muted);
   font-size: 12px;
   white-space: nowrap;
 `;
@@ -523,7 +524,7 @@ const ScalarRow = styled.div`
 `;
 
 const KeyLabel = styled.span`
-  color: #5f5f58;
+  color: var(--km-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -534,9 +535,9 @@ const TreeInput = styled.input`
   width: 100%;
   min-height: 30px;
   padding: 4px 8px;
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--km-border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--km-card);
   color: inherit;
   font: inherit;
   font-size: 13px;
@@ -557,9 +558,9 @@ const SingleAddRow = styled(AddRow)`
 const SmallButton = styled.button`
   flex: 0 0 auto;
   padding: 4px 8px;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--km-border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--km-card);
   color: inherit;
   font: inherit;
   font-size: 12px;
@@ -577,8 +578,8 @@ const RemoveButton = styled.button`
   height: 24px;
   border: 0;
   border-radius: 6px;
-  background: rgba(201, 96, 15, 0.12);
-  color: #c75f0b;
+  background: var(--km-accent-light);
+  color: var(--km-accent-text);
   cursor: pointer;
 `;
 
@@ -589,17 +590,17 @@ const LinkIcon = styled.a`
   flex: 0 0 auto;
   width: 24px;
   height: 24px;
-  color: #1a73e8;
+  color: var(--km-tone-blue-text);
 `;
 
 const Hint = styled.p`
   margin: 0;
   font-size: 12px;
-  color: #7a7a72;
+  color: var(--km-muted);
 `;
 
 const ErrorText = styled.p`
   margin: 0;
   font-size: 12px;
-  color: #b3261e;
+  color: var(--km-danger);
 `;
