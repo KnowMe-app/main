@@ -454,7 +454,7 @@ export const CardListSummary = ({
   } else if (activeSpecial) {
     summary = activeSpecial.hint;
   } else if (view === 'duplicates') {
-    summary = 'Дублікати в завантаженому списку («Інструменти»).';
+    summary = 'Картки, схожі на одну людину: анкети, чернетки й дані доповнень.';
   } else if (view === 'json') {
     summary = 'Картки зі списку JSON і те, що за ними знайдено.';
   } else {

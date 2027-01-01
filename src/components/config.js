@@ -95,6 +95,8 @@ import { resolveProfileFieldCountBucket } from '../utils/fieldCountBuckets';
 import { buildProfileNodePatch } from '../utils/profileNodeWriter';
 import { mergeProfileNodes, hasAnyProfileNode } from '../utils/profileNodeMerge';
 import { mergeProfileNodeCollections, PROFILE_NODE_NAMES } from '../utils/profileNodeCollections';
+import { profileProposalPaths } from '../utils/profileProposalStoragePaths';
+import { findDuplicatePairs, groupDuplicatePairs } from '../utils/duplicateCards';
 import {
   ACCESS_CONTROL_FIELDS, OWNER_MULTI_DATA_FIELD_NAMES, PROFILE_CONTACT_FIELDS, PROFILE_NODES,
   PROFILE_TECHNICAL_FIELDS, PROFILE_WORKFLOW_FIELDS, SECRET_FIELDS, resolveFieldOwnerNode, resolveCanonicalFieldName,
@@ -358,7 +360,7 @@ const writeCachedIndexCollection = (collection, data) => {
 };
 
 const loadCollectionWithIndexCache = async (collection, options = {}) => {
-  const { forceRefresh = false, maxAgeMs = SEARCH_INDEX_COLLECTION_CACHE_TTL_MS } = options;
+  const { forceRefresh = false, persist = true, maxAgeMs = SEARCH_INDEX_COLLECTION_CACHE_TTL_MS } = options;
   if (!collection) return null;
 
   if (!forceRefresh) {
@@ -370,7 +372,7 @@ const loadCollectionWithIndexCache = async (collection, options = {}) => {
   if (!snapshot.exists()) return null;
 
   const data = snapshot.val() || {};
-  writeCachedIndexCollection(collection, data);
+  if (persist) writeCachedIndexCollection(collection, data);
   return data;
 };
 
@@ -11799,74 +11801,65 @@ export const loadViewerProfile = async userId => {
   return profile;
 };
 
+// Скільки карток знайдених груп дочитується одночасно.
+const DUPLICATE_HYDRATION_CONCURRENCY = 40;
+
+/**
+ * Дублікати для кнопки «Знайти дублікати» на `AddNewProfile`.
+ *
+ * Читаються анкети, чернетки й доповнення цілими вузлами (разом ~6 МБ) і
+ * завжди з бази, повз шестигодинний кеш: щойно заведена картка мусить
+ * потрапити у відповідь. Що вважати дублем, вирішує `utils/duplicateCards`.
+ *
+ * Показуються картки тими самими читачами, що й у пошуку: анкета —
+ * `readProfileFromNodes`, чернетка — `showProfileDraftHit`. Доти чернетку
+ * читали як анкету, вузлів вона не має, і кожна пара з нею мовчки зникала.
+ *
+ * Помилка летить до екрана: «дублікатів немає» і «не прочитано» — різне.
+ */
 export const loadDuplicateUsers = async () => {
-  try {
-    const searchIdData = await loadCollectionWithIndexCache('searchId');
+  const viewerId = auth.currentUser?.uid;
+  const [profiles, draftsSnapshot, overlaysSnapshot] = await Promise.all([
+    loadProfilesFromNodesForIndexing({ forceRefresh: true, persist: false }),
+    get(ref2(database, PROFILE_DRAFTS_INDEX_NODE)),
+    get(ref2(database, profileProposalPaths.update)),
+  ]);
+  const mutationsByCreator = draftsSnapshot.val() || {};
+  const drafts = collectDraftProfilesForIndexing(mutationsByCreator);
+  const draftMutations = {};
+  Object.values(mutationsByCreator).forEach(mutations => {
+    Object.entries(mutations || {}).forEach(([cardId, mutation]) => {
+      if (drafts[cardId] && !profiles?.[cardId]) draftMutations[cardId] = mutation;
+    });
+  });
 
-    if (!searchIdData) {
-      console.log('No duplicates found in searchId.');
-      return {};
-    }
+  const groups = groupDuplicatePairs(findDuplicatePairs({
+    profiles: profiles || {},
+    drafts,
+    overlays: overlaysSnapshot.val() || {},
+  }));
 
-    // Форму індексу знає одне місце (`collectSearchIdDuplicatePairs`), і саме
-    // тому кнопка знову щось повертає: тут стояв розбір старої форми
-    // (`{поле}_{значення}` зі списком id одразу під ключем), а в базі вже років
-    // як `searchId/{значення}/{поле}` — список лежить на рівень глибше, і
-    // жодна пара не впізнавалась.
-    const pairs = collectSearchIdDuplicatePairs(searchIdData);
-
-    console.log('All pairs of duplicates:', pairs);
-
-    // Отримаємо перші 10 пар
-    const first10Pairs = pairs.slice(0, 300);
-    const totalDuplicates = pairs.length;
-    // console.log('totalDuplicates :>> ', totalDuplicates);
-
-    const mergedUsers = {};
-    for (const pair of first10Pairs) {
-      if (pair.length < 2) continue; // Якщо чомусь пара не повна, пропускаємо
-
-      const [firstUserId, secondUserId] = pair;
-
-      // Анкета збирається з вузлів — тих самих, з яких її показує застосунок.
-      // Раніше пара дублікатів читалась із legacy `users`, і порівнювались не
-      // ті анкети, які веб показує, а їхні копії в дзеркалі.
-      const getUserData = async userId => ({
-        userId,
-        ...((await readProfileFromNodes(userId, { includeTechnical: true })) || {}),
-      });
-
-      // Отримуємо дані для обох користувачів
-      const mergedDataFirst = await getUserData(firstUserId);
-      const mergedDataSecond = await getUserData(secondUserId);
-
-      // Перевіряємо першого користувача
-      const keysFirst = Object.keys(mergedDataFirst);
-      if (keysFirst.length <= 1) {
-        console.log(`Ignoring pair [${firstUserId}, ${secondUserId}] because first user is empty`);
-        continue;
-      }
-
-      // Перевіряємо другого користувача - чи є у нього інші ключі крім userId
-      const keysSecond = Object.keys(mergedDataSecond);
-      if (keysSecond.length <= 1) {
-        // Другий користувач не має даних окрім userId, ігноруємо цю пару
-        console.log(`Ignoring pair [${firstUserId}, ${secondUserId}] because second user is empty`);
-        continue;
-      }
-
-      // Якщо у другого користувача є дані, додаємо обох в mergedUsers
-      mergedUsers[firstUserId] = mergedDataFirst;
-      mergedUsers[secondUserId] = mergedDataSecond;
-    }
-
-    console.log('Duplicate users after filtering empty second user:', mergedUsers);
-
-    return { mergedUsers, totalDuplicates };
-  } catch (error) {
-    console.error('Error loading duplicate users:', error);
-    return {};
+  const ids = groups.flatMap(group => group.ids);
+  const cardsById = {};
+  for (let index = 0; index < ids.length; index += DUPLICATE_HYDRATION_CONCURRENCY) {
+    // eslint-disable-next-line no-await-in-loop
+    await Promise.all(ids.slice(index, index + DUPLICATE_HYDRATION_CONCURRENCY).map(async id => {
+      const card = draftMutations[id]
+        ? await showProfileDraftHit(id, draftMutations[id], viewerId)
+        : await readProfileFromNodes(id, { includeTechnical: true });
+      if (card) cardsById[id] = { ...card, userId: id };
+    }));
   }
+
+  // Картку могли видалити, поки список збирався: група без пари — не дублікат.
+  const visibleGroups = groups
+    .map(group => ({ ...group, ids: group.ids.filter(id => cardsById[id]) }))
+    .filter(group => group.ids.length > 1);
+
+  return {
+    groups: visibleGroups,
+    users: Object.fromEntries(visibleGroups.flatMap(group => group.ids.map(id => [id, cardsById[id]]))),
+  };
 };
 
 export const mergeDuplicateUsers = async () => {
@@ -11878,9 +11871,10 @@ export const mergeDuplicateUsers = async () => {
       return {};
     }
 
-    // Той самий збирач, що й у `loadDuplicateUsers`: злиття мусить бачити рівно
-    // ті пари, які показав перегляд, інакше кнопка «Merg» працювала б з іншим
-    // списком, ніж кнопка «Дублікати».
+    // Злиття пише в базу без перегляду, тож бере лише суворий збіг: те саме
+    // значення в тому самому полі контакту. Пари, які «Знайти дублікати»
+    // показує за імʼям чи датою народження (`utils/duplicateCards`), — підказка
+    // для людини, і сюди їм не можна.
     const pairs = collectSearchIdDuplicatePairs(searchIdData);
 
     console.log('All pairs of duplicates:', pairs);
@@ -11891,7 +11885,7 @@ export const mergeDuplicateUsers = async () => {
 
     const mergedUsers = {};
 
-    // Те саме джерело, що й у `loadDuplicateUsers`: вузли, а не дзеркало.
+    // Джерело — вузли, а не дзеркало.
     const getUserData = async userId => ({
       userId,
       ...((await readProfileFromNodes(userId, { includeTechnical: true })) || {}),
