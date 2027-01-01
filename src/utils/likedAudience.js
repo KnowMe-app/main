@@ -34,6 +34,13 @@
 
 export const LIKED_AUDIENCE = 'liked';
 
+/**
+ * «Не публікувати» — явне рішення, щоб анкети не бачив ніхто. Сам `publish:
+ * false` його не каже: це ще й початковий стан форми, і картку такої анкети
+ * пошук показує (`resolveFeedDate`).
+ */
+export const NOBODY_AUDIENCE = 'nobody';
+
 /** Поле анкети: рішення власниці, ким бути видимою. */
 export const PUBLISH_AUDIENCE_FIELD = 'publishAudience';
 
@@ -71,6 +78,12 @@ const readScalar = value => (Array.isArray(value) ? value[value.length - 1] : va
 export const isLikedAudienceProfile = data => (
   Boolean(data) && typeof data === 'object'
   && String(readScalar(data[PUBLISH_AUDIENCE_FIELD]) ?? '').trim() === LIKED_AUDIENCE
+);
+
+/** Чи власниця явно вибрала «Не публікувати» (чи сховала анкету). */
+export const isPrivateProfile = data => (
+  Boolean(data) && typeof data === 'object' && data.publish !== true
+  && String(readScalar(data[PUBLISH_AUDIENCE_FIELD]) ?? '').trim() === NOBODY_AUDIENCE
 );
 
 /**

@@ -18,7 +18,7 @@ describe('my-profile publication toggle', () => {
       source.indexOf('const renderField = (name) => {')
     );
 
-    expect(hideProfileBody).toContain('publish: false, publishAudience: null');
+    expect(hideProfileBody).toContain('publish: false, publishAudience: NOBODY_AUDIENCE');
     expect(hideProfileBody).toContain("await savePublication(nextState, ['publish', 'publishAudience']);");
     // Власниця пише через `saveState` з прямими полями, адмін — через `onCommit`.
     expect(source).toContain('? Promise.resolve(adminProfile.onCommit(nextState, directFields))');

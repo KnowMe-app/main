@@ -22,6 +22,8 @@ import {
   LIKED_AUDIENCE,
   canOfferLikedAudiencePublication,
   isLikedAudienceProfile,
+  isPrivateProfile,
+  NOBODY_AUDIENCE,
   resolveLikedAudienceKind,
 } from '../utils/likedAudience';
 import { pickerFields, getFieldLabel, getFieldPlaceholder, getOptionLabel, getOptionValue } from './formFields';
@@ -1805,6 +1807,12 @@ const buildMyProfileView = existingData => {
   if (primaryRole) {
     loadedProfile.userRole = primaryRole;
     loadedProfile.role = primaryRole;
+  }
+  // `publish: false` з бази — це картка з `feedDate: false`, тобто чийсь явний
+  // вибір: самого `publishAudience` вузли анкети не тримають (`audience` —
+  // похідна картки).
+  if (existingData.publish === false && !isLikedAudienceProfile(existingData)) {
+    loadedProfile.publishAudience = NOBODY_AUDIENCE;
   }
   return { loadedProfile, roles };
 };
@@ -3632,14 +3640,15 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Схована анкета не лишає й кола вподобаних: «приховати» означає «нікому».
   const hideProfile = async () => {
     const wasLikedAudience = isLikedAudienceProfile(stateRef.current);
-    const nextState = { ...stateRef.current, publish: false, publishAudience: null };
+    const wasVisible = stateRef.current.publish === true || wasLikedAudience;
+    const nextState = { ...stateRef.current, publish: false, publishAudience: NOBODY_AUDIENCE };
     stateRef.current = nextState;
     setState(nextState);
 
     try {
       await savePublication(nextState, ['publish', 'publishAudience']);
       if (wasLikedAudience && !isAdminEditor) await closeLikedAudience();
-      announcePublication('Анкету знято з публікації');
+      announcePublication(wasVisible ? 'Анкету знято з публікації' : 'Анкету не бачитиме ніхто');
     } catch (error) {
       console.error('hide profile error', error);
       toast.error(uiText('Не вдалося зняти анкету з публікації. Спробуйте ще раз', language));
@@ -4356,6 +4365,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // посилання веде сама власниця.
   // Донорці й СМ — ще й «Не публікувати»: програми вони дивляться без анкети.
   const canStayPrivate = !isAdminEditor && Boolean(personRole);
+  const isPrivate = isPrivateProfile(state) && shareCount === 0;
   const visibilityWayCount = isAdminEditor ? 1 : 1 + (canOfferLikedAudience ? 1 : 0) + (canShareByLink ? 1 : 0) + (canStayPrivate ? 1 : 0);
   // Скільки анкет справді в стрічці — для підсумку над рядками «Публікації».
   const publishedRoleCount = isPublished || isLikedAudience
@@ -4957,20 +4967,22 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       {/* Четвертий рівень: анкети немає ніде, а сервіс однаково корисний.
           Обовʼязкових полів тут немає — публікувати нічого. */}
       {canStayPrivate ? (
-        <WayCard $current={publishedRoleCount === 0 && shareCount === 0} data-testid="publish-way-private">
+        <WayCard $current={isPrivate} data-testid="publish-way-private">
           <WayHead>
             <b>{uiText('Не публікувати', language)}</b>
-            {publishedRoleCount === 0 && shareCount === 0
+            {isPrivate
               ? <WayTag $current>{uiText('Зараз так', language)}</WayTag>
               : <WayTag>{uiText('Найбільше анонімності', language)}</WayTag>}
           </WayHead>
-          <WayText>{uiText('Публікувати анкету не обовʼязково: її не бачитиме ніхто. Ви дивитесь програми, які вам підходять, і самі пишете агенціям, що їх опублікували.', language)}</WayText>
+          <WayText>{uiText('Публікувати анкету не обовʼязково: її не буде ні в стрічці, ні в пошуку. Ви дивитесь програми, які вам підходять, і самі пишете агенціям, що їх опублікували.', language)}</WayText>
           <WayText $muted>{uiText('Агенції не зможуть знайти вас і написати першими.', language)}</WayText>
           {shareCount > 0 ? (
             <WayText $muted>{uiText('Створені посилання на анкету діють, доки ви їх не відкличете.', language)}</WayText>
           ) : null}
-          {publishedRoleCount > 0 ? (
-            <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Приховати анкету', language)}</LikedAudienceBtn>
+          {/* Анкету, якої ще не публікували, пошук за іменем показує, тож і
+              тут потрібен сам вибір, а не лише «нічого не опубліковано». */}
+          {!isPrivateProfile(state) ? (
+            <LikedAudienceBtn type="button" onClick={hideProfile}>{uiText('Не публікувати', language)}</LikedAudienceBtn>
           ) : (
             <LikedAudienceBtn type="button" onClick={() => { writeStoredFeedTab('programs'); navigate('/matching'); }}>{uiText('Подивитися програми', language)}</LikedAudienceBtn>
           )}
