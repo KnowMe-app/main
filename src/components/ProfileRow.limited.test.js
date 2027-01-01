@@ -10,7 +10,7 @@ const limitedUser = {
   userId: 'ID0001',
   name: 'Олена',
   surname: 'Ткаченко',
-  birth: `15.01.${thisYear - 31}`,
+  birth: `01.01.${thisYear - 31}`,
   region: 'Київська область',
   city: 'Бровари',
   __limitedProfile: true,

@@ -2,7 +2,7 @@ import { buildPhoneIndex, collectProfileIssues, normalizePhoneDigits } from './M
 
 const thisYear = new Date().getFullYear();
 // The helper picks a day already past this year, so the computed age is exact.
-const birthFor = age => `15.01.${thisYear - age}`;
+const birthFor = age => `01.01.${thisYear - age}`;
 
 describe('matching admin diagnostics', () => {
   it('reports a profile with no photo', () => {
