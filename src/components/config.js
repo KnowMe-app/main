@@ -11807,7 +11807,7 @@ const DUPLICATE_HYDRATION_CONCURRENCY = 40;
 /**
  * Дублікати для кнопки «Знайти дублікати» на `AddNewProfile`.
  *
- * Читаються анкети, чернетки й доповнення цілими вузлами (разом ~6 МБ) і
+ * Читаються анкети, чернетки, доповнення й `searchId` цілими вузлами (~10 МБ) і
  * завжди з бази, повз шестигодинний кеш: щойно заведена картка мусить
  * потрапити у відповідь. Що вважати дублем, вирішує `utils/duplicateCards`.
  *
@@ -11819,10 +11819,11 @@ const DUPLICATE_HYDRATION_CONCURRENCY = 40;
  */
 export const loadDuplicateUsers = async () => {
   const viewerId = auth.currentUser?.uid;
-  const [profiles, draftsSnapshot, overlaysSnapshot] = await Promise.all([
+  const [profiles, draftsSnapshot, overlaysSnapshot, searchId] = await Promise.all([
     loadProfilesFromNodesForIndexing({ forceRefresh: true, persist: false }),
     get(ref2(database, PROFILE_DRAFTS_INDEX_NODE)),
     get(ref2(database, profileProposalPaths.update)),
+    loadCollectionWithIndexCache('searchId', { forceRefresh: true, persist: false }),
   ]);
   const mutationsByCreator = draftsSnapshot.val() || {};
   const drafts = collectDraftProfilesForIndexing(mutationsByCreator);
@@ -11837,6 +11838,7 @@ export const loadDuplicateUsers = async () => {
     profiles: profiles || {},
     drafts,
     overlays: overlaysSnapshot.val() || {},
+    searchId: searchId || {},
   }));
 
   const ids = groups.flatMap(group => group.ids);

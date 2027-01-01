@@ -1,6 +1,6 @@
 import { listNameVariants } from './nameVariants';
 import { normalizeArray, normalizeOverlayFields } from './profileFieldChanges';
-import { normalizeSearchIdInput } from './searchKeyUtils';
+import { normalizeSearchIdInput, readSearchIdEntryIds } from './searchKeyUtils';
 
 /**
  * Картки, які схожі на одну людину, — для кнопки «Знайти дублікати».
@@ -27,6 +27,7 @@ const NICK_FIELDS = [
   'telegram', 'instagram', 'facebook', 'tiktok', 'vk', 'twitter', 'youtube',
   'linkedin', 'ameblo', 'line', 'otherLink', 'other',
 ];
+const INDEXED_CONTACT_FIELDS = new Set(['phone', 'email', ...NICK_FIELDS].filter(field => field !== 'other'));
 const FIELD_LABELS = { phone: 'телефон', email: 'пошта', otherLink: 'посилання', other: 'інше' };
 const labelField = field => FIELD_LABELS[field] || field;
 
@@ -37,10 +38,14 @@ const MIN_NICK_LENGTH = 5;
 const MIN_PHONE_DIGITS = 7;
 
 const SOCIAL_HOST_RE = /^(?:[a-z]{2}-[a-z]{2}\.|m\.)?(?:instagram\.com|facebook\.com|fb\.com|t\.me|telegram\.me|tiktok\.com|vk\.com|vk\.ru|twitter\.com|x\.com|ameblo\.jp)$/;
+const ROUTED_HOSTS = [
+  [/^(?:m\.)?(?:youtube\.com|youtu\.be)$/, 'youtube'],
+  [/^(?:[a-z]{2}\.)?linkedin\.com$/, 'linkedin'],
+];
 // Перший відрізок шляху, який веде на допис чи групу, а не на людину.
 const SOCIAL_ROUTES = new Set([
   'c', 's', 'p', 'reel', 'reels', 'stories', 'explore', 'groups', 'share', 'sharer', 'people', 'pages',
-  'watch', 'events', 'photo', 'photo.php', 'permalink.php', 'story.php', 'joinchat', 'profile.php',
+  'watch', 'shorts', 'playlist', 'embed', 'events', 'photo', 'photo.php', 'permalink.php', 'story.php', 'joinchat', 'profile.php',
 ]);
 
 const listValues = value => {
@@ -58,6 +63,12 @@ const readUrlKeys = text => {
   const [, host, rawPath = ''] = match;
   // «anna.petrenko» без схеми й шляху — це нік із крапкою, а не сайт; адреса
   // сайту без схеми лишається порівнюваною, бо обидва боки дають той самий текст.
+  // Ці дві мережі мають власний розбір адреси — той самий, що й в індексі.
+  const routedField = ROUTED_HOSTS.find(([pattern]) => pattern.test(host))?.[1];
+  if (routedField && rawPath.length > 1) {
+    const nick = normalizeSearchIdInput(routedField, text);
+    return SOCIAL_ROUTES.has(nick) || nick === text ? [`url:${host}${rawPath.replace(/\/+$/, '')}`] : nickKey(nick);
+  }
   const hasScheme = /^https?:\/\/|^www\./.test(text);
   if (!SOCIAL_HOST_RE.test(host)) {
     const path = rawPath.replace(/#.*$/, '').replace(/\/+$/, '');
@@ -246,9 +257,12 @@ const forEachPair = (records, callback) => {
  * Пари карток із причиною збігу: `[{ ids: [a, b], reasons: [...] }]`.
  *
  * `profiles` — анкети з вузлів, `drafts` — активні чернетки створення,
- * `overlays` — `heads/update` (`{картка}/{автор}`).
+ * `overlays` — `heads/update` (`{картка}/{автор}`), `searchId` — індекс. Він
+ * додає контакти, яких у шарі вже немає, але рішення про які ще не прийняте:
+ * автор замінив А на Б, а ключ А стоїть в індексі, доки адмін його не
+ * розсудить. Журнал цілим вузлом не читається, а індекс їх і так тримає.
  */
-export const findDuplicatePairs = ({ profiles = {}, drafts = {}, overlays = {} } = {}) => {
+export const findDuplicatePairs = ({ profiles = {}, drafts = {}, overlays = {}, searchId = {} } = {}) => {
   // Опублікована чернетка живе під тим самим id — чинна анкета.
   const cards = { ...(drafts || {}), ...(profiles || {}) };
   const records = Object.entries(cards)
@@ -274,6 +288,18 @@ export const findDuplicatePairs = ({ profiles = {}, drafts = {}, overlays = {} }
       addPair(left, right, common
         ? labelField(common)
         : `${labelField(leftFields[0])} = ${labelField(rightFields[0])}`, true);
+    });
+  });
+
+  const recordsById = new Map(records.map(record => [record.id, record]));
+  Object.entries(searchId || {}).forEach(([valueKey, entry]) => {
+    if (valueKey.length < MIN_NICK_LENGTH || !entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+    Object.keys(entry).forEach(field => {
+      if (!INDEXED_CONTACT_FIELDS.has(field)) return;
+      // Індекс лишає ключі видалених карток — рахуються тільки наявні.
+      const group = readSearchIdEntryIds(entry, [field]).map(id => recordsById.get(id)).filter(Boolean);
+      if (group.length > MAX_CARDS_PER_CONTACT) return;
+      forEachPair(group, (left, right) => addPair(left, right, labelField(field), true));
     });
   });
 

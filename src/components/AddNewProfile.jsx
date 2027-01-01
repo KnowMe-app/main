@@ -1603,7 +1603,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   // `location.key` списку): «назад» телефона на нього вертає список.
   const cardListReturnRef = useRef(null);
   const backToPreviousListRef = useRef(null);
+  const [isDuplicateView, setIsDuplicateView] = useState(false);
   const isDuplicateViewRef = useRef(false);
+  isDuplicateViewRef.current = isDuplicateView;
   const [duplicateGroups, setDuplicateGroups] = useState([]);
   const [isLoadingDuplicates, setIsLoadingDuplicates] = useState(false);
   const duplicatesRequestRef = useRef(0);
@@ -2614,7 +2616,9 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
       search,
     });
 
-    previousListStateRef.current = snapshot;
+    // Дублікати лежать лише в памʼяті: кеш карток знає тільки показані сторінки,
+    // а чернеток не тримає зовсім, тож без них «назад» губив би решту груп.
+    previousListStateRef.current = isDuplicateViewRef.current ? { ...snapshot, duplicateUsers: users } : snapshot;
     localStorage.setItem(PREVIOUS_LIST_STATE_KEY, JSON.stringify(snapshot));
   }, [
     state.userId,
@@ -2784,6 +2788,8 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     }
     duplicatesRequestRef.current += 1;
     setIsLoadingDuplicates(false);
+    // Видача пошуку — інший список, і рамок груп у ньому немає.
+    setIsDuplicateView(false);
     searchListIsolationRef.current = true;
     setSearchLoading(true);
     setHasSearched(true);
@@ -3612,10 +3618,19 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
         lastSearchBarQuery,
         searchBarQueryActive,
       });
-      setCurrentPage(1);
+      // Відкрита з дублікатів картка теж приходить сюди, а сторінка має лишитись.
+      if (!isDuplicateViewRef.current) setCurrentPage(1);
       setHasMore(false);
       setSearchLoading(false);
       setHasSearched(Boolean((search || lastSearchBarQuery || '').trim()));
+      return;
+    }
+
+    // Дублікати вантажить кнопка, а не цей ефект. Картка ставить свій id у рядок
+    // пошуку, «назад» його знімає — і тут стирався щойно повернутий список.
+    if (!currentFilter && isDuplicateViewRef.current) {
+      setHasMore(false);
+      setSearchLoading(false);
       return;
     }
 
@@ -4387,8 +4402,6 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
   ]);
 
   const [, setDuplicates] = useState('');
-  const [isDuplicateView, setIsDuplicateView] = useState(false);
-  isDuplicateViewRef.current = isDuplicateView;
   /**
    * «Хто що шукав» — картки читачів разом з їхніми запитами.
    *
@@ -5838,7 +5851,7 @@ export const AddNewProfile = ({ isLoggedIn, setIsLoggedIn }) => {
     const missingCachedUserIds = [];
     const restoredUsers = (snapshot.userIds || []).reduce((acc, userId) => {
       if (!userId) return acc;
-      const cachedUser = getCard(userId);
+      const cachedUser = getCard(userId) || snapshot.duplicateUsers?.[userId];
       if (cachedUser) {
         acc[userId] = cachedUser;
       } else {

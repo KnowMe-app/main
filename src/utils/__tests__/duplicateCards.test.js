@@ -50,6 +50,26 @@ describe('findDuplicatePairs: контакти', () => {
     expect(listContactKeys('otherLink', 'https://instagram.com/p/')).toEqual([]);
   });
 
+  it('YouTube і LinkedIn: адреса профілю й нік — те саме, відео — ні', () => {
+    expect(pairsOf({
+      profiles: { AA1: { youtube: 'https://www.youtube.com/@olena_test' }, AA2: { youtube: 'olena_test' } },
+    })).toEqual(['AA1|AA2']);
+    expect(listContactKeys('linkedin', 'https://ua.linkedin.com/in/olena-test/')).toEqual(['nick:olena-test']);
+    expect(listContactKeys('youtube', 'https://youtube.com/watch?v=abc')).toEqual(['url:youtube.com/watch?v=abc']);
+  });
+
+  it('нерозсуджений контакт, який у шарі вже замінено, приходить з індексу', () => {
+    const input = {
+      profiles: { AA1: { phone: '380501112233' }, AA2: {} },
+      searchId: {
+        380501112233: { phone: ['AA1', 'AA2', 'GONE'] },
+        олена: { name: ['AA1', 'AA2'] },
+        ab: { telegram: ['AA1', 'AA2'] },
+      },
+    };
+    expect(findDuplicatePairs(input)).toEqual([{ ids: ['AA1', 'AA2'], reasons: ['телефон'], byContact: true }]);
+  });
+
   it('короткий нік і вільний текст не є контактом', () => {
     expect(listContactKeys('telegram', 'анна')).toEqual([]);
     expect(listContactKeys('other', 'чекає на дзвінок')).toEqual([]);
