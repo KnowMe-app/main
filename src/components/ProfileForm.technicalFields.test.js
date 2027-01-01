@@ -13,7 +13,7 @@ describe('ProfileForm technical settings', () => {
   it('keeps technical fields admin-only and renders them after regular fields', () => {
     expect(source).toContain("!PROFILE_FORM_TECHNICAL_FIELDS.has(field.name)");
     expect(source).toContain('...normalizedFieldsToRender.filter(field => PROFILE_FORM_TECHNICAL_FIELDS.has(field.name))');
-    expect(source).toContain('<TechnicalFieldsSection key={block.path}>');
+    expect(source).toContain('<TechnicalFieldsSection key={block.path} data-form-section={block.id}>');
   });
 
   it('малює кожен блок згортаним і підписує його словом і вузлом', () => {

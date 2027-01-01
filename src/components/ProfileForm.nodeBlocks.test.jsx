@@ -306,6 +306,17 @@ describe('блоки форми анкети', () => {
     expect(screen.getByRole('textbox', { name: 'Сховані анкети' }).placeholder).toBe('Порожньо');
   });
 
+  it('розділи анкети стають у бічну колонку й розгортають згорнутий блок', () => {
+    const sideNode = document.createElement('aside');
+    document.body.appendChild(sideNode);
+    renderForm({ state: { userId: 'AC00042', name: 'Анна', lastLogin: '2026-12-12' }, sideNode });
+    const nav = within(screen.getByLabelText('Розділи анкети'));
+    expect(hasField('lastLogin')).toBe(false);
+    fireEvent.click(nav.getByRole('button', { name: /Технічне/, hidden: true }));
+    expect(hasField('lastLogin')).toBe(true);
+    sideNode.remove();
+  });
+
   it('позначає поточну відповідь серед «Так / Ні / Інше»', () => {
     renderForm({ state: { userId: 'AC00042', allergy: ['No', 'Yes'] } });
     const pressed = screen.getAllByRole('button', { pressed: true }).map(button => button.textContent);

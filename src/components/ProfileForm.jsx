@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { CardBackendExtras } from './CardBackendExtras';
 import styled, { css } from 'styled-components';
+import { createPortal } from 'react-dom';
 import { revealCss } from '../styles/revealAnimation';
 import { get as firebaseGet, ref as refDb } from 'firebase/database';
 import { withAdminDownloadToast } from 'utils/backendDownloadToast';
@@ -154,6 +155,7 @@ const HALF_PROFILE_FIELDS = new Set([
   'publish', 'programsAt', 'createdAt', 'registrationDate', 'lastAction', 'lastLogin', 'lastLogin2',
   'language', 'clothingSize', 'shoeSize', 'breastSize',
 ]);
+const FULL_WIDTH_PROFILE_FIELDS = new Set(['moreInfo_main', 'myComment', 'publicComment', 'screenAccess']);
 const PROFILE_FORM_TECHNICAL_FIELDS = new Set([
   'screenAccess',
   MULTI_DATA_ACCESS_FIELD,
@@ -176,6 +178,7 @@ const buildOverlayPaths = cardUserId => {
 // Людські назви службових полів (22.11): адмін читав `lastCycle`,
 // `cycleStatus`, `createdAt` сирими ключами бази.
 const PROFILE_FORM_LABELS = {
+  areTermsConfirmed: 'Умови прийнято',
   lastLogin: 'Останній логін',
   lastLogin2: 'Останній логін',
   publish: 'Опубліковано',
@@ -889,6 +892,7 @@ export const ProfileForm = ({
   // верхнього блоку картки (`TopBlock`): він зводить важливі дані з усіх
   // джерел, тож доповнення мають стояти й там. Без другого читання бази.
   onOverlayEntriesChange,
+  sideNode = null,
   refreshOverlayForEditor,
   deletingFieldsRef,
   // Batch 26 §8: whether the per-field backend-navigation arrows (SearchIdBackendButton) show at
@@ -2361,6 +2365,13 @@ ${entries.join('\n')}`;
     }
   };
 
+  const goToSection = (sectionId, isOpen) => {
+    if (!isOpen) toggleProfileFormBlock(sectionId);
+    const section = formRootRef.current?.querySelector(`[data-form-section="${sectionId}"]`);
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    section?.scrollIntoView?.({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
   const handleProfileViewRemove = keyPath => {
     const normalizedPath = String(keyPath || '').trim();
     if (!normalizedPath) return false;
@@ -2389,6 +2400,23 @@ ${entries.join('\n')}`;
 
   return (
     <FormPage>
+      {sideNode && createPortal(
+        <SectionNav aria-label="Розділи анкети">
+          {visibleProfileFormBlocks.map(block => (
+            <SectionNavItem key={block.path} type="button" onClick={() => goToSection(block.id, block.isOpen)}>
+              {block.title}
+              <small>{block.shownFields.length}</small>
+            </SectionNavItem>
+          ))}
+          {allChipFields.length > 0 && (
+            <SectionNavItem type="button" onClick={() => goToSection('add-field', true)}>
+              Додати поле
+              <small>{allChipFields.length}</small>
+            </SectionNavItem>
+          )}
+        </SectionNav>,
+        sideNode,
+      )}
       <FormCard ref={formRootRef}>
       {state.userId && (
         <div
@@ -2403,6 +2431,7 @@ ${entries.join('\n')}`;
           <CardBackendExtras cardId={state.userId} renderFields={value => renderAllFields(value)} />
         </div>
       )}
+      <QuickInputArea>
       <PickerContainer>
         <FieldMainRow>
           <InputDiv>
@@ -2426,6 +2455,7 @@ ${entries.join('\n')}`;
           </InputDiv>
         </FieldMainRow>
       </PickerContainer>
+      </QuickInputArea>
       {previewProgram ? (
         <ImportedProgramPreview key={`${state.userId}/${previewProgram.id}`} program={previewProgram} />
       ) : null}
@@ -2434,7 +2464,7 @@ ${entries.join('\n')}`;
           лежить» відповідає. Поля лежать у
           {sortedFieldsToRender}, згрупованому в profileFormBlocks. */}
       {visibleProfileFormBlocks.map(block => (
-        <TechnicalFieldsSection key={block.path}>
+        <TechnicalFieldsSection key={block.path} data-form-section={block.id}>
           <BlockHeaderRow>
             <BlockToggle
               type="button"
@@ -2505,6 +2535,7 @@ ${entries.join('\n')}`;
               data-profile-field={field.name}
               $compact={isShortField && COMPACT_PROFILE_FIELDS.has(field.name)}
               $half={isShortField && HALF_PROFILE_FIELDS.has(field.name)}
+              $full={FULL_WIDTH_PROFILE_FIELDS.has(field.name) || isNestedObjectValue(state[field.name])}
             >
             <PickerContainer
               style={hasOverlaySuggestions ? { flexDirection: 'column', alignItems: 'stretch' } : undefined}
@@ -3181,7 +3212,7 @@ ${entries.join('\n')}`;
           заповнювані першими (21.11, на прохання власниці продукту): по
           переліку на блок вони займали більше, ніж самі поля. */}
       {allChipFields.length > 0 && (
-        <FieldChipsArea data-testid="profile-field-chips">
+        <FieldChipsArea data-testid="profile-field-chips" data-form-section="add-field">
           <FieldChipsTitle>
             Додати поле
             {profileFieldStats && <FieldChipsNote>найчастіші першими</FieldChipsNote>}
@@ -3261,27 +3292,61 @@ ${entries.join('\n')}`;
 };
 
 const FormPage = styled.div`
-  background: transparent;
-  padding: 12px 0;
+  ${revealCss}
   width: 100%;
-
-  @media (max-width: 768px) {
-    padding: 8px 0;
-  }
 `;
 
-// Тла й рамки тут немає: кожен блок сам є карткою, як `TopBlock` над формою, і
-// спільна підкладка давала рамку в рамці.
 const FormCard = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 10px;
+`;
+
+const QuickInputArea = styled.div`
+  padding: 0 12px 12px;
+`;
+
+// Розділи анкети на місці панелі «Списку» — лише там, де є бічна колонка.
+const SectionNav = styled.nav`
+  display: none;
+
+  @media (min-width: 900px) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px;
+    border: 1px solid var(--km-border);
+    border-radius: var(--km-radius);
+    background: var(--km-card);
+  }
+`;
+
+const SectionNavItem = styled.button`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--km-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+
+  small { color: var(--km-muted); font-size: 12px; white-space: nowrap; }
+  &:hover { background: var(--km-fill); }
+  &:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--km-accent-ring); }
 `;
 
 const TechnicalFieldsSection = styled.section`
   ${formPanelCss}
   width: 100%;
   box-sizing: border-box;
+  scroll-margin-top: 12px;
 `;
 
 const FieldsGrid = styled.div`
@@ -3298,6 +3363,11 @@ const FieldGroup = styled.div`
 
   @media (min-width: 560px) {
     grid-column: ${({ $compact, $half }) => ($compact || $half ? 'auto' : '1 / -1')};
+  }
+
+  /* Широка картка: дві колонки, і лише довгий текст та вкладене — на всю. */
+  @media (min-width: 900px) {
+    grid-column: ${({ $full }) => ($full ? '1 / -1' : 'auto')};
   }
 `;
 
@@ -3382,6 +3452,9 @@ const BlockBackendLink = styled.a`
 // ширину забирало три рядки екрана. Спільний «+» — останньою колонкою.
 const MetricRow = styled.div`
   grid-column: 1 / -1;
+
+  @media (min-width: 900px) { grid-column: auto; }
+
   display: grid;
   grid-template-columns: repeat(${({ $columns }) => $columns || 3}, minmax(0, 1fr)) auto;
   gap: 8px;
