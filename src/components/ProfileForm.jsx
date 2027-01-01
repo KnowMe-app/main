@@ -95,6 +95,7 @@ import {
   markFieldRowErased,
 } from 'utils/profileFieldRows';
 import { NestedObjectField, isNestedObjectValue } from './NestedObjectField';
+import { isLikedAudienceProfile } from 'utils/likedAudience';
 import { PROFILE_ROLE_OPTIONS } from 'utils/profileRoleOptions';
 import { PROFILE_FIELD_CHIPS_VISIBLE, rankFieldsByFillStats, splitProfileFormFields } from 'utils/profileFieldChips';
 import { loadProfileFieldStats } from './profileFieldStatsRemote';
@@ -2064,6 +2065,10 @@ ${entries.join('\n')}`;
         .filter(Boolean);
   const shouldHideFieldsForClPp = roleTokens.some(role => ['pp', 'cl'].includes(role));
   // Ролі картки для статистики чіпів: старе `pp` — ті самі біологічні батьки.
+  const isPublishedForAll = String(state?.publish).toLowerCase() === 'true';
+  const isSharedWithLiked = !isPublishedForAll && isLikedAudienceProfile(state);
+  const publicationState = isSharedWithLiked ? 'liked' : isPublishedForAll;
+
   const cardRolesForStats = [...new Set(roleTokens.map(role => (role === 'pp' ? 'ip' : role)))];
 
   // Поля, які форма справді показує. Перелік потрібен до рендера: з нього
@@ -2676,11 +2681,17 @@ ${entries.join('\n')}`;
               />
             ) : field.name === 'publish' ? (
               // Так/Ні, а не текст: «false» тут показувалось порожнім полем, а
-              // будь-який набір, крім «true», читався як «ні».
+              // будь-який набір, крім «true», читався як «ні». Анкета «лише для
+              // вподобаних» має `publish: false`, але видима їм: це третій стан,
+              // і кожен вибір знімає її коло (`publishAudience`), як у «Моєму профілі».
               <InputDiv $isHighlighted={highlightedFields.includes(field.name)}>
                 <PublishSegments role="group" aria-label={getFieldDisplayLabel(field)}>
-                  {[[true, 'Так'], [false, 'Ні']].map(([value, label]) => {
-                    const active = (String(state.publish).toLowerCase() === 'true') === value;
+                  {[
+                    [true, 'Так'],
+                    ...(isSharedWithLiked ? [['liked', 'Вподобаним']] : []),
+                    [false, 'Ні'],
+                  ].map(([value, label]) => {
+                    const active = publicationState === value;
                     return (
                       <PublishSegment
                         key={label}
@@ -2689,10 +2700,10 @@ ${entries.join('\n')}`;
                         aria-pressed={active}
                         onClick={() => {
                           if (active) return;
-                          const nextState = { ...(latestProfileDraftRef.current || state || {}), publish: value };
+                          const nextState = { ...(latestProfileDraftRef.current || state || {}), publish: value, publishAudience: null };
                           latestProfileDraftRef.current = nextState;
-                          setState(prevState => ({ ...prevState, publish: value }));
-                          submitWithNormalization(nextState, 'overwrite');
+                          setState(prevState => ({ ...prevState, publish: value, publishAudience: null }));
+                          submitWithNormalization(nextState, ['publish', 'publishAudience']);
                         }}
                       >
                         {label}

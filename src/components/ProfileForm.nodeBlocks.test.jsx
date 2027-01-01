@@ -286,6 +286,16 @@ describe('блоки форми анкети', () => {
     expect(handleSubmit.mock.calls[0][0]).toMatchObject({ userId: 'AC00042', name: 'Анна', publish: true });
   });
 
+  it('анкета для вподобаних не виглядає схованою, а «Ні» закриває і їхнє коло', () => {
+    const handleSubmit = jest.fn();
+    renderForm({ state: { userId: 'AC00042', publish: false, publishAudience: 'liked' }, handleSubmit });
+    const group = within(screen.getByRole('group', { name: 'Опубліковано' }));
+    expect(group.getByRole('button', { name: 'Вподобаним' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(group.getByRole('button', { name: 'Ні' }));
+    expect(handleSubmit.mock.calls[0][0]).toMatchObject({ publish: false, publishAudience: null });
+    expect(handleSubmit.mock.calls[0][1]).toEqual(['publish', 'publishAudience']);
+  });
+
   it('значення читаються без ключів бази: дата програм, назва ролі, порожнє поле', () => {
     renderForm({ state: { userId: 'AC00042', role: 'ag', programsAt: new Date(2026, 11, 27, 12).getTime(), hiddenRoles: '' } });
     const programsAt = screen.getByRole('textbox', { name: 'Програми оновлено' });
