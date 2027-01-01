@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { listPrograms } from '../../utils/donorPrograms';
 import { ProgramsFeed, compactUpdatedAt } from './ProgramsFeed';
@@ -118,5 +119,37 @@ describe('ProgramsFeed', () => {
     expect(compactUpdatedAt(new Date(2026, 9, 4).getTime(), 'uk', now)).toBe('оновлено 04.10');
     expect(compactUpdatedAt(new Date(2025, 9, 4).getTime(), 'uk', now)).toBe('оновлено 04.10.2025');
     expect(compactUpdatedAt(now, 'uk', now)).toBe('оновлено сьогодні');
+  });
+});
+
+describe('плашка «Доповніть анкету»', () => {
+  const list = [owner('agA', 'Агенція A', [sm('p1', 26000, { ageTo: 35 }), sm('p2', 30000, { ageTo: 30, rh: '+' })])];
+  const renderHint = props => render(
+    <MemoryRouter>
+      <ProgramsFeed owners={list} viewerType="sm" facts={{ births: 1 }} rates={rates} language="uk" sort="fit" {...props} />
+    </MemoryRouter>,
+  );
+  beforeEach(() => window.localStorage.clear());
+
+  it('називає, чого бракує, і веде до найчастішого поля', () => {
+    renderHint();
+    const hint = screen.getByTestId('program-profile-hint');
+    expect(hint).toHaveTextContent('вік, резус');
+    expect(within(hint).getByRole('link')).toHaveAttribute('href', '/my-profile?field=birth');
+  });
+
+  it('закрита не повертається, а програми лишаються', () => {
+    const { unmount } = renderHint();
+    fireEvent.click(screen.getByRole('button', { name: 'Закрити підказку' }));
+    expect(screen.queryByTestId('program-profile-hint')).not.toBeInTheDocument();
+    unmount();
+    renderHint();
+    expect(screen.queryByTestId('program-profile-hint')).not.toBeInTheDocument();
+    expect(screen.getByTestId('program-feed-group-uncertain')).toBeInTheDocument();
+  });
+
+  it('повної анкети не турбує', () => {
+    renderHint({ facts: { age: 29, rh: '+', births: 1 } });
+    expect(screen.queryByTestId('program-profile-hint')).not.toBeInTheDocument();
   });
 });

@@ -88,7 +88,7 @@ import { KnowMeBrand } from './styles/knowme';
 import { resolveMyProfileFieldText, resolveMyProfileSectionTitle } from '../utils/myProfileRoleTexts';
 import { ProgramsEditor } from './programs/ProgramsEditor';
 import { ParentProfileFields } from './programs/RoleProfileFields';
-import { buildParentRoleSections, listRequiredSectionFields } from '../utils/myProfileSections';
+import { buildParentRoleSections, listPersonPublishFields, listRequiredSectionFields } from '../utils/myProfileSections';
 import { useProgramDisplayCurrency, useProgramRates } from '../hooks/useProgramRates';
 import {
   loadOwnPrograms,
@@ -1366,6 +1366,8 @@ const PAST_DATE_FIELDS = new Set(['lastDelivery', 'lastCycle']);
 // пропонувати програму в іншому місті чи країні.
 const NEXT_FIELD_PRIORITY = [
   'programPlace',
+  // За цим програми відсіюють найчастіше, а публікацію донорки воно не тримає.
+  'birth', 'height', 'weight', 'blood', 'city',
   'ownKids', 'lastDelivery', 'csection', 'healthComplications', 'surrogacyExperience',
   'smoking', 'alcohol', 'moreInfo_main', 'reward',
 ];
@@ -1397,22 +1399,12 @@ const OPTIONAL_PROFILE_FIELDS = new Set([
   'telegram', 'facebook', 'instagram', 'tiktok', 'twitter', 'linkedin', 'youtube', 'website', 'vk',
   'reward', 'fathersname', 'lastCycle',
 ]);
-// Мінімум, без якого анкету донорки чи СМ публікувати не можна: те, що стоїть
-// у рядку стрічки (імʼя, вік, місто, зріст, вага, кров) і за чим агенція
-// вирішує, чи писати, плюс телефон — без нього писати нікуди. Обовʼязковими
-// тут були всі 42 поля, від форми носа до хобі, і донорка, яка не мала
-// пів години на анкету, у стрічку не потрапляла взагалі. Решта лишається в
-// анкеті й робить її повнішою, але публікацію не тримає.
-const PERSON_PUBLISH_REQUIRED_FIELDS = new Set([
-  'name', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood', 'maritalStatus',
-]);
-const PERSON_ANKETA_FIELDS = baseSections
+// Поля особистої анкети, які публікацію тримають лише за переліком ролі
+// (`listPersonPublishFields`): решта робить анкету повнішою, але не обовʼязкова.
+// Пошта — логін: хто увійшов телефоном чи через Telegram, її не має.
+const PERSON_ANKETA_FIELDS = new Set(['email', ...baseSections
   .filter(section => section.key !== 'social')
-  .flatMap(section => section.fields);
-const PERSON_OPTIONAL_PROFILE_FIELDS = new Set([
-  ...OPTIONAL_PROFILE_FIELDS,
-  ...PERSON_ANKETA_FIELDS.filter(name => !PERSON_PUBLISH_REQUIRED_FIELDS.has(name)),
-]);
+  .flatMap(section => section.fields)]);
 // Скільки назв полів називає тост; решту — числом.
 const MISSING_FIELDS_TOAST_LIMIT = 4;
 /*
@@ -2260,10 +2252,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Що публікацію не тримає для цього читача (`listRequiredSectionFields`).
   const optionalProfileFields = parentOnly
     ? PARENT_ONLY_OPTIONAL_FIELDS
-    : personRole ? PERSON_OPTIONAL_PROFILE_FIELDS
-      : rolesList.length && rolesList.every(role => ORGANISATION_ROLES.includes(role))
-        ? ORGANISATION_ONLY_OPTIONAL_FIELDS
-        : OPTIONAL_PROFILE_FIELDS;
+    : rolesList.length && rolesList.every(role => ORGANISATION_ROLES.includes(role))
+      ? ORGANISATION_ONLY_OPTIONAL_FIELDS
+      : OPTIONAL_PROFILE_FIELDS;
   // Заголовки спільних розділів говорять мовою анкети, якій ці поля належать:
   // у донорки, яка ще й агентка, «Особисті дані» — її, а не агенції.
   //
@@ -3497,6 +3488,21 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     fieldEl.__highlightTimer = window.setTimeout(() => fieldEl.removeAttribute('data-highlight'), 2600);
   };
 
+  // Плашка «Програм» веде до самого поля (`/my-profile?field=birth`): раз,
+  // щойно анкета дочиталась, — поки їде заставка, поля ще немає.
+  const requestedField = isAdminEditor ? '' : new URLSearchParams(location.search).get('field') || '';
+  const handledFieldRef = useRef('');
+  useEffect(() => {
+    if (!requestedField || profileLoading || handledFieldRef.current === requestedField || !fieldsMap.has(requestedField)) return undefined;
+    const timer = window.setTimeout(() => {
+      handledFieldRef.current = requestedField;
+      scrollToField(requestedField);
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // Сама прокрутка в залежностях перезапускала б таймер на кожен рендер.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileLoading, requestedField]);
+
   // Тост «Заповніть обовʼязкове поле» мусить назвати поле так само, як його
   // підписує форма: агенція бачила «Ім’я» замість «Назва агенції» (підпис ролі
   // — `resolveMyProfileFieldText`), а розділ програм, який полем у довіднику
@@ -3514,8 +3520,9 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   };
 
   // Один перелік для лічильника, підказок і перевірки перед публікацією.
-  const listRequiredProfileFields = (onlyRole = '') => {
+  const listRequiredProfileFields = (onlyRole = '', currentState = stateRef.current || {}) => {
     let sectionRole = '';
+    const personPublishFields = new Set(listPersonPublishFields(onlyRole ? [onlyRole] : rolesList, currentState));
     const sectionsToValidate = !onlyRole || rolesList.length < 2
       ? visibleSections
       : visibleSections.filter(section => {
@@ -3527,6 +3534,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       });
     return [...new Set(sectionsToValidate
       .flatMap(section => listRequiredSectionFields(section, { optional: optionalProfileFields }))
+      .filter(fieldName => !personRole || !PERSON_ANKETA_FIELDS.has(fieldName) || personPublishFields.has(fieldName))
       // A shared person block is tagged with whichever of `ed`/`sm` was
       // assigned first. Reuse it for the other person role, but apply that
       // role's own questionnaire: an SM must not be blocked by donor-only
@@ -3541,9 +3549,10 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   };
 
   const listMissingRequiredFields = (onlyRole = '', currentState = stateRef.current || {}) => (
-    listRequiredProfileFields(onlyRole).filter(fieldName => fieldName === 'programs'
+    listRequiredProfileFields(onlyRole, currentState).filter(fieldName => fieldName === 'programs'
       ? ownVisiblePrograms.length === 0
-      : String(currentState[fieldName] || '').trim() === '')
+      : String(currentState[fieldName] ?? '').trim() === ''
+        || (fieldName === 'lastDelivery' && Boolean(readPastDateIssue(currentState[fieldName]))))
   );
 
   const validateRequiredProfileFields = (onlyRole = '') => {
@@ -4299,7 +4308,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Смужка завжди рахує мінімум: останнє обовʼязкове поле не скидає її до
   // частки від усієї анкети. При кількох ролях це мінімум основної анкети.
   const readinessRole = rolesList.length > 1 ? selectedRole : rolesList[0];
-  const requiredFields = listRequiredProfileFields(readinessRole);
+  const requiredFields = listRequiredProfileFields(readinessRole, state);
   const missingReadinessFields = listMissingRequiredFields(readinessRole, state);
   const filledStats = { filled: requiredFields.length - missingReadinessFields.length, total: requiredFields.length };
   const filledPct = filledStats.total ? Math.round((filledStats.filled / filledStats.total) * 100) : 0;
@@ -4315,7 +4324,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     total: completenessFields.length,
   };
   const emptyCompletenessFields = completenessFields.filter(name => !isFieldFilled(name) && !NEXT_FIELD_SKIPPED.has(name));
-  const pinnedEmptyFields = ALWAYS_SUGGESTED_FIELDS.filter(name => emptyCompletenessFields.includes(name));
+  // Поле, яке вже просить «Щоб опублікувати», «Варто дописати» не повторює.
+  const pinnedEmptyFields = ALWAYS_SUGGESTED_FIELDS.filter(name => emptyCompletenessFields.includes(name) && !missingReadinessFields.includes(name));
   const nextEmptyFields = [
     ...pinnedEmptyFields,
     ...(requiredComplete

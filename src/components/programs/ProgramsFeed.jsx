@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import styled from 'styled-components';
 import { listProgramDifferences } from '../../utils/donorPrograms';
 import {
   buildProgramFeed,
+  closeProfileHint,
+  isProfileHintClosed,
   PROGRAM_FEED_SORTS,
   PROGRAM_FEED_SORT_LABELS,
+  summarizeFeedGaps,
 } from '../../utils/programFeed';
 import { uiText } from '../../utils/uiTranslations';
-import { ProgramCurrencySwitch, ProgramListItem, describeProgramsUpdatedAt } from './ProgramsView';
+import { ProgramCurrencySwitch, ProgramListItem, describeProgramsUpdatedAt, describeUnknownRequirements } from './ProgramsView';
 
 /**
  * Вкладка «Програми» на `/matching` (11.12, на прохання власниці продукту):
@@ -83,6 +87,36 @@ const Toolbar = styled.div`
   gap: 8px;
   flex-wrap: wrap;
 `;
+
+// М'яке нагадування, а не вимога: тихе тло, одна дія й «✕», після якого
+// плашка не повертається (`closeProfileHint`).
+const ProfileHint = styled.aside`
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 4px 10px 14px;
+  border: 1px solid ${BORDER};
+  border-radius: 14px;
+  background: ${CARD_BG};
+  font-size: 13.5px;
+  line-height: 1.45;
+  div { flex: 1 1 auto; min-width: 0; padding: 4px 0; }
+  a { display: inline-block; margin-top: 4px; color: var(--km-accent-text, #9A470A); font-weight: 600; text-decoration: none; }
+  a:hover, a:focus-visible { text-decoration: underline; }
+  button {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    background: transparent;
+    color: ${MUTED};
+    font: inherit;
+    font-size: 15px;
+    cursor: pointer;
+  }
+`;
+
+const PROFILE_HINT_FIELDS = 4;
 
 const Summary = styled.p`
   margin: 0;
@@ -264,6 +298,8 @@ export const ProgramsFeed = ({
 }) => {
   const [openKey, setOpenKey] = useState('');
   const [showMismatch, setShowMismatch] = useState(false);
+  const [hintClosed, setHintClosed] = useState(isProfileHintClosed);
+  const inRouter = useInRouterContext();
   const feed = useMemo(() => buildProgramFeed({
     owners, viewerType, facts, rates, sort, hiddenProgramKeys, hiddenOwnerIds,
   }), [facts, hiddenOwnerIds, hiddenProgramKeys, owners, rates, sort, viewerType]);
@@ -273,6 +309,10 @@ export const ProgramsFeed = ({
     owner.id,
     listProgramDifferences((owner.programs || []).filter(program => !viewerType || program.type === viewerType)),
   ])), [owners, viewerType]);
+
+  // Чого анкета не каже — лише те, про що питають ці програми.
+  const gaps = useMemo(() => (facts && !hintClosed ? summarizeFeedGaps(feed.items) : { checks: [], field: '' }), [facts, feed.items, hintClosed]);
+  const gapLabels = describeUnknownRequirements(gaps.checks, language).slice(0, PROFILE_HINT_FIELDS);
 
   const toggle = item => {
     const next = openKey === item.key ? '' : item.key;
@@ -352,6 +392,15 @@ export const ProgramsFeed = ({
             <ProgramCurrencySwitch value={displayCurrency} onChange={onDisplayCurrencyChange} language={language} />
           ) : null}
         </Toolbar>
+      ) : null}
+      {status === 'ready' && gapLabels.length && inRouter ? (
+        <ProfileHint data-testid="program-profile-hint">
+          <div>
+            {uiText('Доповніть анкету, щоб ми точніше показували програми, які вам підходять: {fields}.', language, { fields: gapLabels.join(', ') })}{' '}
+            <Link to={gaps.field ? `/my-profile?field=${gaps.field}` : '/my-profile'}>{uiText('До анкети', language)} ›</Link>
+          </div>
+          <button type="button" aria-label={uiText('Закрити підказку', language)} onClick={() => { closeProfileHint(); setHintClosed(true); }}>✕</button>
+        </ProfileHint>
       ) : null}
       {status === 'ready' && !feed.total ? <Notice>{uiText('Програм для вас поки немає — запитайте в агенцій нижче.', language)}</Notice> : null}
 

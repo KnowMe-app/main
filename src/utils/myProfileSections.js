@@ -19,6 +19,32 @@ const EMPTY_SET = new Set();
 export const listRequiredSectionFields = (section, { optional = EMPTY_SET } = {}) => (section?.fields || [])
   .filter(name => !optional.has(name) && !(section.optionalFields || []).includes(name));
 
+/*
+ * Мінімум донорки й СМ перед публікацією (01.01.2027, на прохання власниці
+ * продукту: сервіс ненавʼязливий і ні до чого не примушує).
+ *
+ * Донорці досить імені й телефону: чого анкета не каже, про те нагадує
+ * плашка в «Програмах», яку можна закрити. СМ агенція без пологів, кесаревого,
+ * віку, зросту, ваги й крові не розгляне зовсім, тож у неї перелік довший.
+ */
+const DONOR_PUBLISH_FIELDS = Object.freeze(['name', 'phone']);
+const SURROGATE_PUBLISH_FIELDS = Object.freeze([
+  'name', 'surname', 'phone', 'birth', 'country', 'city', 'height', 'weight', 'blood',
+  'ownKids', 'lastDelivery', 'csection',
+]);
+
+/**
+ * Що з особистої анкети тримає публікацію: `roles` — анкети, які публікують.
+ * Без пологів (`ownKids` = 0) дати останніх і кесаревого не питаємо.
+ */
+export const listPersonPublishFields = (roles, profile = {}) => {
+  if (!roles.includes('sm')) return DONOR_PUBLISH_FIELDS;
+  const births = Array.isArray(profile.ownKids) ? profile.ownKids[profile.ownKids.length - 1] : profile.ownKids;
+  return String(births ?? '').trim() === '0'
+    ? SURROGATE_PUBLISH_FIELDS.filter(name => name !== 'lastDelivery' && name !== 'csection')
+    : SURROGATE_PUBLISH_FIELDS;
+};
+
 /**
  * Розділи анкети біологічних батьків.
  *

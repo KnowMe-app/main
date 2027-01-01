@@ -1213,6 +1213,8 @@ const BY_UK = {
   'Бажано з вищою освітою': 'Hochschulabschluss bevorzugt',
   'бажано: очі {value}': 'bevorzugt: {value} Augen',
   'бажано: волосся {value}': 'bevorzugt: {value} Haare',
+  'Доповніть анкету, щоб ми точніше показували програми, які вам підходять: {fields}.': 'Ergänzen Sie Ihr Profil, damit wir passende Programme genauer anzeigen können: {fields}.',
+  'Закрити підказку': 'Hinweis schließen',
   'бажано: вища освіта': 'bevorzugt: Hochschulabschluss',
   'Не відсіює: донорка з іншим кольором теж бачить «підходить», а збіг позначено «✓»': 'Schließt nicht aus: Eine Spenderin mit anderer Farbe sieht weiterhin „passt“; eine Übereinstimmung wird mit „✓“ markiert',
   'Тепер це задається в програмі: «Вимоги до кандидатки» → колір очей, колір волосся, вища освіта.': 'Das wird jetzt im Programm festgelegt: „Anforderungen an die Kandidatin“ → Augenfarbe, Haarfarbe, Hochschulabschluss.',

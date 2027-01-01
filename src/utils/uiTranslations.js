@@ -1266,6 +1266,8 @@ const EN_BY_UK = {
   'Бажано з вищою освітою': 'Higher education preferred',
   'бажано: очі {value}': 'preferred: {value} eyes',
   'бажано: волосся {value}': 'preferred: {value} hair',
+  'Доповніть анкету, щоб ми точніше показували програми, які вам підходять: {fields}.': 'Complete your profile so we can show the programs that suit you more accurately: {fields}.',
+  'Закрити підказку': 'Close hint',
   'бажано: вища освіта': 'preferred: higher education',
   'Не відсіює: донорка з іншим кольором теж бачить «підходить», а збіг позначено «✓»': 'Does not filter: a donor with another colour still sees "suitable"; a match is marked "✓"',
   'Тепер це задається в програмі: «Вимоги до кандидатки» → колір очей, колір волосся, вища освіта.': 'This is now set in the program: "Candidate requirements" → eye colour, hair colour, higher education.',

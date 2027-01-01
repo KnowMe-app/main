@@ -1213,6 +1213,8 @@ const BY_UK = {
   'Бажано з вищою освітою': 'Hoger onderwijs gewenst',
   'бажано: очі {value}': 'liefst: {value} ogen',
   'бажано: волосся {value}': 'liefst: {value} haar',
+  'Доповніть анкету, щоб ми точніше показували програми, які вам підходять: {fields}.': 'Vul uw profiel aan, dan tonen we nauwkeuriger welke programma\'s bij u passen: {fields}.',
+  'Закрити підказку': 'Tip sluiten',
   'бажано: вища освіта': 'liefst: hoger onderwijs',
   'Не відсіює: донорка з іншим кольором теж бачить «підходить», а збіг позначено «✓»': 'Sluit niet uit: een donor met een andere kleur ziet nog steeds „past”; een overeenkomst krijgt „✓”',
   'Тепер це задається в програмі: «Вимоги до кандидатки» → колір очей, колір волосся, вища освіта.': 'Dit wordt nu in het programma ingesteld: „Eisen aan de kandidaat” → oogkleur, haarkleur, hoger onderwijs.',
