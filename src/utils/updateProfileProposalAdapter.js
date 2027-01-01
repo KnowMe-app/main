@@ -106,6 +106,7 @@ const save = async (proposal, { current, actorUid } = {}) => {
     expectedCurrent: current?.record ?? null,
     actorUid,
     updatedAt,
+    ...(proposal.adminOnly === true && { adminOnly: true }),
     proposal: {
       id,
       createdAt: createdAt ?? null,

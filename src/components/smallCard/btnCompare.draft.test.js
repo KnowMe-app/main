@@ -6,6 +6,8 @@ import {
   transferOwnerMarksBetweenCards,
   updateProfileRole,
 } from '../config';
+import { saveDraftProfileFields } from '../../utils/profileRecordSource';
+import { loadCardProposals, transferProposalsBetweenCards } from '../../utils/cardProposalsTransfer';
 import { btnCompare } from './btnCompare';
 
 jest.mock('../config', () => ({
@@ -25,8 +27,18 @@ jest.mock('../config', () => ({
 jest.mock('../../utils/cache', () => ({ updateCachedUser: jest.fn() }));
 jest.mock('../../utils/legacyImportCommentMigration', () => ({ copyPublicCommentsBetweenCards: jest.fn() }));
 
+jest.mock('../../utils/profileRecordSource', () => ({
+  ...jest.requireActual('../../utils/profileRecordSource'),
+  saveDraftProfileFields: jest.fn(),
+}));
+jest.mock('../../utils/cardProposalsTransfer', () => ({
+  ...jest.requireActual('../../utils/cardProposalsTransfer'),
+  loadCardProposals: jest.fn(async () => ({})),
+  transferProposalsBetweenCards: jest.fn(async () => ({ moved: 1, cleared: 1 })),
+}));
+
 const ADMIN = '3LiD7JGCJTSJoVMU7fdR1ZrcIZH2';
-const INSPECTOR = 'inspector-uid';
+const INSPECTOR = 'vtDxkDMjCwYuTDqTUnZsO29bpQr1';
 
 const open = async (canonical, draft) => {
   const users = { AA: { userId: 'AA', ...canonical }, DR: { userId: 'DR', ...draft } };
@@ -36,7 +48,7 @@ const open = async (canonical, draft) => {
   fireEvent.click(screen.getByTitle('Порівняти'));
   await waitFor(() => expect(setCompare).toHaveBeenCalledTimes(2));
   render(setCompare.mock.calls[1][0]);
-  return { setCompare };
+  return { setCompare, usersRef };
 };
 
 const draftOf = fields => ({
@@ -72,11 +84,51 @@ it('переносить роль з чернетки через updateProfileRo
   expect(saveComparisonField).not.toHaveBeenCalled();
 });
 
-it('не пише поля анкети за id чернетки', async () => {
-  await open({ city: 'Київ' }, draftOf({}));
+const saveOver = stored => saveDraftProfileFields.mockImplementation(async ({ fields }) => ({
+  revision: 8, data: { ...stored, ...fields(stored) },
+}));
+
+it('поле готової анкети пише в саму чернетку поверх її свіжих даних, а не у вузли', async () => {
+  saveOver({ phone: '380500000002' });
+  const { usersRef } = await open({ phone: '380500000001', city: 'Київ' }, draftOf({ __profileMutationRevision: 7 }));
+
+  fireEvent.click(screen.getByText('380500000001'));
+  await waitFor(() => expect(usersRef.current.DR.phone).toEqual(['380500000001', '380500000002']));
+  expect(usersRef.current.DR.__profileMutationRevision).toBe(8);
+
   fireEvent.click(screen.getByText('Київ'));
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await waitFor(() => expect(usersRef.current.DR.city).toBe('Київ'));
   expect(saveComparisonField).not.toHaveBeenCalled();
+});
+
+it('роль у чернетку лягає обома ключами, без проєкції стрічки', async () => {
+  saveOver({});
+  const { usersRef } = await open({ userRole: 'sm' }, draftOf({}));
+  fireEvent.click(screen.getByText('sm'));
+  await waitFor(() => expect(usersRef.current.DR).toMatchObject({ userRole: 'sm', role: 'sm' }));
+  expect(updateProfileRole).not.toHaveBeenCalled();
+});
+
+it('попереджає, коли перенесене побачить автор-користувач', async () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  await open({ city: 'Київ' }, { ...draftOf({}), __profileMutationCreatedBy: 'ordinary-user' });
+  fireEvent.click(screen.getByText('Київ'));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(saveDraftProfileFields).not.toHaveBeenCalled();
+  confirm.mockRestore();
+});
+
+it('показує доповнення обох карток, яких у самій картці ще немає, і переносить їх', async () => {
+  loadCardProposals.mockImplementation(async cardId => (cardId === 'AA' ? {
+    [INSPECTOR]: { fields: { height: { added: ['168'] }, weight: { added: ['80', '100'] } } },
+  } : {}));
+  await open({ weight: '100' }, draftOf({}));
+  const cell = screen.getByTitle('Перенести доповнення в DR і зняти з AA');
+  expect(cell.textContent).toBe('height: 168\nweight: 80→ перенести й зняти тут');
+  fireEvent.click(cell);
+  await waitFor(() => expect(transferProposalsBetweenCards).toHaveBeenCalledWith(expect.objectContaining({
+    sourceCardId: 'AA', targetCard: expect.objectContaining({ userId: 'DR' }), actorUid: ADMIN,
+  })));
 });
 
 it('показує всі поля анкети, ховає лише технічні ключі кешу', async () => {

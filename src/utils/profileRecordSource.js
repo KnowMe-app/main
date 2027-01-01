@@ -266,6 +266,10 @@ export const saveDraftProfileRecord = async ({ submitted, deletedKeys = [], acto
  * з чернетки все, чого в ньому немає. Тому поля правки лягають поверх щойно
  * прочитаних даних чернетки. Ревізія — та, яку показувала картка: якщо автор
  * тим часом зберіг своє, правка відмовляє з поясненням, а не затирає.
+ *
+ * `fields` може бути функцією від щойно прочитаних даних чернетки: порівняння
+ * дописує значення до поля, і злиття зі знімком картки загубило б те, чого
+ * в знімку немає.
  */
 export const saveDraftProfileFields = async ({ record, fields = {}, deletedKeys = [], actorUid }) => {
   const cardId = String(record?.userId || '').trim();
@@ -283,7 +287,7 @@ export const saveDraftProfileFields = async ({ record, fields = {}, deletedKeys 
   return saveDraftProfileRecord({
     submitted: {
       ...draftData,
-      ...fields,
+      ...(typeof fields === 'function' ? fields(draftData) : fields),
       userId: cardId,
       __profileMutationOperation: 'create',
       __profileMutationCreatedBy: creatorUid,

@@ -96,6 +96,19 @@ describe('multiAccountEdits storage structure', () => {
     );
   });
 
+  it('прихований шар зберігає позначку й не йде у спільний пошук', async () => {
+    const save = adminOnly => saveOverlayForUserCard({
+      expectedCurrent: null, editorUserId: 'editor-1', cardUserId: 'card-1', adminOnly,
+      fields: { phone: { added: ['380501112233'] } },
+    });
+    updateSearchId.mockClear();
+    await save(true);
+    expect(runTransaction.mock.calls[0][1](null)).toMatchObject({ adminOnly: true });
+    expect(updateSearchId).not.toHaveBeenCalled();
+    await save(false);
+    expect(updateSearchId).toHaveBeenCalledTimes(1);
+  });
+
   /*
    * Перелік власних доповнень — те, чим стрічка платить за показ шару.
    *

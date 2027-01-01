@@ -5,7 +5,6 @@ import {
   copyProfilePhotosBetweenCards,
   fetchPublicProfileComments,
   fetchPublicProfileCommentsStrict,
-  fetchUserById,
   fetchInspectorNote,
   fetchPregnancyHistory,
   fetchUserComment,
@@ -26,7 +25,19 @@ import { ADMIN_UIDS, isAdminUid } from '../../utils/accessLevel';
 import { describeOwnerMarks } from '../../utils/ownerMarksTransfer';
 import { describePregnancyHistory } from '../../utils/pregnancyHistory';
 import { OWNER_MULTI_DATA_STRING_FIELDS, resolveFieldOwnerNode } from '../../utils/profileNodeSchema';
-import { getDraftRecordCreator, isDraftProfileRecord } from '../../utils/profileRecordSource';
+import {
+  fetchProfileRecordById,
+  getDraftRecordCreator,
+  isDraftProfileRecord,
+  saveDraftProfileFields,
+} from '../../utils/profileRecordSource';
+import {
+  describeCardProposals,
+  loadCardProposals,
+  transferProposalsBetweenCards,
+} from '../../utils/cardProposalsTransfer';
+import { notifyCardSideDataChanged } from '../../utils/cardSideDataEvents';
+import { clearListOverlayAdditionsCache } from '../../utils/listOverlayAdditions';
 import { updateCachedUser } from '../../utils/cache';
 import { isJsonStateCard } from '../../utils/jsonProfileImport';
 import {
@@ -103,7 +114,7 @@ const formatValue = (key, value) => new Set(comparisonValuesForKey(key, value));
 // Програми (`multiData/programs`) теж мають власний рядок; `programs` в
 // анкеті — лише старі записи до переїзду, а `programsAt` — версія кеша.
 const HIDDEN_KEYS = new Set([
-  'photos', 'programs', 'programsAt', 'duplicate', 'lastAction', 'lastLogin', 'cachedAt', 'cacheVersion', 'cycleStatus',
+  'photos', 'programs', 'programsAt', 'duplicate', 'lastAction', 'lastLogin', 'cachedAt', 'cacheVersion', 'cycleStatus', 'rev',
 ]);
 
 // Решту полів таблиця показує **всі**: доти третина анкети (освіта, професія,
@@ -123,10 +134,28 @@ const SPECIAL_COPY_KEYS = new Set(['myComment', PUBLIC_COMMENTS_KEY, 'writer', '
 export const canTransferComparisonKey = key => !READ_ONLY_KEYS.has(key)
   && (SPECIAL_COPY_KEYS.has(key) || !!resolveFieldOwnerNode(key));
 
-// Позначки власника лежать під id картки, тож на чернетку вони переносяться
-// так само, як на готову анкету. Поля анкети — ні: запис за id чернетки
-// заводив би поруч із нею другу, напівготову картку у вузлах.
-const DRAFT_SAFE_KEYS = new Set(['myComment']);
+// Ці ключі лежать під id картки поза анкетою, тож на чернетку переносяться так
+// само, як на готову анкету. Поля анкети пишуться в саму чернетку
+// (`saveDraftField`): запис у вузли за її id заводив би поруч другу,
+// напівготову картку.
+const OUTSIDE_PROFILE_KEYS = new Set(['myComment', PUBLIC_COMMENTS_KEY, PHOTOS_KEY, ...OWNER_MULTI_DATA_STRING_FIELDS]);
+
+const mergeFieldValue = (key, sourceValue, targetValue) => {
+  if (key === 'getInTouch' || key === 'lastCycle') return sourceValue;
+  const merged = isFreeTextComparisonKey(key)
+    ? mergeComparisonText(sourceValue, targetValue)
+    : mergeComparisonValues(sourceValue, targetValue);
+  return OWNER_STRING_KEYS.has(key) ? merged.join(', ') : merged;
+};
+
+// Автор чернетки читає її цілком, а готову анкету — ні. Тож поле, перенесене в
+// чернетку звичайного користувача, він побачить, і адмін має це знати.
+const confirmDraftAuthorAccess = draft => {
+  const creator = getDraftRecordCreator(draft);
+  return isAdminUid(creator) || window.confirm(
+    `Чернетку створив користувач ${creator}. Він побачить перенесене. Перенести?`,
+  );
+};
 
 const rolesOf = value => [...new Set((Array.isArray(value) ? value : [value])
   .map(item => String(item ?? '').trim().toLowerCase())
@@ -142,6 +171,7 @@ export const btnCompare = (
   style = {},
   content = compareIcon,
   onOpenCard,
+  onReactionsMoved,
 ) => {
   let pairIds = [];
   let requestId;
@@ -150,6 +180,37 @@ export const btnCompare = (
   // знімає анкети **до** своїх читань, і старше, що повернулось останнім,
   // клало б у таблицю значення до другого запису. Показує лише найновіше.
   let refreshGeneration = 0;
+
+  // Поле готової анкети (чи іншої чернетки) — у саму чернетку, її ревізією й
+  // журналом. Зливається зі щойно прочитаними даними чернетки, не зі знімком.
+  const saveDraftField = async (key, sourceValue, targetUserId) => {
+    const record = (usersRef?.current || users)[targetUserId];
+    const saved = await saveDraftProfileFields({
+      record,
+      fields: draftData => {
+        if (ROLE_KEYS.has(key)) {
+          const roles = rolesOf(sourceValue);
+          if (!roles.length) throw new Error('Порожня роль');
+          const role = roles.length === 1 ? roles[0] : roles;
+          return { userRole: role, role };
+        }
+        const value = mergeFieldValue(key, sourceValue, draftData[key]);
+        // Одне значення чернетка тримає рядком, як його пише форма автора.
+        const isList = Array.isArray(sourceValue) || Array.isArray(draftData[key]);
+        return { [key]: Array.isArray(value) && value.length === 1 && !isList ? value[0] : value };
+      },
+      actorUid: auth.currentUser?.uid,
+    });
+    const changes = {
+      __profileMutationRevision: saved.revision,
+      ...(ROLE_KEYS.has(key) && { userRole: saved.data.userRole, role: saved.data.role }),
+    };
+    const updateRecord = previous => ({ ...previous, [targetUserId]: { ...previous[targetUserId], ...changes } });
+    if (usersRef) usersRef.current = updateRecord(usersRef.current);
+    setUsers(updateRecord);
+    return saved.data[key];
+  };
+
   const copyValue = async (key, sourceValue, targetUserId, sourceUserId, targetValue) => {
     if (!targetUserId) return;
     const latestTarget = (usersRef?.current || users)[targetUserId];
@@ -165,18 +226,25 @@ export const btnCompare = (
       await refreshComparison();
       return;
     }
-    if (isDraftProfileRecord(latestTarget) && !DRAFT_SAFE_KEYS.has(key)) {
-      toast.error(`${targetUserId} — чернетка: поля переносяться з неї в готову анкету, а не навпаки`);
-      return;
-    }
+    const isDraftField = isDraftProfileRecord(latestTarget) && !OUTSIDE_PROFILE_KEYS.has(key);
+    if (isDraftField && !confirmDraftAuthorAccess(latestTarget)) return;
     try {
       await queueCardSave(targetUserId, async () => {
         let savedValue;
-        if (key === PHOTOS_KEY) {
+        if (isDraftField) {
+          savedValue = await saveDraftField(key, sourceValue, targetUserId);
+        } else if (key === PHOTOS_KEY) {
           const targetPhotos = new Set((targetValue || []).map(url => photoComparisonKey(url, targetUserId)));
           const missing = (sourceValue || []).filter(url => !targetPhotos.has(photoComparisonKey(url, sourceUserId)));
           const copied = await copyProfilePhotosBetweenCards({ sourceUserId, targetUserId, photoUrls: missing });
           const target = (usersRef?.current || users)[targetUserId] || {};
+          if (isDraftProfileRecord(target)) {
+            // Фото чернетки — файли в її теці; поля `photos` у даних чернетки
+            // адмінський запис не веде (`FORM_ONLY_KEYS`). Таблиця нижче
+            // перечитає теку й покаже, чи щось лишилось (зовнішнє посилання).
+            toast.success(`Фото: скопійовано ${copied.length} в ${targetUserId}`, { duration: 2500 });
+            return;
+          }
           // Власні фото лишаються першими: перше — головне (`appendComparisonValues`).
           const merged = appendComparisonValues(copied, normalizePhotoList(target.photos));
           savedValue = await saveComparisonField(targetUserId, PHOTOS_KEY, merged);
@@ -185,6 +253,7 @@ export const btnCompare = (
           await copyPublicCommentsBetweenCards({ sourceProfileId: sourceUserId, targetProfileId: targetUserId });
           const comments = await fetchPublicProfileCommentsStrict([targetUserId]);
           savedValue = (comments?.[targetUserId] || []).map(comment => comment.text);
+          notifyCardSideDataChanged(targetUserId);
         } else if (key === 'myComment') {
           const ownerId = auth.currentUser?.uid;
           if (!ownerId) throw new Error('Користувач не визначений');
@@ -215,14 +284,9 @@ export const btnCompare = (
         } else {
           const target = (usersRef?.current || users)[targetUserId];
           if (!target) throw new Error('Картку не знайдено');
-          const merged = isFreeTextComparisonKey(key)
-            ? mergeComparisonText(sourceValue, target[key])
-            : mergeComparisonValues(sourceValue, target[key]);
-          const value = key === 'getInTouch' || key === 'lastCycle'
-            ? sourceValue
-            : OWNER_STRING_KEYS.has(key) ? merged.join(', ') : merged;
-          savedValue = await saveComparisonField(targetUserId, key, value);
-          updateCachedUser({ userId: targetUserId, [key]: savedValue });
+          savedValue = await saveComparisonField(targetUserId, key, mergeFieldValue(key, sourceValue, target[key]));
+          // Чернетка в спільний кеш карток не лягає.
+          if (!isDraftProfileRecord(target)) updateCachedUser({ userId: targetUserId, [key]: savedValue });
         }
         const updateTarget = previous => ({
           ...previous,
@@ -238,7 +302,55 @@ export const btnCompare = (
       await refreshComparison();
     } catch (error) {
       toast.error(`Не вдалося зберегти ${key}: ${error?.message || error}`);
+      // Чернетку змінили деінде: показуємо свіжу, щоб наступний дотик пройшов.
+      if (isDraftField) await refreshComparison(true).catch(() => undefined);
     }
+  };
+
+  // Нерозглянуті доповнення (кольорові значення картки) переїжджають
+  // пропозиціями під тим самим автором і знімаються з дубля.
+  const moveProposals = async (sourceUserId, targetUserId) => {
+    const target = (usersRef?.current || users)[targetUserId];
+    if (!target || (isDraftProfileRecord(target) && !confirmDraftAuthorAccess(target))) return;
+    try {
+      const { moved, cleared } = await queueCardSave(targetUserId, () => transferProposalsBetweenCards({
+        sourceCardId: sourceUserId, targetCard: target, actorUid: auth.currentUser?.uid,
+      }));
+      toast.success(`Доповнення: ${moved ? `перенесено полів ${moved} в ${targetUserId}` : 'вже є на отримувачі'}, знято з ${sourceUserId} — ${cleared}`, { duration: 3500 });
+    } catch (error) {
+      toast.error(`Не вдалося перенести доповнення: ${error?.message || error}`);
+    }
+    [sourceUserId, targetUserId].forEach(id => clearListOverlayAdditionsCache(id));
+    notifyCardSideDataChanged(sourceUserId, targetUserId);
+    await refreshComparison();
+  };
+
+  // Обидві картки стоять під таблицею вже намальовані: показуємо на них те, що
+  // справді лежить у базі після переносу. Запис уже пройшов, тож збій читання
+  // тут — лише старий вигляд до перезавантаження.
+  const showMovedOwnerMarks = async (cardIds, ownerIds) => {
+    try {
+      const marks = await readOwnerMarksForCards(cardIds, ownerIds);
+      const viewerId = auth.currentUser?.uid;
+      const own = cardId => marks[viewerId]?.[cardId] || {};
+      if (ownerIds.includes(viewerId)) {
+        cardIds.forEach(cardId => setLocalComment(
+          viewerId, cardId, own(cardId).comments?.text || '', own(cardId).comments?.updatedAt,
+        ));
+        const updateCallDates = previous => cardIds.reduce((next, cardId) => (next[cardId]
+          ? { ...next, [cardId]: { ...next[cardId], getInTouch: own(cardId).getInTouch || '' } }
+          : next), previous);
+        if (usersRef) usersRef.current = updateCallDates(usersRef.current);
+        setUsers(updateCallDates);
+      }
+      onReactionsMoved?.(Object.fromEntries(cardIds.map(cardId => {
+        const reaction = kind => ownerIds.map(id => marks[id]?.[cardId]?.[kind]).find(Boolean);
+        return [cardId, { favorites: reaction('favorites'), dislikes: reaction('dislikes') }];
+      })));
+    } catch (error) {
+      console.warn('[btnCompare] перенесені позначки не перечитано', error);
+    }
+    notifyCardSideDataChanged(...cardIds);
   };
 
   // Позначки власників (нотатка, реакція, дата дзвінка) переїжджають з
@@ -251,6 +363,7 @@ export const btnCompare = (
       ));
       const movedCount = moved.reduce((sum, item) => sum + item.kinds.length, 0);
       toast.success(`Позначки власників: перенесено ${movedCount}, знято з ${sourceUserId} — ${cleared}`, { duration: 3500 });
+      await showMovedOwnerMarks([sourceUserId, targetUserId], ownerIds);
     } catch (error) {
       toast.error(`Не вдалося перенести позначки: ${error?.message || error}`);
     }
@@ -268,6 +381,7 @@ export const btnCompare = (
     } catch (error) {
       toast.error(`Не вдалося перенести нотатку інспектора: ${error?.message || error}`);
     }
+    notifyCardSideDataChanged(sourceUserId, targetUserId);
     await refreshComparison();
   };
 
@@ -335,7 +449,9 @@ export const btnCompare = (
       const latestBefore = usersRef?.current || users;
       const profiles = await Promise.all(pairIds
         .filter(id => !isJsonStateCard(latestBefore[id]))
-        .map(fetchUserById));
+        .map(id => fetchProfileRecordById(id, isDraftProfileRecord(latestBefore[id])
+          ? { prefer: 'draft', creatorUid: getDraftRecordCreator(latestBefore[id]) }
+          : {})));
       const loaded = Object.fromEntries(profiles.filter(Boolean).map(user => [user.userId, user]));
       if (usersRef) usersRef.current = { ...usersRef.current, ...loaded };
       setUsers(previous => ({ ...previous, ...loaded }));
@@ -399,7 +515,18 @@ export const btnCompare = (
         return { failed: true };
       }
     };
-    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes, pregnancyHistories, programPair] = await Promise.all([
+    const loadProposals = async () => {
+      // Чужі доповнення читають лише адміни й інспектор.
+      if (!isAdminUid(ownerId)) return {};
+      try {
+        const layers = await Promise.all(remotePairIds.map(loadCardProposals));
+        return Object.fromEntries(remotePairIds.map((cardId, index) => [cardId, layers[index]]));
+      } catch (error) {
+        console.warn('[btnCompare] доповнення не прочитано', error);
+        return { failed: true };
+      }
+    };
+    const [currentCommentResult, nextCommentResult, publicByProfile, currentPhotos, nextPhotos, ownerMarks, inspectorNotes, pregnancyHistories, programPair, proposals] = await Promise.all([
       ownerId && remoteId(currentUserRaw) ? fetchUserComment(ownerId, currentUserRaw.userId) : null,
       ownerId && remoteId(nextUserRaw) ? fetchUserComment(ownerId, nextUserRaw.userId) : null,
       fetchPublicProfileComments([remoteId(currentUserRaw), remoteId(nextUserRaw)].filter(Boolean)),
@@ -409,6 +536,7 @@ export const btnCompare = (
       loadInspectorNotes(),
       loadPregnancyHistories(),
       loadProgramPair(),
+      loadProposals(),
     ]);
     if (requestId !== latestCompareRequest || generation !== refreshGeneration) return;
 
@@ -620,6 +748,32 @@ export const btnCompare = (
         </tr>
       );
     })();
+    const proposalsRow = (() => {
+      if (proposals.failed) return <tr key="proposals-failed"><td colSpan={3}>Доповнення не прочитано</td></tr>;
+      const onCurrent = describeCardProposals(proposals[currentUser.userId], currentUser);
+      const onNext = describeCardProposals(proposals[nextUser.userId], nextUser);
+      if (!onCurrent.length && !onNext.length) return null;
+      const proposalsCell = (lines, source, target) => {
+        const canMove = canMoveOwnerMarks && lines.length > 0 && !isJsonStateCard(target);
+        return (
+          <td
+            style={{ width: '40%', whiteSpace: 'pre-line', wordBreak: 'break-word', cursor: canMove ? 'pointer' : 'default' }}
+            title={canMove ? `Перенести доповнення в ${target.userId} і зняти з ${source.userId}` : undefined}
+            onClick={canMove ? () => moveProposals(source.userId, target.userId) : undefined}
+          >
+            {lines.join('\n')}
+            {canMove ? <div style={{ fontWeight: 700 }}>→ перенести й зняти тут</div> : null}
+          </td>
+        );
+      };
+      return (
+        <tr key="proposals">
+          <td style={{ width: '20%', wordBreak: 'break-word' }}>Доповнення</td>
+          {proposalsCell(onCurrent, currentUser, nextUser)}
+          {proposalsCell(onNext, nextUser, currentUser)}
+        </tr>
+      );
+    })();
     const ownerMarksFailedRow = ownerMarks.failed ? (
       <tr key="owner-marks-failed"><td colSpan={3}>Позначки власників не прочитано</td></tr>
     ) : null;
@@ -632,7 +786,7 @@ export const btnCompare = (
               {onOpenCard && !isJsonStateCard(user) ? <button type="button" onClick={() => onOpenCard(user.userId, () => refreshComparison(true))}>{user.userId}</button> : user.userId}
             </th>
           ))}</tr></thead>
-          <tbody>{inspectorNoteRow}{pregnancyHistoryRow}{ownerMarkRows}{ownerMarksFailedRow}{photosRow}{programsRow}{rows}</tbody>
+          <tbody>{inspectorNoteRow}{pregnancyHistoryRow}{ownerMarkRows}{ownerMarksFailedRow}{proposalsRow}{photosRow}{programsRow}{rows}</tbody>
         </table>
       </div>,
     );

@@ -222,7 +222,7 @@ const indexOverlayValuesInSearchId = async ({ cardUserId, fields, verify }) => {
 };
 
 export const saveOverlayForUserCard = async ({
-  editorUserId, cardUserId, fields, expectedCurrent, proposal, actorUid, updatedAt,
+  editorUserId, cardUserId, fields, expectedCurrent, proposal, actorUid, updatedAt, adminOnly = false,
 }) => {
   if (!editorUserId || !cardUserId) return;
 
@@ -264,9 +264,10 @@ export const saveOverlayForUserCard = async ({
     cardUserId: normalizedCardId,
     editorUserId,
   };
+  const hidden = adminOnly || expectedCurrent?.adminOnly === true;
   const committed = await replaceOverlayIfUnchanged(cardRef, expectedCurrent, {
     ...overlay,
-    ...(expectedCurrent?.adminOnly === true && { adminOnly: true }),
+    ...(hidden && { adminOnly: true }),
     ...(proposal && { proposal }),
   });
 
@@ -278,9 +279,13 @@ export const saveOverlayForUserCard = async ({
     // Після запису оверлея, а не до нього: право дописати id у `searchId` дають
     // правила саме за наявністю оверлея цього редактора на цій картці.
     const nextHistoryFields = getOverlayReviewFields({ fields: sanitized, proposal });
-    await indexOverlayValuesInSearchId({
-      cardUserId: normalizedCardId, fields: nextHistoryFields, verify: true,
-    });
+    // Прихований шар у спільний пошук не йде — як і в повній перебудові
+    // індексу (`profileProposalIndexing`).
+    if (!hidden) {
+      await indexOverlayValuesInSearchId({
+        cardUserId: normalizedCardId, fields: nextHistoryFields, verify: true,
+      });
+    }
 
     const previousHistoryFields = getOverlayReviewFields(expectedCurrent);
     await appendOverlayHistory({
