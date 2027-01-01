@@ -1,7 +1,7 @@
 import { buildPhoneIndex, collectProfileIssues, normalizePhoneDigits } from './MatchingDiagnostics';
 
 const thisYear = new Date().getFullYear();
-// 1 January: on any day of the year the birthday has already passed, so the age is exact.
+// 1 січня вже минуло за будь-якої дати запуску, тож обчислений вік точний і на початку року.
 const birthFor = age => `01.01.${thisYear - age}`;
 
 describe('matching admin diagnostics', () => {
