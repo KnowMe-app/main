@@ -215,7 +215,8 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
     that card. The sender's chat name, `@username` and `idN` are added to
     `telegram` automatically (below). A former surrogate who now posts
     programs is an agent: add the `ag` role and import her programs
-    (docs/program-intake.md). An anonymous post ("Admin", no sender) has no
+    (docs/program-intake.md; programs in Georgia are never imported, the
+    agent's card and contacts are still kept). An anonymous post ("Admin", no sender) has no
     author — the contact is whatever the ad shows (phone, @username, site
     name, looked up with `phone`).
 10. **Contacts.** Every channel, username, number and restriction ("Telegram
