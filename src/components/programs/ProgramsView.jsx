@@ -1014,7 +1014,7 @@ export const ProgramCard = ({
   const result = facts ? evaluateProgram(program, facts) : null;
   const checkByKey = new Map((result?.checks || []).map(check => [check.key, check.ok]));
   const { main, guaranteedBonuses, additional, total } = programBreakdown(program, { selectedBonusKeys: selectedBonuses, rates, facts });
-  const requirements = describeProgramRequirements(program);
+  const requirements = describeProgramRequirements(program, language);
   const wishes = describeProgramWishes(program, language, facts);
   // Чого анкета не каже — одним рядком із переходом в анкету (11.12, на
   // прохання власниці продукту): «Вкажіть … в анкеті» тричі поспіль
@@ -1509,7 +1509,7 @@ const TITLE_FEATURE_SKIP = new Set(['bonuses', 'coverage']);
 export const programRowTitle = (program, differs, language) => {
   const parts = [];
   if (program?.location) parts.push(formatProgramPlace(program.location));
-  const feature = describeProgramHighlights(program)
+  const feature = describeProgramHighlights(program, language)
     .find(item => differs?.has(item.key) && !TITLE_FEATURE_SKIP.has(item.key));
   if (feature) parts.push(highlightText(feature, language));
   return parts.join(' · ');
@@ -1694,7 +1694,7 @@ export const ProgramListItem = ({ program, open, onToggle, facts, rates, languag
   // Стрічка «Програми» (`ProgramsFeed`) — окрема картка за мокапом: агенція
   // під назвою, внизу «✕ Не цікаво» і «Деталі програми ›».
   const card = feedCard;
-  const requirements = describeProgramRequirements(program);
+  const requirements = describeProgramRequirements(program, language);
   const bodyId = `program-body-${program.id}`;
   const offerLabel = programHeading(program, language);
   const title = programRowTitle(program, differs, language);

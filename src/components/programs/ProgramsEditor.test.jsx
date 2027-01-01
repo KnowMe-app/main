@@ -677,6 +677,28 @@ describe('побажання до донорки в програмі', () => {
     }));
   });
 
+  it('«Обовʼязково» робить колір вимогою, «Прибрати» знімає й позначку', () => {
+    jest.useFakeTimers();
+    const onSave = jest.fn();
+    render(<ProgramsEditor programs={program} onSave={onSave} language="uk" />);
+    fireEvent.click(screen.getByRole('button', { name: /Шукаємо донора ооцитів/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Вимоги до кандидатки/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Колір очей' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Карі' }));
+    const required = screen.getByRole('checkbox', { name: 'Колір очей: обовʼязково' });
+    expect(required).not.toBeChecked();
+    fireEvent.click(required);
+    expect(screen.getByText(/^Відсіює: донорка з іншим кольором/)).toBeInTheDocument();
+    jest.runOnlyPendingTimers();
+    expect(onSave).toHaveBeenLastCalledWith({ p1: expect.objectContaining({ requirements: expect.objectContaining({ eyeColors: 'Brown', eyesRequired: true }) }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Прибрати вимогу: Колір очей' }));
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    const saved = onSave.mock.calls[onSave.mock.calls.length - 1][0].p1.requirements;
+    expect(saved.eyeColors).toBeUndefined();
+    expect(saved.eyesRequired).toBeUndefined();
+  });
+
   it('програмі СМ побажань до донорки не пропонує', () => {
     render(<ProgramsEditor programs={{ p2: { id: 'p2', type: 'sm', location: 'Київ' } }} onSave={jest.fn()} language="uk" />);
     fireEvent.click(screen.getByRole('button', { name: /Шукаємо сурогатну маму/ }));

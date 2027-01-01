@@ -137,6 +137,8 @@
 | «Звідки не беруть» | `regionsExcluded` (текст до 120) |
 | «Якщо в шлюбі — обовʼязкова згода чоловіка» (СМ) | `spouseConsent: 'required'` |
 | «Згода чоловіка не потрібна» (СМ) | `spouseConsent: 'notRequired'` |
+| «Карі очі», «темне волосся» як умова (ДО) | `eyeColors: 'Brown'`, `eyesRequired: true`; `hairColors: 'Brunette,Shoten'`, `hairRequired: true` (значення — `eyeColorOptions`, `hairColorOptions` у `formFields`) |
+| Той самий колір «бажано» (ДО) | лише `eyeColors` / `hairColors`, без `…Required` |
 | Усе інше («Без шкідливих звичок», «Закордонний паспорт») | `customRequirements: [{ text }]`, до 8 по 80 знаків; підбір їх не рахує |
 
 Товщину шва після КР («шов не менше 4») не пишемо ніде: кожен лікар оцінює

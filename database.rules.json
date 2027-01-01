@@ -503,6 +503,12 @@
                 "hairColors": {
                   ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
                 },
+                "eyesRequired": {
+                  ".validate": "newData.val() == true && newData.parent().child('eyeColors').exists()"
+                },
+                "hairRequired": {
+                  ".validate": "newData.val() == true && newData.parent().child('hairColors').exists()"
+                },
                 "education": {
                   ".validate": "newData.val() == 'higher'"
                 },

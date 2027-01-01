@@ -28,6 +28,7 @@ import {
 import { listProfileRoles, listViewerRoles } from './matchingPeerVisibility';
 import { resolveOblastFromPlace } from './profileNormalization';
 import { monthsSinceDate, readDeliveryDateParts } from './deliveryRecency';
+import { PARENT_DONOR_WISH_FIELDS, describeWishTokens, evaluateRequiredLook } from './donorLooks';
 
 export const PROGRAM_TYPES = Object.freeze(['ed', 'sm']);
 
@@ -348,8 +349,17 @@ export const PROGRAM_REQUIREMENT_LABELS = Object.freeze({
  * підходить» не рахуються (`evaluateProgram` про них не знає), а картка лише
  * ставить «✓ як у вас» (`utils/parentWishes`, `describeProgramWishes`). Лише
  * донорській програмі.
+ *
+ * Колір агенція може зробити обовʼязковим (`eyesRequired`, `hairRequired`;
+ * 01.01.2027, на прохання власниці продукту): тоді це звичайна вимога —
+ * відсіює, рахується в «підходить» і стоїть чипом серед вимог.
  */
 export const PROGRAM_WISH_FIELDS = Object.freeze(['eyeColors', 'hairColors', 'education']);
+export const PROGRAM_REQUIRED_LOOKS = Object.freeze([
+  { key: 'eyes', field: 'eyeColors', requiredField: 'eyesRequired', fact: 'eyeColor', look: PARENT_DONOR_WISH_FIELDS[0], text: 'очі: {value}' },
+  { key: 'hair', field: 'hairColors', requiredField: 'hairRequired', fact: 'hairColor', look: PARENT_DONOR_WISH_FIELDS[1], text: 'волосся: {value}' },
+]);
+const listRequiredLooks = req => PROGRAM_REQUIRED_LOOKS.filter(def => req[def.requiredField] === true && req[def.field]);
 const WISH_LIST_MAX_LENGTH = 200;
 
 const normalizeWishList = value => {
@@ -602,6 +612,10 @@ export const normalizeProgram = (raw, id) => {
     if (eyeColors) requirements.eyeColors = eyeColors;
     const hairColors = normalizeWishList(requirementsRaw.hairColors);
     if (hairColors) requirements.hairColors = hairColors;
+    // Без обраного кольору «обовʼязково» нічого не каже.
+    PROGRAM_REQUIRED_LOOKS.forEach(def => {
+      if (requirementsRaw[def.requiredField] === true && requirements[def.field]) requirements[def.requiredField] = true;
+    });
     if (requirementsRaw.education === 'higher') requirements.education = 'higher';
   }
 
@@ -1054,6 +1068,7 @@ export const evaluateProgram = (program, facts, { now = new Date() } = {}) => {
     if (f.marital !== 'married') checks.push({ key: 'spouseConsent', ok: null, missing: 'marital' });
     else push('spouseConsent', f.spouseConsent ? f.spouseConsent === 'yes' : null);
   }
+  listRequiredLooks(req).forEach(def => push(def.key, evaluateRequiredLook(req[def.field], def.look, f[def.fact])));
   const recovery = evaluateRecovery(req, f, now);
   if (recovery) checks.push(recovery);
   const failed = checks.some(check => check.ok === false);
@@ -1278,8 +1293,9 @@ export const sortCardsByMode = (cards, mode, { viewerType = '', facts = null, ra
 /**
  * Вимоги програми словами — по чіпу на вимогу, з ключем для позначки збігу.
  * Порядок сталий: спершу те, за чим відсіюють найчастіше (вік, ІМТ).
+ * `language` — для кольорів: їхні назви беруться з довідника анкети.
  */
-export const describeProgramRequirements = program => {
+export const describeProgramRequirements = (program, language = 'uk') => {
   const req = program?.requirements || {};
   const items = [];
   if (req.ageFrom !== undefined && req.ageTo !== undefined) items.push({ key: 'age', text: '{from}–{to} років', variables: { from: req.ageFrom, to: req.ageTo } });
@@ -1295,6 +1311,9 @@ export const describeProgramRequirements = program => {
     const groups = req.bloodGroups.split(',').map(key => PROGRAM_BLOOD_GROUPS.find(option => option.key === key)?.label).filter(Boolean);
     items.push({ key: 'bloodGroups', text: 'група крові {value}', variables: { value: groups.join(', ') } });
   }
+  listRequiredLooks(req).forEach(def => {
+    items.push({ key: def.key, text: def.text, variables: { value: describeWishTokens(req[def.field], def.look, language) } });
+  });
   if (req.amhFrom !== undefined) items.push({ key: 'amh', text: 'АМГ від {value}', variables: { value: req.amhFrom } });
   if (req.regionsExcluded) items.push({ key: 'regions', text: 'крім: {value}', variables: { value: req.regionsExcluded } });
   if (req.marital === 'unmarried') items.push({ key: 'marital', text: 'незаміжня' });
@@ -1570,9 +1589,9 @@ export const programGuaranteedUsd = (program, rates) => {
  * ними, і рядок підсвічує те, чим ця програма не схожа на сусідні. Порожніх
  * ознак немає — чого агенція не вказала, того в рядку просто нема.
  */
-export const describeProgramHighlights = program => {
+export const describeProgramHighlights = (program, language = 'uk') => {
   if (!program) return [];
-  const requirements = describeProgramRequirements(program);
+  const requirements = describeProgramRequirements(program, language);
   const age = requirements.find(item => item.key === 'age');
   const others = requirements.filter(item => item.key !== 'age');
   const bonuses = listProgramBonuses(program);

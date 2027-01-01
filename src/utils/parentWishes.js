@@ -1,6 +1,16 @@
-import { eyeColorOptions, getOptionLabel, hairColorOptions } from '../components/formFields';
+import {
+  PARENT_DONOR_WISH_FIELDS,
+  describeWishTokens,
+  matchesViewer,
+  norm,
+  parseWishList,
+  pickText,
+  wishKey,
+} from './donorLooks';
 import { PARENT_VIA_OPTIONS, parseSeekingRoles } from './donorPrograms';
 import { uiText } from './uiTranslations';
+
+export { PARENT_DONOR_WISH_FIELDS, parseWishList };
 
 /*
  * Що біологічні батьки кажуть про себе й про пошук — поза програмою.
@@ -23,65 +33,12 @@ import { uiText } from './uiTranslations';
  * незнайоме слово показується як є і знімається тим самим дотиком.
  */
 
-const norm = value => String(value ?? '').trim().toLowerCase();
-
-const pickText = value => String((Array.isArray(value) ? value[value.length - 1] : value) ?? '').trim();
-
-// Значення, які довідник тримає окремими записами, хоча людина вкладає в них
-// те саме: «Карі» й «Hazel», «Брюнетка» й «Темне». Без цього донорка з
-// записаним колись «Темним» волоссям не впізнала б себе в «брюнетці».
-const EYE_FAMILIES = Object.freeze({ Hazel: 'Brown' });
-const HAIR_FAMILIES = Object.freeze({
-  Dark: 'Brunette',
-  'Dark Brunette': 'Brunette',
-  Brown: 'Shoten',
-  'Dark Brown': 'Shoten',
-  'Dark Chestnut': 'Chestnut',
-});
-
-export const PARENT_DONOR_WISH_FIELDS = Object.freeze([
-  { key: 'eyeColor', label: 'Колір очей', short: 'Очі', options: eyeColorOptions, families: EYE_FAMILIES },
-  { key: 'hairColor', label: 'Колір волосся', short: 'Волосся', options: hairColorOptions, families: HAIR_FAMILIES },
-]);
-
 /** Освіта в побажаннях одна — «вища»: «середню» ніхто не просить. */
 export const HIGHER_EDUCATION_WISH = 'Higher';
 const HIGHER_EDUCATION_VALUES = new Set([
   'higher', 'bachelor', 'master', 'phd',
   'вища', 'вища освіта', 'бакалавр', 'магістр', 'доктор філософії (phd)',
 ]);
-
-/** Рядок через кому (або вже масив) — список без порожніх і повторів. */
-export const parseWishList = value => {
-  const raw = Array.isArray(value) ? value : String(value ?? '').split(/[,;]+/);
-  const seen = new Set();
-  return raw
-    .map(item => String(item ?? '').trim())
-    .filter(item => {
-      const key = norm(item);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-};
-
-const findOption = (token, options) => {
-  const key = norm(token);
-  if (!key) return null;
-  return options.find(option => norm(option.placeholder) === key && !option.legacy)
-    || options.find(option => norm(option.placeholder) === key)
-    || options.find(option => norm(option.ukrainian) === key && !option.legacy)
-    || options.find(option => norm(option.ukrainian) === key)
-    || null;
-};
-
-// Ключ порівняння: значення довідника зводиться до своєї «родини», незнайоме
-// слово — до самого себе.
-const wishKey = (token, field) => {
-  const option = findOption(token, field.options);
-  if (!option) return norm(token);
-  return norm(field.families?.[option.placeholder] || option.placeholder);
-};
 
 /** Варіанти, які пропонує форма: запропоновані довідником плюс записане незнайоме. */
 export const listWishChoices = (value, field) => {
@@ -109,22 +66,6 @@ export const toggleWish = (value, field, option) => {
 
 export const isHigherEducationWish = value => parseWishList(value)
   .some(token => HIGHER_EDUCATION_VALUES.has(norm(token)) || norm(token).startsWith('вищ'));
-
-const describeWishTokens = (value, field, language) => parseWishList(value)
-  .map(token => {
-    const option = findOption(token, field.options);
-    return option ? norm(getOptionLabel(option, language)) : token;
-  })
-  .join(', ');
-
-// Збіг із анкетою читачки — лише «так»: «ні» тут не кажемо, бо побажання не
-// відсіюють, а незаповнене поле в анкеті донорки — не відмова.
-const matchesViewer = (value, field, viewerValue) => {
-  const own = pickText(viewerValue);
-  if (!own) return false;
-  const ownKey = wishKey(own, field);
-  return parseWishList(value).some(token => wishKey(token, field) === ownKey);
-};
 
 const isHigherEducation = value => HIGHER_EDUCATION_VALUES.has(norm(pickText(value)));
 
@@ -192,8 +133,8 @@ const describeSurrogateWishItems = (surrogate, language) => {
  * побажаннях батьків: це підказка, а не відмова.
  */
 export const PROGRAM_WISH_DEFS = Object.freeze([
-  { key: 'eyes', field: 'eyeColors', wish: PARENT_DONOR_WISH_FIELDS[0], text: 'бажано: очі {value}' },
-  { key: 'hair', field: 'hairColors', wish: PARENT_DONOR_WISH_FIELDS[1], text: 'бажано: волосся {value}' },
+  { key: 'eyes', field: 'eyeColors', requiredField: 'eyesRequired', wish: PARENT_DONOR_WISH_FIELDS[0], text: 'бажано: очі {value}' },
+  { key: 'hair', field: 'hairColors', requiredField: 'hairRequired', wish: PARENT_DONOR_WISH_FIELDS[1], text: 'бажано: волосся {value}' },
 ]);
 
 export const describeProgramWishes = (program, language, facts = null) => {
@@ -201,6 +142,8 @@ export const describeProgramWishes = (program, language, facts = null) => {
   const items = [];
   PROGRAM_WISH_DEFS.forEach(def => {
     if (!parseWishList(req[def.field]).length) return;
+    // Обовʼязковий колір стоїть серед вимог (`describeProgramRequirements`).
+    if (req[def.requiredField] === true) return;
     items.push({
       key: def.key,
       text: uiText(def.text, language, { value: describeWishTokens(req[def.field], def.wish, language) }),

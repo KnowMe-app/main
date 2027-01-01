@@ -129,7 +129,7 @@ export const ProgramCandidateChip = ({ programs, value, onSelect, language }) =>
             <h3>{uiText('Кандидатки під програму', language)}</h3>
             <p>{uiText('Стрічка покаже лише анкети, що проходять вимоги обраної програми. Що в анкеті не вказано, не відсіює — рядок скаже, чого бракує.', language)}</p>
             {programs.map(program => {
-              const requirements = describeProgramRequirements(program).slice(0, 3)
+              const requirements = describeProgramRequirements(program, language).slice(0, 3)
                 .map(item => uiText(item.text, language, item.variables)).join(' · ');
               return (
                 <Option

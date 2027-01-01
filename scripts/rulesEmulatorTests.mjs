@@ -475,6 +475,13 @@ await it('приймає побажання до донорки в програ�
     requirements: { eyeColors: 'Brown,Blue', hairColors: 'Blonde', education: 'higher' },
   })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { education: 'yes' } })));
+  // «Обовʼязково» — лише разом із самим кольором і лише `true`.
+  await assertSucceeds(set(ref(db(PROFILE_OWNER), base), withProgram({
+    requirements: { eyeColors: 'Brown', eyesRequired: true, hairColors: 'Blonde', hairRequired: true },
+  })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { eyesRequired: true } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { eyeColors: 'Brown', hairRequired: true } })));
+  await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { eyeColors: 'Brown', eyesRequired: 'yes' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { eyeColors: '' } })));
   await assertFails(set(ref(db(PROFILE_OWNER), base), withProgram({ requirements: { hairColors: 'x'.repeat(201) } })));
   await testEnv.withSecurityRulesDisabled(context => set(ref(context.database(), base), null));

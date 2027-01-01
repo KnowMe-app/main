@@ -1113,11 +1113,12 @@ const REQUIREMENT_DEFS = Object.freeze([
   // Згода чоловіка — лише СМ і лише для заміжньої; звіряється з відповіддю
   // заміжньої СМ в анкеті (`spouseConsent`).
   { key: 'spouseConsent', kind: 'select', field: 'spouseConsent', label: 'Згода чоловіка', options: PROGRAM_SPOUSE_CONSENT_OPTIONS, types: ['sm'] },
+  // Колір стає вимогою, коли відмічено «Обовʼязково» (`requiredField`).
   // Побажання до донорки — не вимога: не відсіюють і в «підходить» не
   // рахуються, картка лише ставить «✓ як у вас» (`PROGRAM_WISH_FIELDS`). Жили
   // вони блоком «Бажано у донорки» в анкеті батьків, далеко від вимог.
-  { key: 'eyes', kind: 'wish', field: 'eyeColors', label: 'Колір очей · бажано', wish: PARENT_DONOR_WISH_FIELDS[0], types: ['ed'] },
-  { key: 'hair', kind: 'wish', field: 'hairColors', label: 'Колір волосся · бажано', wish: PARENT_DONOR_WISH_FIELDS[1], types: ['ed'] },
+  { key: 'eyes', kind: 'wish', field: 'eyeColors', requiredField: 'eyesRequired', label: 'Колір очей · бажано', wish: PARENT_DONOR_WISH_FIELDS[0], types: ['ed'] },
+  { key: 'hair', kind: 'wish', field: 'hairColors', requiredField: 'hairRequired', label: 'Колір волосся · бажано', wish: PARENT_DONOR_WISH_FIELDS[1], types: ['ed'] },
   { key: 'education', kind: 'higher', field: 'education', label: 'Вища освіта · бажано', types: ['ed'] },
 ]);
 
@@ -1832,8 +1833,9 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
   // Рівня («бажано», «індивідуально») і пояснення біля кожної вимоги більше
   // немає: вимога — саме значення. Своє агенція каже власною вимогою внизу.
   const requirementRow = def => {
-    const label = uiText(def.label, language);
     const metaLabel = uiText(PROGRAM_REQUIREMENT_LABELS[def.key], language);
+    const lookRequired = Boolean(def.requiredField) && program.requirements?.[def.requiredField] === true;
+    const label = lookRequired ? metaLabel : uiText(def.label, language);
     const inputId = `${idPrefix}-req-${def.key}`;
     const error = def.fields ? def.fields.map(field => errors[field]).find(Boolean) : errors[def.field];
     // Агенція бачить, які області впізнано: лише за ними анкету й відсіємо.
@@ -1847,7 +1849,7 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
       hide(`req:${def.key}`);
       const cleared = def.fields
         ? Object.fromEntries(def.fields.map(field => [field, '']))
-        : { [def.field]: def.kind === 'select' ? 'any' : '' };
+        : { [def.field]: def.kind === 'select' ? 'any' : '', ...(def.requiredField ? { [def.requiredField]: false } : {}) };
       onChange({ ...program, requirements: { ...program.requirements, ...cleared } });
     };
     const selectedGroups = String(program.requirements?.bloodGroups || '').split(',').filter(Boolean);
@@ -1938,7 +1940,19 @@ const ProgramForm = ({ program, onChange, language, rates, suggestions, saveStat
         {def.kind === 'groups' && !selectedGroups.length ? <Readout>{uiText('Нічого не відмічено — підходить будь-яка', language)}</Readout> : null}
         {def.kind === 'text' && regionHint ? <Readout>{regionHint}</Readout> : null}
         {def.kind === 'recovery' ? <Readout>{uiText('Рахуємо від дати останніх пологів в анкеті. Кому ще рано, побачить, з якого місяця програма підійде', language)}</Readout> : null}
-        {def.kind === 'wish' ? <Readout>{uiText('Не відсіює: донорка з іншим кольором теж бачить «підходить», а збіг позначено «✓»', language)}</Readout> : null}
+        {def.kind === 'wish' ? (
+          <>
+            <CheckRow htmlFor={`${inputId}-required`}>
+              <input id={`${inputId}-required`} type="checkbox" checked={lookRequired} aria-label={`${metaLabel}: ${uiText('Обовʼязково', language).toLowerCase()}`} onChange={event => setReq({ [def.requiredField]: event.target.checked })} />
+              <span>{uiText('Обовʼязково', language)}</span>
+            </CheckRow>
+            <Readout>
+              {uiText(lookRequired
+                ? 'Відсіює: донорка з іншим кольором побачить «не підходить». Без кольору в анкеті — «може підходити»'
+                : 'Не відсіює: донорка з іншим кольором теж бачить «підходить», а збіг позначено «✓»', language)}
+            </Readout>
+          </>
+        ) : null}
       </ReqRow>
     );
   };

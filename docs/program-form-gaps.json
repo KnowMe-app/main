@@ -273,8 +273,8 @@
       "lastSeen": "2026-12-27"
     },
     "appearance-required": {
-      "title": "Колір очей чи волосся як обовʼязкова вимога (не побажання)",
-      "status": "open",
+      "title": "Колір очей чи волосся як обовʼязкова вимога (тепер «Обовʼязково»: eyesRequired / hairRequired)",
+      "status": "done",
       "count": 6,
       "cards": [
         "-P8xsZIrU37jVpiM5Y-V",

@@ -150,4 +150,38 @@ describe('побажання програми', () => {
   it('програма СМ побажань до донорки не несе', () => {
     expect(normalizeProgram({ type: 'sm', requirements: { eyeColors: 'Brown' } }, 'p2').requirements.eyeColors).toBeUndefined();
   });
+
+  describe('обовʼязковий колір', () => {
+    const { describeProgramRequirements } = require('../donorPrograms');
+    const required = normalizeProgram({
+      type: 'ed', requirements: { eyeColors: 'Brown, Blue', eyesRequired: true, hairColors: 'Brunette', hairRequired: true },
+    }, 'p3');
+    const check = (facts, key) => evaluateProgram(required, facts).checks.find(item => item.key === key)?.ok;
+
+    it('відсіює інший колір, а невідомий лишає під питанням', () => {
+      expect(evaluateProgram(required, { eyeColor: 'Brown', hairColor: 'Dark' })).toMatchObject({ matches: true, uncertain: false });
+      expect(evaluateProgram(required, { eyeColor: 'Green', hairColor: 'Dark' }).matches).toBe(false);
+      expect(evaluateProgram(required, { eyeColor: 'Карі' })).toMatchObject({ matches: true, uncertain: true });
+      // Слова, якого довідник не знає, не досить, щоб відмовити.
+      expect(check({ eyeColor: 'бурштинові' }, 'eyes')).toBeNull();
+    });
+
+    it('мішаний колір очей збігається зі своєю частиною', () => {
+      expect(check({ eyeColor: 'Gray-Blue' }, 'eyes')).toBe(true);
+      expect(check({ eyeColor: 'Sky-Blue' }, 'eyes')).toBe(true);
+      expect(check({ eyeColor: 'Gray-Green' }, 'eyes')).toBe(false);
+    });
+
+    it('стоїть серед вимог, а не побажань', () => {
+      expect(describeProgramWishes(required, 'uk', { eyeColor: 'Brown' })).toEqual([]);
+      expect(describeProgramRequirements(required, 'uk').map(item => [item.key, item.text, item.variables.value]))
+        .toEqual([['eyes', 'очі: {value}', 'карі, сині'], ['hair', 'волосся: {value}', 'брюнетка']]);
+    });
+
+    it('без обраного кольору чи в програмі СМ не зберігається', () => {
+      expect(normalizeProgram({ type: 'ed', requirements: { eyesRequired: true } }, 'p4').requirements.eyesRequired).toBeUndefined();
+      expect(normalizeProgram({ type: 'sm', requirements: { eyeColors: 'Brown', eyesRequired: true } }, 'p5').requirements.eyesRequired).toBeUndefined();
+      expect(normalizeProgram({ type: 'ed', requirements: { eyeColors: 'Brown', eyesRequired: false } }, 'p6').requirements.eyesRequired).toBeUndefined();
+    });
+  });
 });
