@@ -148,6 +148,15 @@ describe('плашка «Доповніть анкету»', () => {
     expect(screen.getByTestId('program-feed-group-uncertain')).toBeInTheDocument();
   });
 
+  it('за ІМТ веде до того з двох полів, якого бракує', () => {
+    const bmiOwners = [owner('agA', 'Агенція A', [sm('p1', 26000, { bmiMax: 28 })])];
+    const { unmount } = renderHint({ owners: bmiOwners, facts: { births: 1 } });
+    expect(within(screen.getByTestId('program-profile-hint')).getByRole('link')).toHaveAttribute('href', '/my-profile?field=height');
+    unmount();
+    renderHint({ owners: bmiOwners, facts: { births: 1, heightCm: 165 } });
+    expect(within(screen.getByTestId('program-profile-hint')).getByRole('link')).toHaveAttribute('href', '/my-profile?field=weight');
+  });
+
   it('повної анкети не турбує', () => {
     renderHint({ facts: { age: 29, rh: '+', births: 1 } });
     expect(screen.queryByTestId('program-profile-hint')).not.toBeInTheDocument();

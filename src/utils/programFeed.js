@@ -178,7 +178,7 @@ export const buildProgramFeed = ({
 
 // Вимога програми → поле «Мого профілю», яке на неї відповідає.
 const CHECK_PROFILE_FIELDS = Object.freeze({
-  age: 'birth', bmi: 'weight', height: 'height', rh: 'blood', bloodGroups: 'blood', regions: 'region', marital: 'maritalStatus',
+  age: 'birth', height: 'height', rh: 'blood', bloodGroups: 'blood', regions: 'region', marital: 'maritalStatus',
   ownKids: 'ownKids', births: 'ownKids', csection: 'csection', embryos: 'embryoTransfer', spouseConsent: 'spouseConsent', recovery: 'lastDelivery',
 });
 
@@ -186,7 +186,7 @@ const CHECK_PROFILE_FIELDS = Object.freeze({
  * Питання, яких анкета не каже, а програми про них питають: самі перевірки
  * (по одній на вимогу) і поле першої з них. Порядок — скільком програмам це важить.
  */
-export const summarizeFeedGaps = items => {
+export const summarizeFeedGaps = (items, facts = null) => {
   const gaps = new Map();
   (items || []).filter(item => item.fit !== 'mismatch').forEach(item => (item.result?.checks || []).forEach(check => {
     if (check.ok !== null) return;
@@ -197,7 +197,9 @@ export const summarizeFeedGaps = items => {
   const first = checks[0];
   const field = !first ? '' : first.missing === 'marital' ? 'maritalStatus'
     : first.missing === 'csection' ? 'csection'
-      : CHECK_PROFILE_FIELDS[first.key] || '';
+      // ІМТ рахується з двох полів — веде до того, якого бракує.
+      : first.key === 'bmi' ? (facts?.heightCm ? 'weight' : 'height')
+        : CHECK_PROFILE_FIELDS[first.key] || '';
   return { checks, field };
 };
 

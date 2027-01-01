@@ -9,8 +9,12 @@ describe('мінімум для публікації особистої анке
   const source = fs.readFileSync(path.join(__dirname, 'MyProfile.jsx'), 'utf8');
 
   it('бере перелік за роллю, яку публікують', () => {
-    expect(source).toContain('listPersonPublishFields(onlyRole ? [onlyRole] : rolesList, currentState)');
-    expect(source).toContain('!PERSON_ANKETA_FIELDS.has(fieldName) || personPublishFields.has(fieldName)');
+    expect(source).toContain('listSectionPublishFields(section, onlyRole ? [onlyRole] : rolesList, currentState)');
+    expect(source).toContain('!PERSON_ANKETA_FIELDS.has(name) || personFields.includes(name)');
+    // Галочка розділу рахує те саме, а не всі необовʼязкові питання.
+    expect(source).toContain('const required = listSectionPublishFields(section, rolesList, state);');
+    // «2019» і «05.2019» поле приймає — публікація теж.
+    expect(source).toContain("fieldName === 'lastDelivery' && !readDeliveryDate(currentState[fieldName]).ok");
   });
 
   // Агенцію чи клініку тримають лише телефон і програми.

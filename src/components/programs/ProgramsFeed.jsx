@@ -311,7 +311,7 @@ export const ProgramsFeed = ({
   ])), [owners, viewerType]);
 
   // Чого анкета не каже — лише те, про що питають ці програми.
-  const gaps = useMemo(() => (facts && !hintClosed ? summarizeFeedGaps(feed.items) : { checks: [], field: '' }), [facts, feed.items, hintClosed]);
+  const gaps = useMemo(() => (facts && !hintClosed ? summarizeFeedGaps(feed.items, facts) : { checks: [], field: '' }), [facts, feed.items, hintClosed]);
   const gapLabels = describeUnknownRequirements(gaps.checks, language).slice(0, PROFILE_HINT_FIELDS);
 
   const toggle = item => {

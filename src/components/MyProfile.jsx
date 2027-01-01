@@ -2889,13 +2889,20 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     if (name === 'lastDelivery') return readDeliveryDate(value).ok;
     return !PAST_DATE_FIELDS.has(name) || !readPastDateIssue(value);
   }, [ownVisiblePrograms, state]);
+  // Що в розділі тримає публікацію анкет `roles` — одне правило для галочки
+  // розділу, лічильника й перевірки на кнопці.
+  const listSectionPublishFields = useCallback((section, roles, profile) => {
+    const personFields = listPersonPublishFields(roles, profile);
+    return listRequiredSectionFields(section, { optional: optionalProfileFields })
+      .filter(name => !personRole || !PERSON_ANKETA_FIELDS.has(name) || personFields.includes(name));
+  }, [optionalProfileFields, personRole]);
   const sectionProgress = useMemo(() => visibleSections.reduce((acc, section) => {
     const filled = section.fields.filter(isFieldFilled).length;
     const total = section.fields.length;
     // «Готовий» розділ — той, де заповнено все обовʼязкове: соцмережі цілком
     // необовʼязкові, і сірі «4/5» казали, що розділ недороблений. Розділ без
     // жодного обовʼязкового поля готовий, щойно в ньому щось є.
-    const required = listRequiredSectionFields(section, { optional: optionalProfileFields });
+    const required = listSectionPublishFields(section, rolesList, state);
     const complete = required.length
       ? required.every(isFieldFilled)
       : filled > 0;
@@ -2906,7 +2913,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
       progress: total > 0 ? Math.round((filled / total) * 100) : 0,
     };
     return acc;
-  }, {}), [isFieldFilled, optionalProfileFields, visibleSections]);
+  }, {}), [isFieldFilled, listSectionPublishFields, rolesList, state, visibleSections]);
 
 
   const getSectionEntries = useCallback(() => navSections
@@ -3531,7 +3538,6 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
   // Один перелік для лічильника, підказок і перевірки перед публікацією.
   const listRequiredProfileFields = (onlyRole = '', currentState = stateRef.current || {}) => {
     let sectionRole = '';
-    const personPublishFields = new Set(listPersonPublishFields(onlyRole ? [onlyRole] : rolesList, currentState));
     const sectionsToValidate = !onlyRole || rolesList.length < 2
       ? visibleSections
       : visibleSections.filter(section => {
@@ -3542,8 +3548,7 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
         return SHARED_SECTION_KEYS.has(section.key) || belongsToSameQuestionnaire;
       });
     return [...new Set(sectionsToValidate
-      .flatMap(section => listRequiredSectionFields(section, { optional: optionalProfileFields }))
-      .filter(fieldName => !personRole || !PERSON_ANKETA_FIELDS.has(fieldName) || personPublishFields.has(fieldName))
+      .flatMap(section => listSectionPublishFields(section, onlyRole ? [onlyRole] : rolesList, currentState))
       // A shared person block is tagged with whichever of `ed`/`sm` was
       // assigned first. Reuse it for the other person role, but apply that
       // role's own questionnaire: an SM must not be blocked by donor-only
@@ -3561,7 +3566,8 @@ export const MyProfile = ({ candidate = false, adminProfile = null } = {}) => {
     listRequiredProfileFields(onlyRole, currentState).filter(fieldName => fieldName === 'programs'
       ? ownVisiblePrograms.length === 0
       : String(currentState[fieldName] ?? '').trim() === ''
-        || (fieldName === 'lastDelivery' && Boolean(readPastDateIssue(currentState[fieldName]))))
+        // Поле приймає й рік чи місяць — читаємо тим самим розбором.
+        || (fieldName === 'lastDelivery' && !readDeliveryDate(currentState[fieldName]).ok))
   );
 
   const validateRequiredProfileFields = (onlyRole = '') => {
