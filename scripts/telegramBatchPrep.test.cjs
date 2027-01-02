@@ -39,17 +39,18 @@ test('isNoise: вигуки й смайли — шум, короткі факт�
   assert.equal(isNoise('Дніпро'), false);
 });
 
-test('flattenExport: без бота, групи, медіа без тексту й ігор; вступи окремо', () => {
+test('flattenExport: без бота, групи й ігор; фото без підпису лишається; вступи окремо', () => {
   const flat = flattenExport(exportFixture);
   assert.equal(flat.chatId, '1234567890');
   assert.equal(flat.linkBase, 'https://t.me/c/1234567890/');
-  assert.deepEqual(flat.lines.map(line => line.msg), [2, 9]);
+  assert.deepEqual(flat.lines.map(line => line.msg), [2, 5, 9]);
   assert.equal(flat.lines[0].text, 'Мені 30, Полтава');
+  assert.equal(flat.lines[1].text, '[фото x.jpg]');
   assert.equal(flat.lines[0].reply, 1);
   assert.deepEqual(Object.keys(flat.senders).sort(), ['111', '222', '333', '444']);
   assert.equal(flat.senders['111'].messages, 3);
   assert.equal(flat.senders['111'].kept, 2);
-  assert.equal(flat.senders['222'].kept, 0);
+  assert.equal(flat.senders['222'].kept, 1);
   assert.equal(flat.senders['333'].joined, '2023-05-12T09:00');
   assert.deepEqual(flat.senders['333'].names, ['Нова']);
   assert.deepEqual(flat.senders['444'].names, []);
@@ -544,4 +545,75 @@ test('view: понад HEAVY_LINES повідомлень — лише «про 
   const full = parts.viewPerson({ key: 'id444', sender: {}, target: null, section: chat.sections.id444, byMsg: chat.byMsg, prev: chat.prev, compactCard, all: true });
   assert.match(full, /^1000 /m);
   assert.match(full, /^44 /m);
+});
+
+test('flattenExport: вкладення учасниць — фото, зображення й PDF файлом; стікери ні', () => {
+  const from = { type: 'message', from: 'Ліна', from_id: 'user222' };
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    { ...from, id: 1, date: '2026-12-15T10:00:00', media_type: 'photo', photo: 'photos/m1003757562984/50968.jpg', photo_status: 'saved', text: '' },
+    { ...from, id: 2, date: '2026-12-15T10:01:00', media_type: 'sticker', photo: 'photos/m1/2.webp', photo_status: 'saved', text: '' },
+    { ...from, id: 3, date: '2026-12-15T10:02:00', file: 'files/hcg.pdf', mime_type: 'application/pdf', text: '' },
+    { ...from, id: 4, date: '2026-12-15T10:03:00', photo: '(File not included. Change data exporting settings to download.)', text: 'Дякую' },
+    { ...from, id: 5, date: '2026-12-15T10:04:00', media_type: 'voice_message', text: '' },
+  ] }] });
+  assert.deepEqual(flat.lines.map(line => line.text), [
+    '[фото photos/m1003757562984/50968.jpg]', '[файл files/hcg.pdf]', '[фото не вивантажено] Дякую',
+  ]);
+  const text = groupBySender(flat);
+  // Число в шляху схоже на телефон — позначки контакту бути не повинно.
+  assert.match(text, /50968\.jpg\] ⚑фото\n/);
+  const chat = parts.parseChat(text);
+  assert.deepEqual(parts.unreadPhotos(chat).map(photo => photo.msg), ['1', '3']);
+});
+
+test('фото: P підтверджує перегляд, «фото:» дає цитату лише для повідомлення з фото', () => {
+  const chat = parts.parseChat([
+    '# лінк повідомлення: https://t.me/c/123/<id> (id — перше число рядка)', '',
+    '## id222 | Ліна | повідомлень 2, змістовних 2',
+    '20 2026-12-15T09:00 [фото photos/20.jpg] ⚑фото',
+    '21 2026-12-15T09:01 ↪переслано від Клініка: [фото photos/21.jpg] ⚑фото',
+    '22 2026-12-15T09:02 Без фото',
+  ].join('\n'));
+  const taken = parts.takePhotoLines('P 20|аналіз ХГЧ: Ліна Т., 1998 р.н., 0,388\nKEY id222\nL 20|pregnancy|фото: ХГЧ 0,388 мМО/мл|hcg=0.388', chat);
+  assert.deepEqual(Object.keys(taken.seen), ['20']);
+  assert.deepEqual(parts.unreadPhotos(chat, taken.seen, ['id222']).map(photo => photo.msg), ['21']);
+  assert.equal(parts.isSelfLine(chat.byMsg['21'], chat, 'id222'), true);
+  const senders = { id222: { cardId: null, action: 'new draft (none)' } };
+  const [item] = parts.buildItems({ spec: taken.spec, chat, senders, targets: {}, tag: 't', today: 'd' });
+  assert.match(item.note, /15\.12\.2026 \| https:\/\/t\.me\/c\/123\/20 \| pregnancy \| «фото: ХГЧ 0,388 мМО\/мл» \| hcg=0\.388/);
+  assert.throws(() => parts.takePhotoLines('P 22|щось', chat), /немає вивантаженого фото/);
+  assert.throws(() => parts.takePhotoLines('P 20|', chat), /що на фото/);
+  assert.throws(() => parts.buildItems({ spec: 'KEY id222\nL 22|birth|фото: 1998', chat, senders, targets: {}, tag: 't' }), /немає вивантаженого фото/);
+});
+
+test('add: план не пишеться, доки фото частини не переглянуто', () => {
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'photos-'));
+  fs.writeFileSync(path.join(dir, 'chat.txt'), '# лінк повідомлення: https://t.me/c/123/<id> (id)\n\n## id222 | Ліна | повідомлень 1, змістовних 1\n20 2026-12-15T09:00 [фото photos/20.jpg] ⚑фото\n');
+  fs.writeFileSync(path.join(dir, 'match.json'), JSON.stringify({ senders: { id222: { cardId: null, action: 'new draft (none)', messages: 1, hits: [] } }, targets: {} }));
+  const run = input => spawnSync('node', ['-e', `require(${JSON.stringify(path.join(__dirname, 'telegramBatchParts.cjs'))}).runAdd({ out: ${JSON.stringify(dir)}, part: 1 })`], { input, encoding: 'utf8' });
+  const blocked = run('KEY id222\n- факт');
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /не переглянуто фото \(1\)[\s\S]*20 id222 photos\/20\.jpg/);
+  assert.equal(fs.existsSync(path.join(dir, 'plan-1.json')), false);
+  const done = run('P 20|без даних: листівка\nKEY id222\n- факт');
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(fs.existsSync(path.join(dir, 'plan-1.json')), true);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('flattenExport: текст чату не вдає вкладення, шлях поза текою експорту не виводиться', () => {
+  const from = { type: 'message', from: 'Ліна', from_id: 'user222', date: '2026-12-15T10:00:00' };
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    { ...from, id: 1, text: 'Дивіться [фото /etc/passwd] тут' },
+    { ...from, id: 2, text: 'мій текст про це', forwarded_from: '[файл ../secret.pdf]' },
+    { ...from, id: 3, text: '', photo: '../../secret.jpg' },
+    { ...from, id: 4, text: '', photo: '/root/secret.png' },
+    { ...from, id: 5, text: '', photo: 'photos/.env' },
+    { id: 6, type: 'message', date: from.date, text: '@contact_ag [фото /etc/passwd]' },
+  ] }] });
+  assert.deepEqual(flat.lines.slice(2).map(line => line.text), Array(3).fill('[фото не вивантажено]'));
+  assert.deepEqual(parts.unreadPhotos(parts.parseChat(groupBySender(flat))), []);
 });

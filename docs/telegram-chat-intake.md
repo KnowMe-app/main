@@ -73,6 +73,9 @@ Loop until the end of the chat:
    Exception: a sender whose display name does NOT start with "УК СМ" is
    not a saved contact — keep EVERY message of theirs, small talk
    included, verbatim with date and time (see myComment).
+   A photo counts as a message: look at it, keep it if it shows any such
+   fact (name, birth date, test result, ultrasound, contact) and write the
+   fact as «фото: …»; if it cannot be read, note its date and time.
 4. For each new sender with a kept message: open their profile from the
    message, copy @username and phone if shown, return to the same place in
    the chat.
@@ -259,7 +262,23 @@ the full meaning of its source; concise wording is fine, lost meaning is not.
 18. **Status from hints.** «Подала на аліменти», «живемо окремо» do not set
     `maritalStatus`; they go to the note with «перевірити». Work in a city,
     a trip or temporary stay is not `city` (only stated residence is).
-19. **Completeness check.** Before saving, re-read each source message and
+19. **Photos are read like messages (owner's rule, 02.01.2027).** Open every
+    photo, image or PDF a participant attached, captioned or not; a photo
+    often holds what the text never says. Take from it:
+    - identity: surname, name, patronymic, birth date or year, city, phone →
+      fields (`surname`, `fathersname`, `birth` …); only a year →
+      `01.01.YYYY` plus «перевірити»;
+    - lab results: what was tested, value, unit, date of the analysis and the
+      reference range — for hCG also whether it is positive or negative by
+      that range; «прийшов аналіз ХГЧ» alone is not a result;
+    - ultrasound, discharge papers, contracts, screenshots of chats and ads:
+      dates, terms, clinic, agency, amounts, contacts.
+    Whose document: the name on it must fit the sender; another name or a
+    forwarded photo is not her fact (rule 15), no name → «перевірити».
+    Unreadable or missing from the export → a note line with the message link,
+    never silence. Never copy passport or tax numbers, card numbers or
+    addresses from documents into fields or notes.
+20. **Completeness check.** Before saving, re-read each source message and
     confirm every meaningful statement sits in a field or in `myComment`.
 
 Illustrative only, fictional, never written to the database:
@@ -405,6 +424,11 @@ and send (fill in the batch name):
    одного ключа в одному повідомленні — #2, #3. Поточна вагітність ставить
    очікувану lastDelivery (intake:prep due). attempt і outcome звіряй з
    рядками H і N («другий перенос» може рахуватися з попередньої програми).
+   Фото — обовʼязково: кожен рядок ⚑фото відкрий (Read) і прочитай, як
+   повідомлення: прізвище, імʼя, дата народження, результат аналізу зі
+   значенням і датою, УЗД, контакти. На кожне — рядок P <msg>|<що на фото>
+   (або «без даних: …»), факти — L <msg>|<ключ>|фото: <текст із фото>|….
+   Без P для всіх фото частини add не запише план.
 5. Чужі історії, переслане й запитання — не її події; контекст ↩ з позначкою
    [idX] — чужий. Нічого не домислюй.
 6. Після останньої частини: verify --out <тека> — має бути «усі … idN
@@ -433,14 +457,20 @@ repository (personal data).
   base (`# лінк повідомлення: https://t.me/c/<chat>/<id>`, once, not per line),
   then lines `id date ↩reply text`, grouped by sender, so each person is read in one pass. Dropped: the game
   bot (`user1232884816` «Крокодил», `via_bot`, `--bot <id>,…`), service
-  messages, senders without `user…` id (posted as the group), media without
-  text, bare reactions («))», «Дякую»), and inside game windows (≥3 bot
+  messages, senders without `user…` id (posted as the group), stickers,
+  voice and video without text, bare reactions («))», «Дякую»), and inside game windows (≥3 bot
   messages, 5 min before to 10 min after) chatter under 100 characters without
   digits. Short answers outside the game («Я Полтава») are kept: they are facts.
   A reply (`reply_to_message_id`) is never noise unless it is only thanks,
   laughter or emoji: «Два», «Так», «Ні» to a question are facts. The same
   holds for a message without ↩ that directly follows someone else's question
   within 10 minutes.
+  A participant's photo (also an image or PDF sent as a file) is **never**
+  dropped, captioned or not: «[фото <path>]» / «[файл <path>]» with the cue
+  `⚑фото`; the path is relative to the export folder, so unpack the photos
+  next to the JSON. «[фото не вивантажено]» — the export has no file: ask for
+  an export with photos or note it. Until 02.01.2027 uncaptioned photos of
+  named senders were dropped here, so earlier batches may lack their facts.
   Joins (`add_members`, `join_group_by_link`, `join_group_by_request`) mark
   `joined`; those who only joined appear with no lines. A forwarded message
   (`forwarded_from`) starts with «↪переслано від <автор>:» («прихованого
@@ -572,9 +602,15 @@ in `chat.txt` order), so the context stays small and nothing is read twice:
        L msg|key|fragment|attrs source line: the quote is taken from chat.txt —
                                 an exact fragment, «start…end», or empty for
                                 the whole message (≤300 characters)
+       L msg|key|фото: text|attrs  the same for a fact read from the photo
+       P msg|what it shows      photo opened and read («без даних: …» if
+                                nothing useful); kept in <dir>/photos.json
        E from=>to               noteEdits (copy `from` from an uncut notes line)
        - line                   note line after the header
 
+   `add` writes nothing while any photo of the part's people lacks its `P`
+   line and lists those photos; `stats` prints `photosRead` and
+   `photosUnread` (group posts included) — must be empty at the end.
    The message must be in that person's own section and the fragment must
    exist in it, otherwise nothing is written (no invented quotes, no someone
    else's fact). Each `L` link goes into `telegram` with the sender's chat
