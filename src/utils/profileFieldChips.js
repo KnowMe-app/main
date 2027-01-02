@@ -2,7 +2,8 @@
  * Поля форми картки адміна: які малювати полем, а які — чіпом «Додати поле».
  *
  * На прохання власниці продукту (21.11) форма показує полями лише ті поля, що в
- * картці **є**, а решту — чіпами, найчастіше заповнювані в базі першими. Форма
+ * картці **є**, а решту — чіпами: останні обрані адміном першими, далі за
+ * частотою заповнення в базі. Форма
  * з усіма ~60 полями була «довгою макаронею», де заповнене губилось серед
  * порожніх.
  *
@@ -12,7 +13,7 @@
  * (`undefined` / `null`, порожній масив чи обʼєкт).
  */
 
-// Чіпи всієї форми — одним переліком; видно 15 найчастіше заповнюваних.
+// Чіпи всієї форми — одним переліком; видно перші 15.
 export const PROFILE_FIELD_CHIPS_VISIBLE = 15;
 
 // Видані екрани — не дані анкети, а перемикачі адміна: вони стоять завжди.
@@ -58,6 +59,45 @@ export const rankFieldsByFillStats = (fields, stats, roles = []) => {
     .map((field, index) => ({ field, index, rate: resolveFieldFillRate(field?.name, stats, roles) }))
     .sort((left, right) => right.rate - left.rate || left.index - right.index)
     .map(item => item.field);
+};
+
+// Останні обрані чіпи — на цьому пристрої, як і розгорнуті блоки форми: це
+// зручність того, хто заповнює, а не дані картки.
+const RECENT_PROFILE_FIELDS_KEY = 'km.profileFieldChips.recent.v1';
+const RECENT_PROFILE_FIELDS_LIMIT = 60;
+
+export const readRecentProfileFields = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_PROFILE_FIELDS_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter(name => typeof name === 'string' && name) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Ставить щойно обране поле на початок переліку й повертає новий перелік. */
+export const rememberRecentProfileField = fieldName => {
+  const next = [fieldName, ...readRecentProfileFields().filter(name => name !== fieldName)]
+    .slice(0, RECENT_PROFILE_FIELDS_LIMIT);
+  try {
+    localStorage.setItem(RECENT_PROFILE_FIELDS_KEY, JSON.stringify(next));
+  } catch {
+    // Сховище переповнене чи заборонене — порядок проживе до закриття форми.
+  }
+  return next;
+};
+
+/**
+ * Останні обрані — першими, від найновішого (01.2027, на прохання власниці
+ * продукту: те, що адмін обирає сам, і є найпотрібнішим). Ще не обрані стоять
+ * після них у тому порядку, в якому прийшли (частота заповнення).
+ */
+export const orderFieldsByRecentPicks = (fields, recentNames = []) => {
+  const byName = new Map(fields.map(field => [field.name, field]));
+  const recent = recentNames.filter(name => byName.has(name));
+  if (!recent.length) return fields;
+  const recentSet = new Set(recent);
+  return [...recent.map(name => byName.get(name)), ...fields.filter(field => !recentSet.has(field.name))];
 };
 
 /**

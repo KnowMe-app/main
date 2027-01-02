@@ -1,6 +1,9 @@
 import {
   isProfileFieldPresent,
+  orderFieldsByRecentPicks,
   rankFieldsByFillStats,
+  readRecentProfileFields,
+  rememberRecentProfileField,
   resolveFieldFillRate,
   splitProfileFormFields,
 } from './profileFieldChips';
@@ -53,6 +56,33 @@ describe('rankFieldsByFillStats', () => {
   it('поле без статистики стоїть після решти, у порядку форми', () => {
     const ranked = rankFieldsByFillStats([field('x'), field('height'), field('y')], stats, []);
     expect(ranked.map(item => item.name)).toEqual(['height', 'x', 'y']);
+  });
+});
+
+describe('останні обрані поля', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('щойно обране — перше, повторно обране не дублюється', () => {
+    rememberRecentProfileField('height');
+    rememberRecentProfileField('birth');
+    expect(rememberRecentProfileField('height')).toEqual(['height', 'birth']);
+    expect(readRecentProfileFields()).toEqual(['height', 'birth']);
+  });
+
+  it('пошкоджений запис — як відсутній', () => {
+    rememberRecentProfileField('height');
+    const key = localStorage.key(0);
+    localStorage.setItem(key, '{oops');
+    expect(readRecentProfileFields()).toEqual([]);
+    localStorage.setItem(key, '{}');
+    expect(readRecentProfileFields()).toEqual([]);
+  });
+
+  it('обрані стоять перед рештою, решта зберігає порядок; зайвих полів не додає', () => {
+    const fields = ['a', 'b', 'c', 'd'].map(field);
+    const names = orderFieldsByRecentPicks(fields, ['d', 'немає', 'b']).map(item => item.name);
+    expect(names).toEqual(['d', 'b', 'a', 'c']);
+    expect(orderFieldsByRecentPicks(fields, [])).toBe(fields);
   });
 });
 
