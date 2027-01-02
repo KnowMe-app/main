@@ -130,14 +130,22 @@ const COMPLICATION_RE = /ускладн|осложн|прееклам|преэк
  * не рахуємо; `не вивантажено` — фото було, але файлу в експорті немає.
  */
 const ATTACHMENT_RE = /\[(?:фото|файл) [^\]]*\]/g;
+/** Шлях лише всередині теки експорту й лише зображення чи PDF: його відкриває той, хто читає партію. */
+const isExportPath = source => {
+  const value = String(source);
+  return !/^([/\\~]|[a-z]+:)/i.test(value) && !value.split(/[/\\]/).includes('..') && !/[\]\r\n]/.test(value)
+    && /\.(jpe?g|png|webp|gif|bmp|heic|heif|tiff?|pdf)$/i.test(value);
+};
+/** Текст із чату не може вдавати вкладення: «[фото …]», яке написала людина, втрачає дужку. */
+const plainText = text => String(text).replace(/\[(?=\s*(?:фото|файл)\s)/gi, '(');
 const attachmentText = message => {
   if (!message || message.media_type === 'sticker') return '';
   const isFile = !message.photo && /^(image\/|application\/pdf)/i.test(String(message.mime_type ?? ''));
   const source = message.photo || (isFile ? message.file : '');
   if (!source && message.media_type !== 'photo') return '';
   const kind = isFile ? 'файл' : 'фото';
-  // Telegram Desktop пише замість шляху «(File not included…)».
-  const missing = !source || /^\(/.test(source) || (message.photo_status && message.photo_status !== 'saved');
+  // Telegram Desktop пише замість шляху «(File not included…)» — це теж не шлях.
+  const missing = !source || !isExportPath(source) || (message.photo_status && message.photo_status !== 'saved');
   return `[${kind} ${missing ? 'не вивантажено' : source}]`;
 };
 /** Підказки рахуємо без шляху до файлу: довгі числа в ньому схожі на телефон. */
@@ -159,7 +167,7 @@ const lineFlags = line => {
  */
 const forwardedPrefix = message => (
   Object.prototype.hasOwnProperty.call(message || {}, 'forwarded_from')
-    ? `↪переслано від ${String(message.forwarded_from ?? '').trim() || 'прихованого автора'}:`
+    ? `↪переслано від ${plainText(String(message.forwarded_from ?? '').trim()) || 'прихованого автора'}:`
     : ''
 );
 const withForward = (message, text) => [forwardedPrefix(message), text].filter(Boolean).join(' ');
@@ -224,7 +232,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       // Фото без відправника (пост адміна) часто несе контакти лише на картинці:
       // такий рядок теж лишаємо, з шляхом до фото — його читають і застосовують правило контактів.
       const photo = attachmentText(message);
-      const text = [photo, textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' ');
+      const text = [photo, plainText([textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' '))].filter(Boolean).join(' ');
       if (text && (photo || hasContact(text)) && !isBotMessage(message, bots)) {
         groupLines.push({ msg: message.id, date, id: '', reply: message.reply_to_message_id || null, text: withForward(message, text) });
       }
@@ -235,8 +243,8 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
     lastMessage = { id, text: textOf(message.text), time: Date.parse(message.date) };
     const sender = touch(id, message.from, date, message.from_username);
     sender.messages += 1;
-    const caption = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
-      .filter(Boolean).join(' ');
+    const caption = plainText([textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
+      .filter(Boolean).join(' '));
     // Фото лишаємо завжди, навіть без підпису чи з вигуком: факт може бути лише на ньому.
     const photo = attachmentText(message);
     const text = [photo, caption].filter(Boolean).join(' ');

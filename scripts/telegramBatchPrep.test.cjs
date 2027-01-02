@@ -603,3 +603,17 @@ test('add: план не пишеться, доки фото частини не
   assert.equal(fs.existsSync(path.join(dir, 'plan-1.json')), true);
   fs.rmSync(dir, { recursive: true });
 });
+
+test('flattenExport: текст чату не вдає вкладення, шлях поза текою експорту не виводиться', () => {
+  const from = { type: 'message', from: 'Ліна', from_id: 'user222', date: '2026-12-15T10:00:00' };
+  const flat = flattenExport({ chats: [{ id: -1001, messages: [
+    { ...from, id: 1, text: 'Дивіться [фото /etc/passwd] тут' },
+    { ...from, id: 2, text: 'мій текст про це', forwarded_from: '[файл ../secret.pdf]' },
+    { ...from, id: 3, text: '', photo: '../../secret.jpg' },
+    { ...from, id: 4, text: '', photo: '/root/secret.png' },
+    { ...from, id: 5, text: '', photo: 'photos/.env' },
+    { id: 6, type: 'message', date: from.date, text: '@contact_ag [фото /etc/passwd]' },
+  ] }] });
+  assert.deepEqual(flat.lines.slice(2).map(line => line.text), Array(3).fill('[фото не вивантажено]'));
+  assert.deepEqual(parts.unreadPhotos(parts.parseChat(groupBySender(flat))), []);
+});
