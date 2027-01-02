@@ -92,6 +92,34 @@ const parseChat = text => {
   return out;
 };
 
+/** Вкладення, яке є у вивантаженні: його відкривають і занотовують рядком `P`. */
+const PHOTO_RE = /\[(?:фото|файл) (?!не вивантажено)([^\]]+)\]/;
+const PHOTO_QUOTE_RE = /^фото:\s*(?=\S)/i;
+/** Фото людей `keys` (без `keys` — усього чату, разом із постами групи), яких ще не переглянуто. */
+const unreadPhotos = (chat, seen = {}, keys = null) => Object.values(chat.byMsg)
+  .filter(line => PHOTO_RE.test(line.text) && !seen[line.msg] && (!keys || keys.includes(line.sender)))
+  .map(line => ({ msg: line.msg, sender: line.sender, path: line.text.match(PHOTO_RE)[1] }));
+
+/**
+ * Рядки `P <msg>|<що на фото>` специфікації: підтвердження, що фото відкрито.
+ * Повертає переглянуті фото й специфікацію без цих рядків.
+ */
+const takePhotoLines = (spec, chat) => {
+  const seen = {};
+  const rest = String(spec).split('\n').filter(raw => {
+    const line = raw.trim();
+    if (!line.startsWith('P ')) return true;
+    const [msg, ...text] = line.slice(2).split('|');
+    const id = msg.trim();
+    const what = text.join('|').trim();
+    if (!chat.byMsg[id] || !PHOTO_RE.test(chat.byMsg[id].text)) throw new Error(`P ${id}: у цьому повідомленні немає вивантаженого фото`);
+    if (!what) throw new Error(`P ${id}: напиши, що на фото (або «без даних: …»)`);
+    seen[id] = what;
+    return false;
+  });
+  return { seen, spec: rest.join('\n') };
+};
+
 const cut = (value, width) => (String(value).length > width ? `${String(value).slice(0, width)}…` : String(value));
 
 /** Довге повідомлення — зазвичай розповідь: показуємо завжди. */
@@ -128,6 +156,8 @@ const FIRST_PERSON_RE = /(?<!\p{L})(я|мене|мені|меня|мне|мой|
 const ADDRESSED_RE = /\?|(?<!\p{L})(ти|ты|тебе|тебя|тобі|твій|твой|твоя|вы|ви|вас|вам|ваш|ваша)(?!\p{L})/iu;
 const OTHERS_STORY_RE = /^(↪переслано|аноні?мн|анонимн)/i;
 const isSelfLine = (line, chat, key) => {
+  // Фото дивимось завжди, навіть переслане: чиє воно, видно лише на ньому.
+  if (line.flags.includes('⚑фото')) return true;
   if (OTHERS_STORY_RE.test(line.text.trim())) return false;
   if (SELF_FLAG_RE.test(line.flags) || FIRST_PERSON_RE.test(line.text)) return true;
   const context = line.reply && chat.byMsg[line.reply];
@@ -279,7 +309,10 @@ const buildItems = ({ spec, chat, senders, targets = {}, tag, today = todayLabel
       if (!message) fail(`повідомлення ${msg.trim()} немає в chat.txt`);
       if (message.sender !== item.key) fail(`повідомлення ${msg.trim()} не її (${message.sender || 'група'})`);
       let quote;
-      try { quote = resolveQuote(message.text, fragment); } catch (error) { fail(`${msg.trim()}: ${error.message}`); }
+      // Факт із фото: «фото: <текст із фото>» — у chat.txt його немає, тож лише для повідомлень з фото.
+      const fromPhoto = PHOTO_QUOTE_RE.test(fragment.trim());
+      if (fromPhoto && !PHOTO_RE.test(message.text)) fail(`${msg.trim()}: у повідомленні немає вивантаженого фото`);
+      try { quote = fromPhoto ? fragment.trim() : resolveQuote(message.text, fragment); } catch (error) { fail(`${msg.trim()}: ${error.message}`); }
       const attr = attrs.join('|').trim();
       const link = `${chat.linkBase}${message.msg}`;
       item.sources.push(`${message.date} | ${link} | ${key.trim()} | «${quote}»${attr ? ` | ${attr}` : ''}`);
@@ -421,7 +454,17 @@ const runAdd = ({ out, part, size }) => {
   const keys = partKeys(order, Number(part), Number(size) || PART_SIZE);
   const file = path.join(out, `plan-${part}.json`);
   const existing = fs.existsSync(file) ? readJson(file) : [];
-  const spec = fs.readFileSync(0, 'utf8');
+  // Переглянуті фото зберігаємо до перевірок: повторний add не просить їх знову.
+  const photosFile = path.join(out, 'photos.json');
+  const photos = takePhotoLines(fs.readFileSync(0, 'utf8'), batch.chat);
+  const seen = { ...(fs.existsSync(photosFile) ? readJson(photosFile) : {}), ...photos.seen };
+  fs.writeFileSync(photosFile, JSON.stringify(seen, null, 1));
+  const unread = unreadPhotos(batch.chat, seen, keys);
+  if (unread.length) {
+    throw new Error(`план не записано: не переглянуто фото (${unread.length}) — відкрий кожне й додай «P <msg>|що на фото»:\n`
+      + unread.map(photo => `  ${photo.msg} ${photo.sender} ${photo.path}`).join('\n'));
+  }
+  const { spec } = photos;
   const items = buildItems({ spec, chat: batch.chat, senders: batch.senders, targets: batch.targets, tag: batch.tag });
   const outside = items.filter(item => !keys.includes(item.key)).map(item => item.key);
   if (outside.length) throw new Error(`не з частини ${part}: ${outside.join(',')}`);
@@ -436,7 +479,13 @@ const runStats = ({ out }) => {
   if (!out) throw new Error('Usage: stats --out <dir>');
   const plans = fs.readdirSync(out).filter(name => /^plan-\d+\.json$/.test(name));
   const stats = planStats(plans.flatMap(name => readJson(path.join(out, name))));
-  console.log(JSON.stringify({ parts: plans.length, ...stats }));
+  const chatFile = path.join(out, 'chat.txt');
+  const photosFile = path.join(out, 'photos.json');
+  const seen = fs.existsSync(photosFile) ? readJson(photosFile) : {};
+  const unread = fs.existsSync(chatFile) ? unreadPhotos(parseChat(fs.readFileSync(chatFile, 'utf8')), seen) : [];
+  console.log(JSON.stringify({
+    parts: plans.length, ...stats, photosRead: Object.keys(seen).length, photosUnread: unread.map(photo => photo.msg),
+  }));
 };
 
 const runEval = ({ out, gold }) => {
@@ -448,5 +497,5 @@ const runEval = ({ out, gold }) => {
 module.exports = {
   evaluatePlans, runEval,
   PART_SIZE, HEAVY_LINES, FACT_RE, NOTE_REPRO_RE, parseChat, isFactLine, isShownLine, isSelfLine, questionFor, partKeys, partCount, targetOf, hasIdOnTarget, viewPerson,
-  resolveQuote, buildItems, fillMissing, mergeItems, planStats, todayLabel, runView, runAdd, runStats,
+  unreadPhotos, takePhotoLines, resolveQuote, buildItems, fillMissing, mergeItems, planStats, todayLabel, runView, runAdd, runStats,
 };

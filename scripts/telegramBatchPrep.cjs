@@ -123,13 +123,35 @@ const CHILD_RE = /(дитин|дитя|сину|синові|сина|син |д
 const LOSS_RE = /викид[ен]|выкидыш|завмер|замер[лш]|біохім|биохим|позаматк|внематоч|невдал\S*\s+(перенос|підсад|спроб|протокол)|неудачн\S*\s+(перенос|подсад|попыт|протокол)|не\s+прижи|не\s+приж[иы]в|выскабл|вишкріб/i;
 /** Ускладнення вагітності, пологів чи стимуляції — подія `complication`. */
 const COMPLICATION_RE = /ускладн|осложн|прееклам|преэклам|гестоз|кровотеч|гсд|гестаційн\S*\s+діаб|гестационн\S*\s+диаб|передчасн\S*\s+полог|преждевремен\S*\s+род|гіперстимул|гиперстимул|сгя|відшаров|отслойк|істміко|истмико|серкляж|пессар/i;
-const lineFlags = text => [
-  hasContact(text) ? '⚑контакт' : '',
-  PREGNANCY_RE.test(text) ? '⚑вагітність' : '',
-  LOSS_RE.test(text) ? '⚑втрата' : '',
-  COMPLICATION_RE.test(text) ? '⚑ускладнення' : '',
-  CHILD_RE.test(text) ? '⚑діти' : '',
-].filter(Boolean);
+/**
+ * Вкладення, яке треба відкрити й прочитати: фото (і зображення чи PDF, надіслані
+ * файлом). На них аналізи з прізвищем, роком народження й результатом, УЗД,
+ * скриншоти — без цього рядка фото без підпису зникало ще до читання. Стікери
+ * не рахуємо; `не вивантажено` — фото було, але файлу в експорті немає.
+ */
+const ATTACHMENT_RE = /\[(?:фото|файл) [^\]]*\]/g;
+const attachmentText = message => {
+  if (!message || message.media_type === 'sticker') return '';
+  const isFile = !message.photo && /^(image\/|application\/pdf)/i.test(String(message.mime_type ?? ''));
+  const source = message.photo || (isFile ? message.file : '');
+  if (!source && message.media_type !== 'photo') return '';
+  const kind = isFile ? 'файл' : 'фото';
+  // Telegram Desktop пише замість шляху «(File not included…)».
+  const missing = !source || /^\(/.test(source) || (message.photo_status && message.photo_status !== 'saved');
+  return `[${kind} ${missing ? 'не вивантажено' : source}]`;
+};
+/** Підказки рахуємо без шляху до файлу: довгі числа в ньому схожі на телефон. */
+const lineFlags = line => {
+  const text = line.replace(ATTACHMENT_RE, '');
+  return [
+    hasContact(text) ? '⚑контакт' : '',
+    PREGNANCY_RE.test(text) ? '⚑вагітність' : '',
+    LOSS_RE.test(text) ? '⚑втрата' : '',
+    COMPLICATION_RE.test(text) ? '⚑ускладнення' : '',
+    CHILD_RE.test(text) ? '⚑діти' : '',
+    text !== line ? '⚑фото' : '',
+  ].filter(Boolean);
+};
 /**
  * Переслане повідомлення — чужий текст (анкета, оголошення агенції), а не факти
  * про того, хто переслав: рядок отримує префікс з автором оригіналу.
@@ -201,7 +223,7 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
       // Пости від імені групи/каналу: відправника немає, але контакт з оголошення не губимо.
       // Фото без відправника (пост адміна) часто несе контакти лише на картинці:
       // такий рядок теж лишаємо, з шляхом до фото — його читають і застосовують правило контактів.
-      const photo = message.photo ? `[фото ${message.photo}]` : '';
+      const photo = attachmentText(message);
       const text = [photo, textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)].filter(Boolean).join(' ');
       if (text && (photo || hasContact(text)) && !isBotMessage(message, bots)) {
         groupLines.push({ msg: message.id, date, id: '', reply: message.reply_to_message_id || null, text: withForward(message, text) });
@@ -213,13 +235,16 @@ const flattenExport = (data, { botIds = DEFAULT_BOT_IDS } = {}) => {
     lastMessage = { id, text: textOf(message.text), time: Date.parse(message.date) };
     const sender = touch(id, message.from, date, message.from_username);
     sender.messages += 1;
-    const text = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
+    const caption = [textOf(message.text).replace(/\s*\n\s*/g, ' / ').trim(), contactText(message)]
       .filter(Boolean).join(' ');
+    // Фото лишаємо завжди, навіть без підпису чи з вигуком: факт може бути лише на ньому.
+    const photo = attachmentText(message);
+    const text = [photo, caption].filter(Boolean).join(' ');
     // Коротка відповідь без ↩ одразу після чужого запитання (≤10 хв) — теж відповідь.
     const answers = message.reply_to_message_id || (previous && previous.id !== id
       && previous.text.includes('?') && Date.parse(message.date) - previous.time <= ANSWER_GAP_MS);
-    const noise = answers ? isReplyNoise(text) : isNoise(text);
-    if (!text || (!hasContact(text) && noise) || (inGame(windows, message.date) && isGameChatter(text))) return;
+    const noise = answers ? isReplyNoise(caption) : isNoise(caption);
+    if (!photo && (!caption || (!hasContact(caption) && noise) || (inGame(windows, message.date) && isGameChatter(caption)))) return;
     sender.kept += 1;
     lines.push({ msg: message.id, date, id, reply: message.reply_to_message_id || null, text: withForward(message, text) });
   });
