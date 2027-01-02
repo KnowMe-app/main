@@ -234,6 +234,18 @@ describe('блоки форми анкети', () => {
     expect(hasField('phone')).toBe(true);
   });
 
+  it('останній обраний чіп стоїть першим у наступній картці', () => {
+    const chips = () => within(screen.getByTestId('profile-field-chips')).getAllByRole('button');
+    const { unmount } = renderForm({ state: { userId: 'AC00042', name: 'Анна' } });
+    const picked = chips().slice(3, 5).map(chip => chip.textContent);
+    picked.forEach(label => fireEvent.click(chips().find(chip => chip.textContent === label)));
+    unmount();
+
+    renderForm({ state: { userId: 'AC00043', name: 'Оля' } });
+    expect(chips().slice(0, 2).map(chip => chip.textContent)).toEqual([...picked].reverse());
+    expect(screen.getByText('останні обрані першими')).toBeTruthy();
+  });
+
   it('чіп поля зі згорнутого блоку відкриває й сам блок', () => {
     const withPhone = { state: { userId: 'AC00042', name: 'Анна', phone: '+380501110011' } };
     const { unmount } = renderForm(withPhone);

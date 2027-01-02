@@ -98,7 +98,14 @@ import {
 import { NestedObjectField, isNestedObjectValue } from './NestedObjectField';
 import { isLikedAudienceProfile } from 'utils/likedAudience';
 import { PROFILE_ROLE_OPTIONS } from 'utils/profileRoleOptions';
-import { PROFILE_FIELD_CHIPS_VISIBLE, rankFieldsByFillStats, splitProfileFormFields } from 'utils/profileFieldChips';
+import {
+  orderFieldsByRecentPicks,
+  PROFILE_FIELD_CHIPS_VISIBLE,
+  rankFieldsByFillStats,
+  readRecentProfileFields,
+  rememberRecentProfileField,
+  splitProfileFormFields,
+} from 'utils/profileFieldChips';
 import { loadProfileFieldStats } from './profileFieldStatsRemote';
 import { ProfileDataTree } from './ProfileDataTree';
 import {
@@ -993,6 +1000,7 @@ export const ProfileForm = ({
   const [revealedProfileFields, setRevealedProfileFields] = useState(() => new Set());
   const [chipsExpanded, setChipsExpanded] = useState(false);
   const [profileFieldStats, setProfileFieldStats] = useState(null);
+  const [recentProfileFields, setRecentProfileFields] = useState(readRecentProfileFields);
   const pendingFieldFocusRef = useRef('');
   const formRootRef = useRef(null);
   useEffect(() => {
@@ -1027,6 +1035,7 @@ export const ProfileForm = ({
   // Чіп відкриває й свій блок.
   const revealProfileField = useCallback((fieldName, blockId) => {
     pendingFieldFocusRef.current = fieldName;
+    setRecentProfileFields(rememberRecentProfileField(fieldName));
     if (blockId) {
       setOpenProfileFormBlocks(previous => {
         if (isProfileFormBlockOpen(previous, blockId)) return previous;
@@ -2179,11 +2188,15 @@ ${entries.join('\n')}`;
   // Блок без жодного наявного поля теж не малюється: його поля — у чіпах.
   const storedProfileFormBlocks = profileFormBlocks.filter(block => block.id !== PROFILE_FORM_BLOCK_IDS.unstored);
   const visibleProfileFormBlocks = storedProfileFormBlocks.filter(block => block.shownFields.length > 0);
-  const allChipFields = rankFieldsByFillStats(
-    storedProfileFormBlocks.flatMap(block => block.chipFields.map(field => ({ ...field, chipBlockId: block.id }))),
-    profileFieldStats,
-    cardRolesForStats,
+  const allChipFields = orderFieldsByRecentPicks(
+    rankFieldsByFillStats(
+      storedProfileFormBlocks.flatMap(block => block.chipFields.map(field => ({ ...field, chipBlockId: block.id }))),
+      profileFieldStats,
+      cardRolesForStats,
+    ),
+    recentProfileFields,
   );
+  const hasRecentChips = recentProfileFields.includes(allChipFields[0]?.name);
 
   const handlePpTechnicalInputSubmit = useCallback(async () => {
     const rawValue = String(ppTechnicalInput || '').trim();
@@ -3208,14 +3221,16 @@ ${entries.join('\n')}`;
           </ReadOnlyFieldset>}
         </TechnicalFieldsSection>
       ))}
-      {/* Чіпи «Додати поле» — одним переліком на всю форму, найчастіше
-          заповнювані першими (21.11, на прохання власниці продукту): по
+      {/* Чіпи «Додати поле» — одним переліком на всю форму, останні
+          обрані першими (21.11, 01.2027, на прохання власниці продукту): по
           переліку на блок вони займали більше, ніж самі поля. */}
       {allChipFields.length > 0 && (
         <FieldChipsArea data-testid="profile-field-chips" data-form-section="add-field">
           <FieldChipsTitle>
             Додати поле
-            {profileFieldStats && <FieldChipsNote>найчастіші першими</FieldChipsNote>}
+            {(hasRecentChips || profileFieldStats) && (
+              <FieldChipsNote>{hasRecentChips ? 'останні обрані першими' : 'найчастіші першими'}</FieldChipsNote>
+            )}
           </FieldChipsTitle>
           <FieldChipsList>
             {(chipsExpanded ? allChipFields : allChipFields.slice(0, PROFILE_FIELD_CHIPS_VISIBLE)).map(field => (
